@@ -22,6 +22,9 @@ func execute(args []string, stdout, stderr io.Writer) int {
 	if code, handled := tryRunDiagnostic(args, stderr); handled {
 		return code
 	}
+	if len(args) >= 1 && args[0] == "__complete" {
+		return runDynamicComplete(args[1:], stdout)
+	}
 	if len(args) >= 1 && (args[0] == "--version" || args[0] == "-v" || args[0] == "-V") {
 		args = append([]string{"version"}, args[1:]...)
 	}
@@ -118,6 +121,8 @@ func run(args []string) (any, error) {
 		return runInit(args[1:])
 	case "schema":
 		return runSchema(args[1:])
+	case "completion":
+		return runCompletion(args[1:])
 	case "version":
 		return runVersion(args[1:])
 	case "config":

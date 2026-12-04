@@ -11,24 +11,31 @@ import (
 )
 
 type flagSpec struct {
-	Name        string `json:"name"`
-	Type        string `json:"type"`
-	Default     string `json:"default,omitempty"`
-	Repeatable  bool   `json:"repeatable,omitempty"`
-	Description string `json:"description"`
+	Name        string   `json:"name"`
+	Type        string   `json:"type"`
+	Default     string   `json:"default,omitempty"`
+	Values      []string `json:"values,omitempty"`
+	Repeatable  bool     `json:"repeatable,omitempty"`
+	Description string   `json:"description"`
+}
+
+type subcommandSpec struct {
+	Name    string `json:"name"`
+	Summary string `json:"summary"`
 }
 
 type commandSpec struct {
-	Name         string     `json:"name"`
-	Group        string     `json:"group"`
-	Summary      string     `json:"summary"`
-	Usage        []string   `json:"usage"`
-	Description  string     `json:"description,omitempty"`
-	Mutating     bool       `json:"mutating"`
-	RequiresRoot bool       `json:"requires_root"`
-	LinuxOnly    bool       `json:"linux_only,omitempty"`
-	Flags        []flagSpec `json:"flags,omitempty"`
-	Examples     []string   `json:"examples,omitempty"`
+	Name         string           `json:"name"`
+	Group        string           `json:"group"`
+	Summary      string           `json:"summary"`
+	Usage        []string         `json:"usage"`
+	Description  string           `json:"description,omitempty"`
+	Mutating     bool             `json:"mutating"`
+	RequiresRoot bool             `json:"requires_root"`
+	LinuxOnly    bool             `json:"linux_only,omitempty"`
+	Subcommands  []subcommandSpec `json:"subcommands,omitempty"`
+	Flags        []flagSpec       `json:"flags,omitempty"`
+	Examples     []string         `json:"examples,omitempty"`
 }
 
 type helpManifest struct {
@@ -60,7 +67,7 @@ var commandCatalog = []commandSpec{
 			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration file"},
 			{Name: "--strict", Type: "bool", Description: "Exit with code 1 unless gateway state is healthy"},
 			{Name: "--json", Type: "bool", Description: "Write structured JSON output"},
-			{Name: "--format", Type: "string", Default: "text", Description: "Output format: text or json (or set CLATCH_FORMAT=json)"},
+			{Name: "--format", Type: "string", Default: "text", Values: []string{"text", "json"}, Description: "Output format: text or json (or set CLATCH_FORMAT=json)"},
 		},
 		Examples: []string{
 			"clatch status",
@@ -85,7 +92,7 @@ var commandCatalog = []commandSpec{
 			{Name: "--direct-url", Type: "url", Default: "https://www.baidu.com/", Description: "Direct HTTPS probe URL"},
 			{Name: "--proxy-url", Type: "url", Default: "https://ip.fm/myip", Description: "Exit-IP HTTPS probe URL"},
 			{Name: "--json", Type: "bool", Description: "Write structured JSON report (including failed or skipped probes)"},
-			{Name: "--format", Type: "string", Default: "text", Description: "Output format: text or json"},
+			{Name: "--format", Type: "string", Default: "text", Values: []string{"text", "json"}, Description: "Output format: text or json"},
 		},
 		Examples: []string{
 			"clatch health",
@@ -105,7 +112,7 @@ var commandCatalog = []commandSpec{
 			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration to inspect if present"},
 			{Name: "--openwrt", Type: "path", Description: "OpenWrt configuration to validate if present"},
 			{Name: "--json", Type: "bool", Description: "Write structured JSON checklist"},
-			{Name: "--format", Type: "string", Default: "text", Description: "Output format: text or json"},
+			{Name: "--format", Type: "string", Default: "text", Values: []string{"text", "json"}, Description: "Output format: text or json"},
 		},
 		Examples: []string{
 			"clatch doctor",
@@ -124,7 +131,7 @@ var commandCatalog = []commandSpec{
 			{Name: "--openwrt", Type: "path", Description: "Explicit OpenWrt configuration path (alias for --config)"},
 			{Name: "--live", Type: "bool", Description: "Also inspect the live kernel TCX LPM trie (Linux root only)"},
 			{Name: "--json", Type: "bool", Description: "Write structured JSON verdict"},
-			{Name: "--format", Type: "string", Default: "text", Description: "Output format: text or json"},
+			{Name: "--format", Type: "string", Default: "text", Values: []string{"text", "json"}, Description: "Output format: text or json"},
 		},
 		Examples: []string{
 			"clatch explain 1.1.1.1",
@@ -143,7 +150,7 @@ var commandCatalog = []commandSpec{
 			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration (auto-detects Linux or OpenWrt)"},
 			{Name: "--openwrt", Type: "path", Description: "Explicit OpenWrt configuration path (alias for --config)"},
 			{Name: "--json", Type: "bool", Description: "Write structured JSON counters"},
-			{Name: "--format", Type: "string", Default: "text", Description: "Output format: text or json"},
+			{Name: "--format", Type: "string", Default: "text", Values: []string{"text", "json"}, Description: "Output format: text or json"},
 		},
 		Examples: []string{
 			"clatch stats",
@@ -162,10 +169,15 @@ var commandCatalog = []commandSpec{
 			"clatch guard ensure CONFIG IFACE",
 		},
 		Description: "Verify or establish both independent guard layers (nftables and pinned TCX). Auto-detects Linux systemd or OpenWrt configs.",
+		Subcommands: []subcommandSpec{
+			{Name: "verify", Summary: "Verify live nftables and TCX enforcement"},
+			{Name: "prepare", Summary: "Attach guarded WAN protection before bringing up a routed uplink"},
+			{Name: "ensure", Summary: "Apply or restore single-arm guard enforcement on a trusted interface"},
+		},
 		Flags: []flagSpec{
 			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration file (for verify)"},
 			{Name: "--json", Type: "bool", Description: "Write structured JSON output"},
-			{Name: "--format", Type: "string", Default: "text", Description: "Output format: text or json"},
+			{Name: "--format", Type: "string", Default: "text", Values: []string{"text", "json"}, Description: "Output format: text or json"},
 		},
 	},
 	{
@@ -179,7 +191,7 @@ var commandCatalog = []commandSpec{
 		Flags: []flagSpec{
 			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration file"},
 			{Name: "--json", Type: "bool", Description: "Write structured JSON output"},
-			{Name: "--format", Type: "string", Default: "text", Description: "Output format: text or json"},
+			{Name: "--format", Type: "string", Default: "text", Values: []string{"text", "json"}, Description: "Output format: text or json"},
 		},
 	},
 	{
@@ -207,10 +219,13 @@ var commandCatalog = []commandSpec{
 		Group:   "inspect",
 		Summary: "Validate a gateway configuration and approved policy (works offline)",
 		Usage:   []string{"clatch config check [CONFIG] [--config CONFIG] [--json]"},
+		Subcommands: []subcommandSpec{
+			{Name: "check", Summary: "Validate gateway configuration and policy without touching kernel state"},
+		},
 		Flags: []flagSpec{
 			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration file"},
 			{Name: "--json", Type: "bool", Description: "Write structured JSON output"},
-			{Name: "--format", Type: "string", Default: "text", Description: "Output format: text or json"},
+			{Name: "--format", Type: "string", Default: "text", Values: []string{"text", "json"}, Description: "Output format: text or json"},
 		},
 	},
 	{
@@ -222,7 +237,7 @@ var commandCatalog = []commandSpec{
 		Flags: []flagSpec{
 			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration file"},
 			{Name: "--json", Type: "bool", Description: "Write structured JSON output"},
-			{Name: "--format", Type: "string", Default: "text", Description: "Output format: text or json"},
+			{Name: "--format", Type: "string", Default: "text", Values: []string{"text", "json"}, Description: "Output format: text or json"},
 		},
 	},
 	{
@@ -236,9 +251,16 @@ var commandCatalog = []commandSpec{
 			"clatch init routed [--lan-device DEV] [--lan CIDR] [--uplink NET:DEV] [--output FILE]",
 		},
 		Description: "Generate schema-compliant starter files. On Linux, `init profile` auto-detects local interface, IPv4 CIDR, gateway, and LAN when available.",
+		Subcommands: []subcommandSpec{
+			{Name: "profile", Summary: "Generate a single-arm Linux install profile template"},
+			{Name: "policy", Summary: "Generate a direct IPv4 CIDR policy source template"},
+			{Name: "health", Summary: "Generate a health.json probe defaults template"},
+			{Name: "routed", Summary: "Generate a routed-WAN gateway config template"},
+			{Name: "openwrt", Summary: "Alias for `init routed`"},
+		},
 		Flags: []flagSpec{
-			{Name: "--backend", Type: "string", Default: "xray-core", Description: "Proxy backend: xray-core, mihomo, v2ray-core, or v2raya (profile)"},
-			{Name: "--mode", Type: "string", Default: "tproxy", Description: "Interception mode: tproxy or tun (profile)"},
+			{Name: "--backend", Type: "string", Default: "xray-core", Values: []string{"xray-core", "mihomo", "v2ray-core", "v2raya"}, Description: "Proxy backend: xray-core, mihomo, v2ray-core, or v2raya (profile)"},
+			{Name: "--mode", Type: "string", Default: "tproxy", Values: []string{"tproxy", "tun"}, Description: "Interception mode: tproxy or tun (profile)"},
 			{Name: "--name", Type: "string", Description: "Gateway profile name (profile)"},
 			{Name: "--interface", Type: "string", Description: "Egress Ethernet interface (auto-detected on Linux if omitted)"},
 			{Name: "--address", Type: "cidr", Description: "Static IPv4 host CIDR, e.g. 192.0.2.10/24"},
@@ -278,6 +300,23 @@ var commandCatalog = []commandSpec{
 		},
 	},
 	{
+		Name:        "completion",
+		Group:       "setup",
+		Summary:     "Generate shell autocompletion script (bash, zsh, fish)",
+		Usage:       []string{"clatch completion bash|zsh|fish"},
+		Description: "Output a lightweight shell completion bridge backed by Clatch's built-in dynamic completion engine. Upgrades to the clatch binary automatically keep completions up to date.",
+		Subcommands: []subcommandSpec{
+			{Name: "bash", Summary: "Generate Bash completion script"},
+			{Name: "zsh", Summary: "Generate Zsh completion script"},
+			{Name: "fish", Summary: "Generate Fish completion script"},
+		},
+		Examples: []string{
+			"clatch completion bash > /etc/bash_completion.d/clatch",
+			"eval \"$(clatch completion zsh)\"",
+			"clatch completion fish > ~/.config/fish/completions/clatch.fish",
+		},
+	},
+	{
 		Name:      "install",
 		Group:     "manage",
 		Summary:   "Install Clatch on a Linux systemd gateway or OpenWrt router",
@@ -291,13 +330,19 @@ var commandCatalog = []commandSpec{
 		Description:  "Plan, apply, confirm, or roll back a Clatch installation. On systemd Linux (ifupdown or systemd-networkd) uses a profile and backup directory with rollback timer; on routed-WAN hosts reads /etc/clatch/config.json and installs netifd protocol handlers (clatch_static.sh, clatch_dhcp.sh).",
 		Mutating:     true,
 		RequiresRoot: true,
+		Subcommands: []subcommandSpec{
+			{Name: "plan", Summary: "Preview installation files and checks without modifying the system"},
+			{Name: "apply", Summary: "Apply installation (with rollback timer on systemd hosts)"},
+			{Name: "confirm", Summary: "Confirm a staged systemd installation and disarm rollback timer"},
+			{Name: "rollback", Summary: "Roll back an unconfirmed installation using its backup directory"},
+		},
 		Flags: []flagSpec{
 			{Name: "--profile", Type: "path", Description: "Install profile JSON path (Linux systemd)"},
 			{Name: "--backup", Type: "path", Description: "Absolute backup directory path (Linux systemd)"},
 			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Routed gateway configuration path"},
 			{Name: "--proto-dir", Type: "path", Default: "/lib/netifd/proto", Description: "Target netifd proto directory"},
 			{Name: "--json", Type: "bool", Description: "Write structured JSON output"},
-			{Name: "--format", Type: "string", Default: "text", Description: "Output format: text or json"},
+			{Name: "--format", Type: "string", Default: "text", Values: []string{"text", "json"}, Description: "Output format: text or json"},
 		},
 		Examples: []string{
 			"clatch install plan /root/gateway-profile.json",
@@ -321,7 +366,7 @@ var commandCatalog = []commandSpec{
 			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration file"},
 			{Name: "--backup", Type: "path", Description: "Backup directory for previous binary (default /root/clatch-upgrade-<timestamp>)"},
 			{Name: "--json", Type: "bool", Description: "Write structured JSON output"},
-			{Name: "--format", Type: "string", Default: "text", Description: "Output format: text or json"},
+			{Name: "--format", Type: "string", Default: "text", Values: []string{"text", "json"}, Description: "Output format: text or json"},
 		},
 	},
 	{
@@ -338,7 +383,7 @@ var commandCatalog = []commandSpec{
 			{Name: "--keep-config", Type: "bool", Description: "Keep /etc/clatch configuration and policy files"},
 			{Name: "--yes", Type: "bool", Description: "Execute removal (omit for dry-run preview)"},
 			{Name: "--json", Type: "bool", Description: "Write structured JSON output"},
-			{Name: "--format", Type: "string", Default: "text", Description: "Output format: text or json"},
+			{Name: "--format", Type: "string", Default: "text", Values: []string{"text", "json"}, Description: "Output format: text or json"},
 		},
 	},
 	{
@@ -358,6 +403,15 @@ var commandCatalog = []commandSpec{
 		Description:  "Preview or atomically apply whitelist changes using /etc/clatch/config.json. Auto-detects routed-WAN mode (updates policy.json and hot-reloads TCX/nftables without dropping links) or native v2rayA mode (SQLite backup and recovery). Flags may appear before or after the subcommand.",
 		Mutating:     true,
 		RequiresRoot: true,
+		Subcommands: []subcommandSpec{
+			{Name: "show", Summary: "Show current direct whitelist entries"},
+			{Name: "add", Summary: "Add IPv4 addresses or CIDRs to direct whitelist"},
+			{Name: "remove", Summary: "Remove exact IPv4 addresses or CIDRs from direct whitelist"},
+			{Name: "import", Summary: "Import whitelist entries from a file or stdin"},
+			{Name: "refresh", Summary: "Refresh native v2rayA GeoIP/approved policy snapshot"},
+			{Name: "restore", Summary: "Restore native v2rayA whitelist from a backup directory"},
+			{Name: "recover", Summary: "Recover an interrupted native v2rayA whitelist transaction"},
+		},
 		Flags: []flagSpec{
 			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration file"},
 			{Name: "--apply", Type: "bool", Description: "Commit the previewed change (omit for dry-run preview)"},
@@ -370,7 +424,7 @@ var commandCatalog = []commandSpec{
 			{Name: "--service", Type: "string", Description: "Override v2rayA systemd service name (native v2rayA)"},
 			{Name: "--dns-server", Type: "addr[:port]", Description: "IPv4 DNS endpoint for readiness check (native v2rayA)"},
 			{Name: "--json", Type: "bool", Description: "Write structured JSON output"},
-			{Name: "--format", Type: "string", Default: "text", Description: "Output format: text or json"},
+			{Name: "--format", Type: "string", Default: "text", Values: []string{"text", "json"}, Description: "Output format: text or json"},
 		},
 		Examples: []string{
 			"clatch whitelist show",
@@ -391,7 +445,7 @@ var commandCatalog = []commandSpec{
 		Flags: []flagSpec{
 			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration path"},
 			{Name: "--json", Type: "bool", Description: "Write structured JSON output"},
-			{Name: "--format", Type: "string", Default: "text", Description: "Output format: text or json"},
+			{Name: "--format", Type: "string", Default: "text", Values: []string{"text", "json"}, Description: "Output format: text or json"},
 		},
 		Examples: []string{
 			"clatch reload",
@@ -411,12 +465,17 @@ var commandCatalog = []commandSpec{
 		Description:  "Run a two-phase policy update through the intersection of old and new CIDRs.",
 		Mutating:     true,
 		RequiresRoot: true,
+		Subcommands: []subcommandSpec{
+			{Name: "stage", Summary: "Stage a candidate policy source into a transaction directory"},
+			{Name: "commit", Summary: "Commit a staged policy transaction"},
+			{Name: "rollback", Summary: "Roll back a staged policy transaction"},
+		},
 		Flags: []flagSpec{
 			{Name: "--config", Type: "path", Description: "Gateway configuration path (alternative to positional CONFIG)"},
 			{Name: "--dir", Type: "path", Description: "Transaction directory (alternative to positional DIRECTORY)"},
 			{Name: "--source", Type: "path", Description: "Candidate policy source JSON (for stage)"},
 			{Name: "--json", Type: "bool", Description: "Write structured JSON output"},
-			{Name: "--format", Type: "string", Default: "text", Description: "Output format: text or json"},
+			{Name: "--format", Type: "string", Default: "text", Values: []string{"text", "json"}, Description: "Output format: text or json"},
 		},
 	},
 	{
@@ -426,6 +485,10 @@ var commandCatalog = []commandSpec{
 		Usage:       []string{"clatch diagnostic ping|traceroute CONFIG [options]"},
 		Description: "Run ping or traceroute under the restricted diagnostic account allowed by the egress guard.",
 		LinuxOnly:   true,
+		Subcommands: []subcommandSpec{
+			{Name: "ping", Summary: "Run restricted ICMP ping"},
+			{Name: "traceroute", Summary: "Run restricted traceroute"},
+		},
 	},
 	{
 		Name:        "version",
@@ -436,7 +499,7 @@ var commandCatalog = []commandSpec{
 		Flags: []flagSpec{
 			{Name: "--short", Type: "bool", Description: "Print only the concise version string (e.g. v0.1.0 or dev+abc1234)"},
 			{Name: "--json", Type: "bool", Description: "Write structured JSON output"},
-			{Name: "--format", Type: "string", Default: "text", Description: "Output format: text or json"},
+			{Name: "--format", Type: "string", Default: "text", Values: []string{"text", "json"}, Description: "Output format: text or json"},
 		},
 	},
 	{
@@ -445,6 +508,9 @@ var commandCatalog = []commandSpec{
 		Summary:     "Render the single-arm IPv4 nftables guard ruleset (works offline)",
 		Usage:       []string{"clatch nft render CONFIG [TUN_IFINDEX] [--json]"},
 		Description: "Render the deterministic nftables ruleset from the gateway config and approved policy.",
+		Subcommands: []subcommandSpec{
+			{Name: "render", Summary: "Render nftables guard ruleset to stdout"},
+		},
 	},
 	{
 		Name:      "native",
@@ -457,6 +523,12 @@ var commandCatalog = []commandSpec{
 		},
 		Mutating:     true,
 		RequiresRoot: true,
+		Subcommands: []subcommandSpec{
+			{Name: "inspect", Summary: "Inspect native v2rayA state"},
+			{Name: "bind", Summary: "Bind native v2rayA TUN interface"},
+			{Name: "unbind", Summary: "Unbind native v2rayA TUN interface"},
+			{Name: "hook", Summary: "Invoke native v2rayA lifecycle hook"},
+		},
 	},
 	{
 		Name:         "tproxy",
@@ -466,6 +538,10 @@ var commandCatalog = []commandSpec{
 		Mutating:     true,
 		RequiresRoot: true,
 		LinuxOnly:    true,
+		Subcommands: []subcommandSpec{
+			{Name: "start", Summary: "Start TPROXY interception"},
+			{Name: "stop", Summary: "Stop TPROXY interception"},
+		},
 	},
 	{
 		Name:         "managed-tun",
@@ -475,12 +551,30 @@ var commandCatalog = []commandSpec{
 		Mutating:     true,
 		RequiresRoot: true,
 		LinuxOnly:    true,
+		Subcommands: []subcommandSpec{
+			{Name: "start", Summary: "Start managed TUN interception"},
+			{Name: "stop", Summary: "Stop managed TUN interception"},
+		},
 	},
 	{
 		Name:      "bpf",
 		Group:     "advanced",
 		Summary:   "Low-level TCX eBPF link, map, and counter operations",
 		LinuxOnly: true,
+		Subcommands: []subcommandSpec{
+			{Name: "attach", Summary: "Attach single-arm TCX egress program"},
+			{Name: "attach-wan", Summary: "Attach routed-WAN TCX egress program"},
+			{Name: "prepare", Summary: "Prepare next TCX generation"},
+			{Name: "replace", Summary: "Replace active TCX generation"},
+			{Name: "prune", Summary: "Prune old TCX generation"},
+			{Name: "verify", Summary: "Verify single-arm TCX attachment"},
+			{Name: "verify-wan", Summary: "Verify routed-WAN TCX attachment"},
+			{Name: "policy", Summary: "Update TCX policy map"},
+			{Name: "stats", Summary: "Read TCX per-CPU counters"},
+			{Name: "dump", Summary: "Dump active TCX policy map"},
+			{Name: "detach", Summary: "Detach single-arm TCX attachment"},
+			{Name: "detach-wan", Summary: "Detach routed-WAN TCX attachment"},
+		},
 		Usage: []string{
 			"clatch bpf attach|attach-wan IFACE OBJECT PINS POLICY UID 0 [TUN]",
 			"clatch bpf prepare OBJECT PINS POLICY UID 0 [TUN]",
@@ -544,7 +638,7 @@ func renderRootHelp() string {
 	out.WriteString("Inspect & diagnose\n")
 	writeGroupHelp(&out, []string{"status", "health", "doctor", "explain", "stats", "guard verify", "config check", "version"})
 	out.WriteString("\nSetup & schemas\n")
-	writeGroupHelp(&out, []string{"init", "schema"})
+	writeGroupHelp(&out, []string{"init", "schema", "completion"})
 	out.WriteString("\nManage a gateway\n")
 	writeGroupHelp(&out, []string{"install", "upgrade", "uninstall", "whitelist", "reload", "policy", "diagnostic"})
 	out.WriteString("\nAdvanced commands: bpf, nft, native, tproxy, managed-tun.\n")
