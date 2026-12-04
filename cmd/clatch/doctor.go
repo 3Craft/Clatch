@@ -5,7 +5,7 @@ import (
 	"os"
 	"strings"
 
-	"clatch-gateway/internal/openwrt"
+	"clatch-gateway/internal/policy"
 )
 
 type doctorCheck struct {
@@ -76,9 +76,9 @@ func runDoctorChecks(configPath string, configExplicit bool, profilePath, openwr
 	primaryRouted := false
 	if _, err := os.Stat(configPath); err == nil {
 		validatedPrimary = true
-		if detectConfigFileMode(configPath) == modeOpenWrt {
+		if detectConfigFileMode(configPath) == modeRouted {
 			primaryRouted = true
-			if _, checkErr := openwrt.ReadConfig(configPath); checkErr != nil {
+			if _, checkErr := policy.ReadRoutedConfig(configPath); checkErr != nil {
 				report.add(doctorCheck{
 					ID:      "config.gateway",
 					Status:  "fail",
@@ -112,12 +112,12 @@ func runDoctorChecks(configPath string, configExplicit bool, profilePath, openwr
 	// Optional explicit --openwrt or legacy /etc/clatch/openwrt.json validation
 	checkLegacy := openwrtPath
 	if checkLegacy == "" && !validatedPrimary {
-		if _, err := os.Stat(openwrt.LegacyConfigPath); err == nil {
-			checkLegacy = openwrt.LegacyConfigPath
+		if _, err := os.Stat(policy.LegacyRoutedConfigPath); err == nil {
+			checkLegacy = policy.LegacyRoutedConfigPath
 		}
 	}
 	if checkLegacy != "" && checkLegacy != configPath {
-		if _, err := openwrt.ReadConfig(checkLegacy); err != nil {
+		if _, err := policy.ReadRoutedConfig(checkLegacy); err != nil {
 			report.add(doctorCheck{
 				ID:      "config.gateway",
 				Status:  "fail",

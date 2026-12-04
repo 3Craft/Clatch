@@ -12,16 +12,20 @@ import (
 
 	"clatch-gateway/internal/deploy"
 	"clatch-gateway/internal/health"
-	"clatch-gateway/internal/openwrt"
 	"clatch-gateway/internal/policy"
 )
 
 func TestVersionTextAndJSON(t *testing.T) {
-	for _, args := range [][]string{{"version"}, {"--version"}, {"-v"}} {
+	for _, args := range [][]string{{"version"}, {"--version"}, {"-v"}, {"-V"}} {
 		var stdout, stderr bytes.Buffer
 		if code := execute(args, &stdout, &stderr); code != 0 || stderr.Len() != 0 || !strings.Contains(stdout.String(), "Clatch ") {
 			t.Fatalf("%v: code=%d stdout=%q stderr=%q", args, code, stdout.String(), stderr.String())
 		}
+	}
+	var shortOut, shortErr bytes.Buffer
+	if code := execute([]string{"version", "--short"}, &shortOut, &shortErr); code != 0 || shortErr.Len() != 0 ||
+		strings.Contains(strings.TrimSpace(shortOut.String()), "\n") || strings.TrimSpace(shortOut.String()) == "" {
+		t.Fatalf("version --short failed: code=%d stdout=%q stderr=%q", code, shortOut.String(), shortErr.String())
 	}
 	var stdout, stderr bytes.Buffer
 	if code := execute([]string{"version", "--json"}, &stdout, &stderr); code != 0 || stderr.Len() != 0 {
@@ -206,15 +210,24 @@ func TestInitGeneratesValidConfigs(t *testing.T) {
 		t.Fatalf("generated health.json failed ReadDefaults: %v", err)
 	}
 
-	// init openwrt & ReadConfig validation
+	// init routed / openwrt alias & ReadRoutedConfig validation
 	owrtPath := filepath.Join(dir, "openwrt.json")
 	stdout.Reset()
 	stderr.Reset()
 	if code := execute([]string{"init", "openwrt", "--policy", policyPath, "--output", owrtPath}, &stdout, &stderr); code != 0 {
 		t.Fatalf("init openwrt failed: code=%d stderr=%q", code, stderr.String())
 	}
-	if _, err := openwrt.ReadConfig(owrtPath); err != nil {
-		t.Fatalf("generated openwrt.json failed ReadConfig: %v", err)
+	if _, err := policy.ReadRoutedConfig(owrtPath); err != nil {
+		t.Fatalf("generated openwrt.json failed ReadRoutedConfig: %v", err)
+	}
+	routedPath := filepath.Join(dir, "routed.json")
+	stdout.Reset()
+	stderr.Reset()
+	if code := execute([]string{"init", "routed", "--policy", policyPath, "--output", routedPath}, &stdout, &stderr); code != 0 {
+		t.Fatalf("init routed failed: code=%d stderr=%q", code, stderr.String())
+	}
+	if _, err := policy.ReadRoutedConfig(routedPath); err != nil {
+		t.Fatalf("generated routed.json failed ReadRoutedConfig: %v", err)
 	}
 }
 

@@ -6,15 +6,14 @@ import (
 	"path/filepath"
 	"strings"
 
-	"clatch-gateway/internal/openwrt"
 	"clatch-gateway/internal/policy"
 )
 
 type targetMode string
 
 const (
-	modeLinux   targetMode = "linux"
-	modeOpenWrt targetMode = "openwrt"
+	modeSingleArm targetMode = "single-arm"
+	modeRouted    targetMode = "routed"
 )
 
 type resolvedTarget struct {
@@ -22,15 +21,15 @@ type resolvedTarget struct {
 	Path string
 }
 
-// resolveGatewayTarget picks between the single-arm Linux gateway config and the
+// resolveGatewayTarget picks between the single-arm gateway config and the
 // routed-WAN gateway config automatically by inspecting /etc/clatch/config.json
 // (falling back to legacy /etc/clatch/openwrt.json if present).
-func resolveGatewayTarget(configPath string, configExplicit bool, openwrtPath string) (resolvedTarget, error) {
-	if openwrtPath != "" && configExplicit {
+func resolveGatewayTarget(configPath string, configExplicit bool, routedPath string) (resolvedTarget, error) {
+	if routedPath != "" && configExplicit {
 		return resolvedTarget{}, usageError("use either --config or --openwrt, not both")
 	}
-	if openwrtPath != "" {
-		return resolvedTarget{Mode: modeOpenWrt, Path: openwrtPath}, nil
+	if routedPath != "" {
+		return resolvedTarget{Mode: modeRouted, Path: routedPath}, nil
 	}
 	if configExplicit {
 		return resolvedTarget{Mode: detectConfigFileMode(configPath), Path: configPath}, nil
@@ -41,14 +40,14 @@ func resolveGatewayTarget(configPath string, configExplicit bool, openwrtPath st
 			Path: policy.DefaultConfigPath,
 		}, nil
 	}
-	if pathExists(openwrt.LegacyConfigPath) {
-		return resolvedTarget{Mode: modeOpenWrt, Path: openwrt.LegacyConfigPath}, nil
+	if pathExists(policy.LegacyRoutedConfigPath) {
+		return resolvedTarget{Mode: modeRouted, Path: policy.LegacyRoutedConfigPath}, nil
 	}
-	return resolvedTarget{Mode: modeLinux, Path: policy.DefaultConfigPath}, nil
+	return resolvedTarget{Mode: modeSingleArm, Path: policy.DefaultConfigPath}, nil
 }
 
-// detectConfigFileMode inspects a JSON config file to distinguish OpenWrt
-// configs (which declare "uplinks" or "lan_devices") from Linux gateway configs.
+// detectConfigFileMode inspects a JSON config file to distinguish routed-WAN
+// configs (which declare "uplinks" or "lan_devices") from single-arm configs.
 func detectConfigFileMode(path string) targetMode {
 	raw, err := os.ReadFile(path)
 	if err == nil {
@@ -59,17 +58,17 @@ func detectConfigFileMode(path string) targetMode {
 			_, hasIface := fields["interface"]
 			_, hasApproved := fields["approved_policy"]
 			if (hasUplinks || hasLANDevices) && !hasIface && !hasApproved {
-				return modeOpenWrt
+				return modeRouted
 			}
 			if hasIface || hasApproved {
-				return modeLinux
+				return modeSingleArm
 			}
 		}
 	}
 	if filepath.Base(path) == "openwrt.json" {
-		return modeOpenWrt
+		return modeRouted
 	}
-	return modeLinux
+	return modeSingleArm
 }
 
 // extractConfigFlag scans raw args (before "--") for an explicit --config value.

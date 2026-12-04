@@ -1,4 +1,4 @@
-package openwrt
+package deploy
 
 import (
 	"os"
@@ -7,10 +7,10 @@ import (
 	"testing"
 )
 
-func TestOpenWrtInstallAndGenerateDHCP(t *testing.T) {
+func TestNetifdInstallAndGenerateDHCP(t *testing.T) {
 	dir := t.TempDir()
 	policyPath := filepath.Join(dir, "policy.json")
-	cfgPath := filepath.Join(dir, "openwrt.json")
+	cfgPath := filepath.Join(dir, "config.json")
 	protoDir := filepath.Join(dir, "proto")
 
 	if err := os.MkdirAll(protoDir, 0755); err != nil {
@@ -29,7 +29,7 @@ func TestOpenWrtInstallAndGenerateDHCP(t *testing.T) {
 	}
 
 	// Dry run leaves files unwritten.
-	dry, err := Install(InstallOptions{ConfigPath: cfgPath, ProtoDir: protoDir, DryRun: true})
+	dry, err := InstallNetifd(NetifdInstallOptions{ConfigPath: cfgPath, ProtoDir: protoDir, DryRun: true})
 	if err != nil || dry.Applied || len(dry.Files) != 2 {
 		t.Fatalf("dry run failed: %+v, err=%v", dry, err)
 	}
@@ -38,7 +38,7 @@ func TestOpenWrtInstallAndGenerateDHCP(t *testing.T) {
 	}
 
 	// Real install writes both clatch_static.sh and clatch_dhcp.sh.
-	res, err := Install(InstallOptions{ConfigPath: cfgPath, ProtoDir: protoDir, DryRun: false})
+	res, err := InstallNetifd(NetifdInstallOptions{ConfigPath: cfgPath, ProtoDir: protoDir, DryRun: false})
 	if err != nil || !res.Applied || len(res.Files) != 2 {
 		t.Fatalf("install failed: %+v, err=%v", res, err)
 	}

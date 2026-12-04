@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"clatch-gateway/internal/deploy"
-	"clatch-gateway/internal/openwrt"
+	"clatch-gateway/internal/policy"
 )
 
 func runInstall(args []string) (any, error) {
@@ -50,8 +50,8 @@ func runInstall(args []string) (any, error) {
 	}
 
 	if action == "plan" || action == "apply" {
-		if owrtPath, isOWRT := detectOpenWrtInstallTarget(options.config, profileFlag, backupFlag, positional); isOWRT {
-			return runOpenWrtInstallTarget(owrtPath, protoDir, action == "plan", options.json)
+		if routedPath, isRouted := detectRoutedInstallTarget(options.config, profileFlag, backupFlag, positional); isRouted {
+			return runNetifdInstallTarget(routedPath, protoDir, action == "plan", options.json)
 		}
 	}
 
@@ -114,7 +114,7 @@ func runInstall(args []string) (any, error) {
 	return res, nil
 }
 
-func detectOpenWrtInstallTarget(configFlag, profileFlag, backupFlag string, positional []string) (string, bool) {
+func detectRoutedInstallTarget(configFlag, profileFlag, backupFlag string, positional []string) (string, bool) {
 	if backupFlag != "" || len(positional) > 1 {
 		return "", false
 	}
@@ -126,22 +126,22 @@ func detectOpenWrtInstallTarget(configFlag, profileFlag, backupFlag string, posi
 		candidate = positional[0]
 	}
 	if candidate != "" {
-		if detectConfigFileMode(candidate) == modeOpenWrt {
+		if detectConfigFileMode(candidate) == modeRouted {
 			return candidate, true
 		}
 		return "", false
 	}
-	if pathExists(openwrt.DefaultConfigPath) && detectConfigFileMode(openwrt.DefaultConfigPath) == modeOpenWrt {
-		return openwrt.DefaultConfigPath, true
+	if pathExists(policy.DefaultConfigPath) && detectConfigFileMode(policy.DefaultConfigPath) == modeRouted {
+		return policy.DefaultConfigPath, true
 	}
-	if pathExists(openwrt.LegacyConfigPath) {
-		return openwrt.LegacyConfigPath, true
+	if pathExists(policy.LegacyRoutedConfigPath) {
+		return policy.LegacyRoutedConfigPath, true
 	}
 	return "", false
 }
 
-func runOpenWrtInstallTarget(configPath, protoDir string, dryRun, asJSON bool) (any, error) {
-	result, err := openwrt.Install(openwrt.InstallOptions{
+func runNetifdInstallTarget(configPath, protoDir string, dryRun, asJSON bool) (any, error) {
+	result, err := deploy.InstallNetifd(deploy.NetifdInstallOptions{
 		ConfigPath: configPath,
 		ProtoDir:   protoDir,
 		DryRun:     dryRun,

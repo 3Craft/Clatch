@@ -7,8 +7,8 @@ import (
 	"sort"
 	"strings"
 
+	"clatch-gateway/internal/gateway"
 	"clatch-gateway/internal/guard"
-	"clatch-gateway/internal/openwrt"
 	"clatch-gateway/internal/policy"
 )
 
@@ -48,8 +48,8 @@ func runStats(args []string) (any, error) {
 	}
 
 	var report statsReport
-	if target.Mode == modeOpenWrt {
-		uplinks, err := openwrt.UplinkStats(target.Path)
+	if target.Mode == modeRouted {
+		uplinks, err := gateway.RoutedUplinkStats(target.Path)
 		if err != nil {
 			return nil, err
 		}

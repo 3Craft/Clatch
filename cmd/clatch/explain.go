@@ -5,7 +5,6 @@ import (
 	"net/netip"
 	"strings"
 
-	"clatch-gateway/internal/openwrt"
 	"clatch-gateway/internal/policy"
 )
 
@@ -76,8 +75,8 @@ func runExplain(args []string) (any, error) {
 	}
 
 	var report explainReport
-	if targetCfg.Mode == modeOpenWrt {
-		cfg, err := openwrt.ReadConfig(targetCfg.Path)
+	if targetCfg.Mode == modeRouted {
+		cfg, err := policy.ReadRoutedConfig(targetCfg.Path)
 		if err != nil {
 			return nil, err
 		}
@@ -90,7 +89,7 @@ func runExplain(args []string) (any, error) {
 			Verdict: verdict,
 		}
 		if live {
-			liveVerdict, liveErr := explainOpenWrtLiveKernel(addr, cfg)
+			liveVerdict, liveErr := explainRoutedLiveKernel(addr, cfg)
 			if liveErr != nil {
 				if liveErr == errUnsupportedPlatform || strings.Contains(liveErr.Error(), errUnsupportedPlatform.Error()) {
 					return nil, liveErr

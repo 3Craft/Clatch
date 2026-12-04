@@ -251,6 +251,9 @@ func runSchema(args []string) (any, error) {
 	if listOnly || name == "" {
 		return schemaListResult(options.json), nil
 	}
+	if name == "routed" {
+		name = "openwrt"
+	}
 	entry, ok := schemaCatalog[name]
 	if !ok {
 		return nil, usageError("unknown schema %q (run `clatch schema --list`)", name)

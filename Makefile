@@ -1,14 +1,15 @@
 GO ?= go
 CLANG ?= clang
 CC ?= cc
-VERSION ?= dev
+VERSION ?= $(shell git describe --tags --exact-match 2>/dev/null || echo dev)
 COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || true)
+BUILD_TIME ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 BPF_IMAGE ?= clatch-bpf-builder
 BPF_OBJECT := internal/guard/gateway_bpfel.o
 BPF_HEADERS ?= /usr/include/$(shell $(CC) -dumpmachine)
 BINARIES := dist/clatch-linux-amd64 dist/clatch-linux-arm64
 MACOS_BINARY := dist/clatch-darwin-$(shell $(GO) env GOARCH)
-LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT)
+LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.buildTime=$(BUILD_TIME)
 
 .PHONY: all bpf bpf-container macos test clean
 all: $(BINARIES)

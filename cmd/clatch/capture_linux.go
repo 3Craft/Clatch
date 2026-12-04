@@ -7,7 +7,6 @@ import (
 	"strconv"
 
 	"clatch-gateway/internal/capture"
-	"clatch-gateway/internal/openwrt"
 )
 
 func runCapture(args []string) (any, error) {
@@ -27,8 +26,8 @@ func runCapture(args []string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if target.Mode == modeOpenWrt {
-			if err := openwrt.StopTPROXY(); err != nil {
+		if target.Mode == modeRouted {
+			if err := capture.StopRoutedTPROXY(); err != nil {
 				return nil, err
 			}
 			res := inspection{value: map[string]any{"state": "stopped"}}
@@ -53,11 +52,11 @@ func runCapture(args []string) (any, error) {
 				return nil, errUsage
 			}
 		}
-		if detectConfigFileMode(pos[0]) == modeOpenWrt {
+		if detectConfigFileMode(pos[0]) == modeRouted {
 			if port < 1024 {
 				return nil, usageError("TPROXY start requires a port >= 1024")
 			}
-			if err := openwrt.StartTPROXY(pos[0], uint16(port)); err != nil {
+			if err := capture.StartRoutedTPROXY(pos[0], uint16(port)); err != nil {
 				return nil, err
 			}
 			res := inspection{value: map[string]any{"state": "started", "config": pos[0], "port": uint16(port)}}

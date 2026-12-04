@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"clatch-gateway/internal/firewall"
 	"clatch-gateway/internal/gateway"
 	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/proxy"
@@ -83,20 +84,37 @@ func StopTPROXY() error {
 	return stopMode(tproxy)
 }
 
-func StartRoutedTPROXY(configPath string, port uint16, lanDevices, lan4, direct4 string) error {
+func StartRoutedTPROXY(configPath string, port uint16) error {
+	if port < 1024 {
+		return fmt.Errorf("TPROXY port must be 1024 or higher")
+	}
+	cfg, err := policy.ReadRoutedConfig(configPath)
+	if err != nil {
+		return err
+	}
+	if cfg.ProxyDevice != "" {
+		return fmt.Errorf("TPROXY and a TUN device cannot share the same gateway profile")
+	}
 	path, err := resolve(configPath)
 	if err != nil {
 		return err
 	}
 	owner := state{Config: path, Port: port}
-	rules := renderRoutedTPROXY(lanDevices, lan4, direct4, port)
-	return gateway.WithLock(func() error {
-		return routedTPROXY.start(owner, rules, managedTUN)
+	rules := renderRoutedTPROXY(firewall.QuoteDevices(cfg.LANDevices), cfg.LAN4Elements(), cfg.Direct4Elements(), port)
+	return gateway.WithRoutedLock(func() error {
+		if err := gateway.VerifyRoutedAll(cfg); err != nil {
+			return err
+		}
+		return gateway.WithLock(func() error {
+			return routedTPROXY.start(owner, rules, managedTUN)
+		})
 	})
 }
 
 func StopRoutedTPROXY() error {
-	return stopMode(routedTPROXY)
+	return gateway.WithRoutedLock(func() error {
+		return stopMode(routedTPROXY)
+	})
 }
 
 func resolve(path string) (string, error) {

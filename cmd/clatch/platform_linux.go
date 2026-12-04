@@ -16,8 +16,8 @@ import (
 
 	"clatch-gateway/internal/deploy"
 	"clatch-gateway/internal/diagnostic"
+	"clatch-gateway/internal/gateway"
 	"clatch-gateway/internal/guard"
-	"clatch-gateway/internal/openwrt"
 	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/system"
 )
@@ -193,21 +193,25 @@ func runReload(args []string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if target.Mode == modeOpenWrt {
-		report, err := openwrt.Reload(target.Path)
+	if target.Mode == modeRouted {
+		report, err := gateway.ReloadRouted(target.Path)
 		if err != nil {
 			return nil, err
 		}
 		res := inspection{value: report}
 		if !options.json {
-			res.text = formatOpenWrtReload(report)
+			res.text = formatRoutedReload(report)
 		}
 		return res, nil
 	}
 	return nil, fmt.Errorf("`clatch reload` applies to routed-WAN configs; for %s use `clatch whitelist refresh --apply` (native v2rayA) or `clatch policy stage/commit` (standalone)", target.Path)
 }
 
-func formatOpenWrtReload(r openwrt.ReloadResult) string {
+func applyRoutedLiveReload(configPath string) (policy.ReloadResult, error) {
+	return gateway.ReloadRouted(configPath)
+}
+
+func formatRoutedReload(r policy.ReloadResult) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "Guard policy reloaded\nConfiguration  %s\nPolicy         %s (%d direct networks)\nnftables       reloaded=%t\n",
 		r.Config, r.Policy, r.DirectNetworks, r.NFTApplied)
@@ -221,8 +225,8 @@ func formatOpenWrtReload(r openwrt.ReloadResult) string {
 	return out.String()
 }
 
-func explainOpenWrtLiveKernel(addr netip.Addr, cfg openwrt.Config) (policy.Verdict, error) {
-	pinsList, err := openwrt.AttachedPins(cfg)
+func explainRoutedLiveKernel(addr netip.Addr, cfg policy.RoutedConfig) (policy.Verdict, error) {
+	pinsList, err := gateway.AttachedRoutedPins(cfg)
 	if err != nil {
 		return policy.Verdict{}, err
 	}

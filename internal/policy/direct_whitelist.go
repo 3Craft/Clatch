@@ -1,4 +1,4 @@
-package openwrt
+package policy
 
 import (
 	"encoding/json"
@@ -8,12 +8,11 @@ import (
 	"slices"
 	"strings"
 
-	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/system"
 )
 
-// WhitelistRequest describes an OpenWrt direct-policy whitelist inspection or edit.
-type WhitelistRequest struct {
+// DirectWhitelistRequest describes an inspection or edit against a routed gateway's direct policy.json.
+type DirectWhitelistRequest struct {
 	ConfigPath string
 	Action     string
 	Inputs     []string
@@ -31,7 +30,7 @@ type ReloadUplinkResult struct {
 	ProgramID uint32 `json:"program_id,omitempty"`
 }
 
-// ReloadResult summarizes a live OpenWrt policy reload across uplinks and nftables.
+// ReloadResult summarizes a live routed-WAN policy reload across uplinks and nftables.
 type ReloadResult struct {
 	Config         string               `json:"config"`
 	Policy         string               `json:"policy"`
@@ -40,8 +39,8 @@ type ReloadResult struct {
 	Uplinks        []ReloadUplinkResult `json:"uplinks"`
 }
 
-// WhitelistResult reports the outcome of an OpenWrt whitelist inspection or edit.
-type WhitelistResult struct {
+// DirectWhitelistResult reports the outcome of a direct whitelist inspection or edit.
+type DirectWhitelistResult struct {
 	Action         string        `json:"action"`
 	Config         string        `json:"config"`
 	Policy         string        `json:"policy"`
@@ -55,6 +54,9 @@ type WhitelistResult struct {
 	AlreadyCovered []string      `json:"already_covered,omitempty"`
 	Reload         *ReloadResult `json:"reload,omitempty"`
 }
+
+// LiveReloadFunc atomically applies the updated policy.json to live kernel state.
+type LiveReloadFunc func(configPath string) (ReloadResult, error)
 
 // ParseIPv4Entries parses bare IPv4 addresses (defaulting to /32) and canonical IPv4 CIDRs.
 func ParseIPv4Entries(values []string) ([]netip.Prefix, error) {
@@ -90,38 +92,32 @@ func ParseIPv4Entries(values []string) ([]netip.Prefix, error) {
 	return slices.Compact(out), nil
 }
 
-// ManageWhitelist previews or atomically applies changes to the OpenWrt policy.json
-// and hot-reloads active TCX eBPF maps and nftables when Apply is true.
-func ManageWhitelist(req WhitelistRequest) (WhitelistResult, error) {
-	return manageWhitelistWithHook(req, applyLivePolicyReload)
-}
-
-type liveReloadHook func(configPath string) (ReloadResult, error)
-
-func manageWhitelistWithHook(req WhitelistRequest, reloadFn liveReloadHook) (WhitelistResult, error) {
+// ManageDirectWhitelist previews or atomically applies changes to a routed gateway's policy.json
+// and invokes reloadFn when Apply is true.
+func ManageDirectWhitelist(req DirectWhitelistRequest, reloadFn LiveReloadFunc) (DirectWhitelistResult, error) {
 	if req.ConfigPath == "" {
 		req.ConfigPath = DefaultConfigPath
 	}
-	cfg, err := ReadConfig(req.ConfigPath)
+	cfg, err := ReadRoutedConfig(req.ConfigPath)
 	if err != nil {
-		return WhitelistResult{}, err
+		return DirectWhitelistResult{}, err
 	}
-	source, err := policy.ReadSource(cfg.Policy)
+	source, err := ReadSource(cfg.Policy)
 	if err != nil {
-		return WhitelistResult{}, err
+		return DirectWhitelistResult{}, err
 	}
-	current, err := policy.Parse(source.Networks)
+	current, err := Parse(source.Networks)
 	if err != nil {
-		return WhitelistResult{}, err
+		return DirectWhitelistResult{}, err
 	}
 
-	res := WhitelistResult{
+	res := DirectWhitelistResult{
 		Action:        req.Action,
 		Config:        req.ConfigPath,
 		Policy:        cfg.Policy,
 		TotalNetworks: len(current),
 		HostEntries:   hostEntries(current),
-		Networks:      policy.Strings(current),
+		Networks:      Strings(current),
 	}
 
 	if req.Action == "show" {
@@ -131,10 +127,10 @@ func manageWhitelistWithHook(req WhitelistRequest, reloadFn liveReloadHook) (Whi
 
 	inputs, err := ParseIPv4Entries(req.Inputs)
 	if err != nil {
-		return WhitelistResult{}, err
+		return DirectWhitelistResult{}, err
 	}
 	if len(inputs) == 0 {
-		return WhitelistResult{}, fmt.Errorf("no IPv4 addresses or CIDRs supplied")
+		return DirectWhitelistResult{}, fmt.Errorf("no IPv4 addresses or CIDRs supplied")
 	}
 
 	var nextRaw []string
@@ -166,9 +162,9 @@ func manageWhitelistWithHook(req WhitelistRequest, reloadFn liveReloadHook) (Whi
 		for _, p := range inputs {
 			if !slices.Contains(current, p) {
 				if cover, ok := coveringPrefix(current, p); ok {
-					return WhitelistResult{}, fmt.Errorf("no exact policy entry %s (covered by %s)", p, cover)
+					return DirectWhitelistResult{}, fmt.Errorf("no exact policy entry %s (covered by %s)", p, cover)
 				}
-				return WhitelistResult{}, fmt.Errorf("no exact policy entry %s", p)
+				return DirectWhitelistResult{}, fmt.Errorf("no exact policy entry %s", p)
 			}
 			toRemove[p] = true
 		}
@@ -179,24 +175,24 @@ func manageWhitelistWithHook(req WhitelistRequest, reloadFn liveReloadHook) (Whi
 			}
 		}
 		if len(nextRaw) == 0 {
-			return WhitelistResult{}, fmt.Errorf("cannot remove all direct networks from policy")
+			return DirectWhitelistResult{}, fmt.Errorf("cannot remove all direct networks from policy")
 		}
 	default:
-		return WhitelistResult{}, fmt.Errorf("unknown whitelist action %q", req.Action)
+		return DirectWhitelistResult{}, fmt.Errorf("unknown whitelist action %q", req.Action)
 	}
 
-	next, err := policy.Parse(nextRaw)
+	next, err := Parse(nextRaw)
 	if err != nil {
-		return WhitelistResult{}, err
+		return DirectWhitelistResult{}, err
 	}
-	if policy.Elements(next, 32) == "" {
-		return WhitelistResult{}, fmt.Errorf("policy requires at least one approved IPv4 destination")
+	if Elements(next, 32) == "" {
+		return DirectWhitelistResult{}, fmt.Errorf("policy requires at least one approved IPv4 destination")
 	}
 
 	added, removed = diffPrefixes(current, next)
 	res.TotalNetworks = len(next)
 	res.HostEntries = hostEntries(next)
-	res.Networks = policy.Strings(next)
+	res.Networks = Strings(next)
 	res.Added = added
 	res.Removed = removed
 	res.AlreadyCovered = alreadyCovered
@@ -211,26 +207,26 @@ func manageWhitelistWithHook(req WhitelistRequest, reloadFn liveReloadHook) (Whi
 
 	oldBytes, err := os.ReadFile(cfg.Policy)
 	if err != nil {
-		return WhitelistResult{}, err
+		return DirectWhitelistResult{}, err
 	}
 	mode := os.FileMode(0600)
 	if info, statErr := os.Stat(cfg.Policy); statErr == nil {
 		mode = info.Mode().Perm()
 	}
 
-	updatedSource := policy.Source{
+	updatedSource := Source{
 		Schema:   1,
-		Networks: policy.Strings(next),
+		Networks: Strings(next),
 		Metadata: source.Metadata,
 	}
 	newBytes, err := json.MarshalIndent(updatedSource, "", "  ")
 	if err != nil {
-		return WhitelistResult{}, err
+		return DirectWhitelistResult{}, err
 	}
 	newBytes = append(newBytes, '\n')
 
 	if err := system.WriteAtomic(cfg.Policy, newBytes, mode); err != nil {
-		return WhitelistResult{}, fmt.Errorf("write policy %s: %w", cfg.Policy, err)
+		return DirectWhitelistResult{}, fmt.Errorf("write policy %s: %w", cfg.Policy, err)
 	}
 
 	if reloadFn != nil {
@@ -238,9 +234,9 @@ func manageWhitelistWithHook(req WhitelistRequest, reloadFn liveReloadHook) (Whi
 		if err != nil {
 			// Restore previous policy.json so disk state stays consistent with kernel state.
 			if rbErr := system.WriteAtomic(cfg.Policy, oldBytes, mode); rbErr != nil {
-				return WhitelistResult{}, fmt.Errorf("reload failed (%v); policy rollback also failed: %w", err, rbErr)
+				return DirectWhitelistResult{}, fmt.Errorf("reload failed (%v); policy rollback also failed: %w", err, rbErr)
 			}
-			return WhitelistResult{}, fmt.Errorf("reload failed (policy.json restored): %w", err)
+			return DirectWhitelistResult{}, fmt.Errorf("reload failed (policy.json restored): %w", err)
 		}
 		res.Reload = &reloadRes
 	}

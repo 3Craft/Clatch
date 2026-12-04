@@ -60,10 +60,20 @@ func TestCrossPlatformOfflineVerifier(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. version, help --json, schema work on all platforms.
+	// 1. version (including -V and --short), help --json, schema work on all platforms.
 	var stdout, stderr bytes.Buffer
 	if code := execute([]string{"version", "--json"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("version --json: code=%d stderr=%q", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := execute([]string{"-V"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "Clatch ") {
+		t.Fatalf("-V: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := execute([]string{"version", "--short"}, &stdout, &stderr); code != 0 || strings.TrimSpace(stdout.String()) == "" {
+		t.Fatalf("version --short: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 	stdout.Reset()
 	stderr.Reset()
@@ -115,6 +125,13 @@ func TestCrossPlatformOfflineVerifier(t *testing.T) {
 	if code := execute([]string{"config", "check", owrtPath}, &stdout, &stderr); code != 0 ||
 		!strings.Contains(stdout.String(), "Configuration is valid") {
 		t.Fatalf("unified config check for routed gateway: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := execute([]string{"nft", "render", owrtPath}, &stdout, &stderr); code != 0 ||
+		!strings.Contains(stdout.String(), "table inet clatch_routed_wan") {
+		t.Fatalf("unified nft render for routed gateway: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 
 	stdout.Reset()

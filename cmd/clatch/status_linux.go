@@ -11,7 +11,6 @@ import (
 	"clatch-gateway/internal/deploy"
 	"clatch-gateway/internal/gateway"
 	"clatch-gateway/internal/native"
-	"clatch-gateway/internal/openwrt"
 	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/system"
 )
@@ -60,14 +59,14 @@ func runStatus(args []string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if target.Mode == modeOpenWrt {
-		report, err := openwrt.Status(target.Path)
+	if target.Mode == modeRouted {
+		report, err := gateway.RoutedStatus(target.Path)
 		if err == nil && strict && report.State != "healthy" {
 			err = fmt.Errorf("gateway state is %s", report.State)
 		}
 		result := inspection{value: report}
 		if !options.json {
-			result.text = formatOpenWrtStatus(report)
+			result.text = formatRoutedStatus(report)
 		}
 		return result, err
 	}
@@ -253,7 +252,7 @@ func (r statusReport) text() string {
 	return out.String()
 }
 
-func formatOpenWrtStatus(r openwrt.StatusReport) string {
+func formatRoutedStatus(r gateway.RoutedStatusReport) string {
 	var out strings.Builder
 	fmt.Fprintf(&out, "Clatch is %s\nConfiguration  %s\n", r.State, r.Config)
 	if r.Policy != "" {

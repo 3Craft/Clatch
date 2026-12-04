@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"clatch-gateway/internal/openwrt"
 	"clatch-gateway/internal/policy"
 )
 
@@ -20,15 +19,15 @@ func runConfig(args []string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if target.Mode == modeOpenWrt {
-		return checkOpenWrtConfig(options, target.Path)
+	if target.Mode == modeRouted {
+		return checkRoutedConfig(options, target.Path)
 	}
 	result, err := checkConfig(target.Path)
 	return checkReport(options, result, formatConfigCheck(target.Path, result, err), err)
 }
 
-func checkOpenWrtConfig(options inspectionOptions, path string) (any, error) {
-	cfg, err := openwrt.ReadConfig(path)
+func checkRoutedConfig(options inspectionOptions, path string) (any, error) {
+	cfg, err := policy.ReadRoutedConfig(path)
 	data := map[string]any{}
 	if err == nil {
 		data["lan_devices"] = cfg.LANDevices

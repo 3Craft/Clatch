@@ -37,6 +37,28 @@ func runNFT(args []string) (any, error) {
 		return nil, errUsage
 	}
 	configPath := positional[0]
+	if detectConfigFileMode(configPath) == modeRouted {
+		if len(positional) != 1 {
+			return nil, usageError("routed gateway nft render does not accept a TUN ifindex")
+		}
+		cfg, err := policy.ReadRoutedConfig(configPath)
+		if err != nil {
+			return nil, err
+		}
+		rules := firewall.RenderRoutedGuard(cfg)
+		res := inspection{
+			value: map[string]any{
+				"config":          configPath,
+				"mode":            "routed",
+				"direct_networks": len(cfg.DirectPrefixes()),
+				"rules":           rules,
+			},
+		}
+		if !options.json {
+			res.text = rules
+		}
+		return res, nil
+	}
 	config, err := policy.ReadConfig(configPath)
 	if err != nil {
 		return nil, err

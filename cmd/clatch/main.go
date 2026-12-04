@@ -22,7 +22,7 @@ func execute(args []string, stdout, stderr io.Writer) int {
 	if code, handled := tryRunDiagnostic(args, stderr); handled {
 		return code
 	}
-	if len(args) >= 1 && (args[0] == "--version" || args[0] == "-v") {
+	if len(args) >= 1 && (args[0] == "--version" || args[0] == "-v" || args[0] == "-V") {
 		args = append([]string{"version"}, args[1:]...)
 	}
 	jsonRequested := wantJSON(args)

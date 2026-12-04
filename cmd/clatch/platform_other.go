@@ -9,7 +9,6 @@ import (
 	"runtime"
 
 	"clatch-gateway/internal/deploy"
-	"clatch-gateway/internal/openwrt"
 	"clatch-gateway/internal/policy"
 )
 
@@ -28,8 +27,8 @@ func runPlatformCommand(args []string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if target.Mode == modeOpenWrt {
-			return runOpenWrtWhitelist(args[1:])
+		if target.Mode == modeRouted {
+			return runRoutedWhitelist(args[1:])
 		}
 		return nil, unsupportedPlatformError(topicFor(args))
 	case "status", "health", "stats", "guard", "install", "upgrade", "uninstall",
@@ -48,8 +47,12 @@ func explainLiveKernel(_ netip.Addr, _ string) (policy.Verdict, error) {
 	return policy.Verdict{}, unsupportedPlatformError("explain --live")
 }
 
-func explainOpenWrtLiveKernel(_ netip.Addr, _ openwrt.Config) (policy.Verdict, error) {
+func explainRoutedLiveKernel(_ netip.Addr, _ policy.RoutedConfig) (policy.Verdict, error) {
 	return policy.Verdict{}, unsupportedPlatformError("explain --live")
+}
+
+func applyRoutedLiveReload(_ string) (policy.ReloadResult, error) {
+	return policy.ReloadResult{}, unsupportedPlatformError("whitelist --apply")
 }
 
 func runHostDoctorChecks(report *doctorReport, _ string) {

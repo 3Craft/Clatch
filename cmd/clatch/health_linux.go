@@ -78,7 +78,7 @@ func runHealth(args []string) (any, error) {
 	if !request.Resolver.IsValid() && defaults.DNS != "" {
 		request.Resolver, _ = health.ParseResolver(defaults.DNS)
 	}
-	if target.Mode == modeLinux && (options.explicit || !request.Resolver.IsValid()) {
+	if target.Mode == modeSingleArm && (options.explicit || !request.Resolver.IsValid()) {
 		config, err := policy.ReadConfig(target.Path)
 		if err != nil && (options.explicit || !errors.Is(err, os.ErrNotExist)) {
 			return failedHealth(options, request, err)

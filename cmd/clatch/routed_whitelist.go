@@ -1,20 +1,15 @@
 package main
 
 import (
-	"bufio"
-	"bytes"
-	"encoding/json"
 	"fmt"
-	"io"
-	"os"
 	"runtime"
 	"strings"
 
-	"clatch-gateway/internal/openwrt"
+	"clatch-gateway/internal/policy"
 )
 
-func runOpenWrtWhitelist(args []string) (any, error) {
-	req, file, showAll, asJSON, err := parseOpenWrtWhitelistArgs(args)
+func runRoutedWhitelist(args []string) (any, error) {
+	req, file, showAll, asJSON, err := parseRoutedWhitelistArgs(args)
 	if err != nil {
 		return nil, err
 	}
@@ -22,24 +17,24 @@ func runOpenWrtWhitelist(args []string) (any, error) {
 		return nil, unsupportedPlatformError("whitelist --apply")
 	}
 	if req.Action == "import" {
-		req.Inputs, err = readOpenWrtImportEntries(file)
+		req.Inputs, err = readWhitelistImportEntries(file)
 		if err != nil {
 			return nil, err
 		}
 	}
-	result, err := openwrt.ManageWhitelist(req)
+	result, err := policy.ManageDirectWhitelist(req, applyRoutedLiveReload)
 	if err != nil {
 		return nil, err
 	}
 	res := inspection{value: result}
 	if !asJSON {
-		res.text = formatOpenWrtWhitelistResult(result, showAll)
+		res.text = formatRoutedWhitelistResult(result, showAll)
 	}
 	return res, nil
 }
 
-func parseOpenWrtWhitelistArgs(args []string) (openwrt.WhitelistRequest, string, bool, bool, error) {
-	req := openwrt.WhitelistRequest{}
+func parseRoutedWhitelistArgs(args []string) (policy.DirectWhitelistRequest, string, bool, bool, error) {
+	req := policy.DirectWhitelistRequest{}
 	explicitConfig := false
 	var file string
 	var showAll bool
@@ -97,7 +92,7 @@ func parseOpenWrtWhitelistArgs(args []string) (openwrt.WhitelistRequest, string,
 			file = v
 		case "apply":
 			if hasEq {
-				b, err := parseOpenWrtBoolFlag(name, val)
+				b, err := parseBoolFlag(name, val)
 				if err != nil {
 					return req, "", false, false, err
 				}
@@ -107,7 +102,7 @@ func parseOpenWrtWhitelistArgs(args []string) (openwrt.WhitelistRequest, string,
 			}
 		case "replace":
 			if hasEq {
-				b, err := parseOpenWrtBoolFlag(name, val)
+				b, err := parseBoolFlag(name, val)
 				if err != nil {
 					return req, "", false, false, err
 				}
@@ -117,7 +112,7 @@ func parseOpenWrtWhitelistArgs(args []string) (openwrt.WhitelistRequest, string,
 			}
 		case "all":
 			if hasEq {
-				b, err := parseOpenWrtBoolFlag(name, val)
+				b, err := parseBoolFlag(name, val)
 				if err != nil {
 					return req, "", false, false, err
 				}
@@ -128,7 +123,7 @@ func parseOpenWrtWhitelistArgs(args []string) (openwrt.WhitelistRequest, string,
 		case "json":
 			jsonSet = true
 			if hasEq {
-				b, err := parseOpenWrtBoolFlag(name, val)
+				b, err := parseBoolFlag(name, val)
 				if err != nil {
 					return req, "", false, false, err
 				}
@@ -202,59 +197,13 @@ func parseOpenWrtWhitelistArgs(args []string) (openwrt.WhitelistRequest, string,
 		if target, tErr := resolveGatewayTarget("", false, ""); tErr == nil {
 			req.ConfigPath = target.Path
 		} else {
-			req.ConfigPath = openwrt.DefaultConfigPath
+			req.ConfigPath = policy.DefaultConfigPath
 		}
 	}
 	return req, file, showAll, asJSON, nil
 }
 
-func parseOpenWrtBoolFlag(name, val string) (bool, error) {
-	switch strings.ToLower(strings.TrimSpace(val)) {
-	case "true", "1":
-		return true, nil
-	case "false", "0":
-		return false, nil
-	default:
-		return false, usageError("invalid boolean value %q for --%s", val, name)
-	}
-}
-
-func readOpenWrtImportEntries(path string) ([]string, error) {
-	var input io.Reader = os.Stdin
-	if path != "-" {
-		file, err := os.Open(path)
-		if err != nil {
-			return nil, err
-		}
-		defer file.Close()
-		input = file
-	}
-	const maxImport = 1024 * 1024
-	data, err := io.ReadAll(io.LimitReader(input, maxImport+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > maxImport {
-		return nil, fmt.Errorf("whitelist import exceeds 1 MiB")
-	}
-	var values []string
-	if bytes.HasPrefix(bytes.TrimSpace(data), []byte("[")) {
-		if err := json.Unmarshal(data, &values); err != nil {
-			return nil, err
-		}
-		return values, nil
-	}
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	for scanner.Scan() {
-		line, _, _ := strings.Cut(scanner.Text(), "#")
-		if value := strings.TrimSpace(line); value != "" {
-			values = append(values, value)
-		}
-	}
-	return values, scanner.Err()
-}
-
-func formatOpenWrtWhitelistResult(r openwrt.WhitelistResult, showAll bool) string {
+func formatRoutedWhitelistResult(r policy.DirectWhitelistResult, showAll bool) string {
 	var out strings.Builder
 	switch {
 	case r.Action == "show":

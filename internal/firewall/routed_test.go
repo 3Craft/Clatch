@@ -1,4 +1,4 @@
-package openwrt
+package firewall
 
 import (
 	"encoding/json"
@@ -6,20 +6,22 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"clatch-gateway/internal/policy"
 )
 
-func TestUnmanagedEgressDevice(t *testing.T) {
+func TestRenderRoutedGuardUnmanagedEgressDevice(t *testing.T) {
 	dir := t.TempDir()
 	policyPath := filepath.Join(dir, "policy.json")
 	if err := os.WriteFile(policyPath, []byte(`{"schema":1,"networks":["192.0.2.1/32"]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, "openwrt.json")
-	config := Config{
+	path := filepath.Join(dir, "config.json")
+	config := policy.RoutedConfig{
 		Schema:     1,
 		LANDevices: []string{"br-lan"},
 		LAN:        []string{"192.168.100.0/24"},
-		Uplinks:    []Uplink{{Network: "wan", Device: "eth0"}},
+		Uplinks:    []policy.Uplink{{Network: "wan", Device: "eth0"}},
 		Policy:     policyPath,
 	}
 	for _, device := range []string{"eth2", "eth0", "br-lan"} {
@@ -31,7 +33,7 @@ func TestUnmanagedEgressDevice(t *testing.T) {
 		if err := os.WriteFile(path, data, 0600); err != nil {
 			t.Fatal(err)
 		}
-		loaded, err := ReadConfig(path)
+		loaded, err := policy.ReadRoutedConfig(path)
 		if device != "eth2" {
 			if err == nil {
 				t.Fatalf("accepted unmanaged egress on protected interface %s", device)
@@ -41,7 +43,7 @@ func TestUnmanagedEgressDevice(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		rules := loaded.rules()
+		rules := RenderRoutedGuard(loaded)
 		if !strings.Contains(rules, `set local_devices { type ifname; elements = { "lo", "br-lan", "eth2" }; }`) ||
 			!strings.Contains(rules, `set lan { type ifname; elements = { "br-lan" }; }`) {
 			t.Fatalf("unmanaged egress changed the protected LAN ingress set:\n%s", rules)

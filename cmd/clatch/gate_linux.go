@@ -8,7 +8,6 @@ import (
 
 	"clatch-gateway/internal/gateway"
 	"clatch-gateway/internal/guard"
-	"clatch-gateway/internal/openwrt"
 )
 
 func runGuard(args []string) (any, error) {
@@ -29,19 +28,19 @@ func runGuard(args []string) (any, error) {
 		if len(pos) != 3 {
 			return nil, errUsage
 		}
-		info, err := openwrt.Prepare(pos[0], pos[1], pos[2])
+		info, err := gateway.PrepareRouted(pos[0], pos[1], pos[2])
 		if err != nil {
 			return nil, err
 		}
-		return formatOpenWrtLink("prepared", pos[1], pos[2], info, asJSON), nil
+		return formatRoutedLink("prepared", pos[1], pos[2], info, asJSON), nil
 	case "verify":
 		// Support single-uplink form: `clatch guard verify CONFIG LOGICAL DEVICE [--json]`
 		if pos, asJSON, err := splitSimpleFlags("guard verify", args[1:]); err == nil && len(pos) == 3 {
-			info, vErr := openwrt.Verify(pos[0], pos[1], pos[2])
+			info, vErr := gateway.VerifyRoutedUplink(pos[0], pos[1], pos[2])
 			if vErr != nil {
 				return nil, vErr
 			}
-			return formatOpenWrtLink("verified", pos[1], pos[2], info, asJSON), nil
+			return formatRoutedLink("verified", pos[1], pos[2], info, asJSON), nil
 		}
 		options, err := readOptions("guard verify", args[1:], true)
 		if err != nil {
@@ -51,14 +50,14 @@ func runGuard(args []string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if target.Mode == modeOpenWrt {
-			report, statusErr := openwrt.Status(target.Path)
+		if target.Mode == modeRouted {
+			report, statusErr := gateway.RoutedStatus(target.Path)
 			if statusErr == nil && report.State != "healthy" {
 				statusErr = fmt.Errorf("guard verification failed (%s)", strings.Join(report.Issues, "; "))
 			}
 			res := inspection{value: report}
 			if !options.json {
-				res.text = formatOpenWrtStatus(report)
+				res.text = formatRoutedStatus(report)
 			}
 			return res, statusErr
 		}
@@ -68,7 +67,7 @@ func runGuard(args []string) (any, error) {
 	return nil, errUsage
 }
 
-func formatOpenWrtLink(action, logical, device string, info guard.LinkInfo, asJSON bool) inspection {
+func formatRoutedLink(action, logical, device string, info guard.LinkInfo, asJSON bool) inspection {
 	res := inspection{value: info}
 	if !asJSON {
 		res.text = fmt.Sprintf("Uplink %s (%s) %s\nTCX            link=%d prog=%d ifindex=%d\n",

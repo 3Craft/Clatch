@@ -1,4 +1,4 @@
-package openwrt
+package deploy
 
 import (
 	"fmt"
@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/system"
 )
 
@@ -90,8 +91,8 @@ proto_clatch_dhcp_teardown() {
 add_protocol clatch_dhcp
 `
 
-// GenerateDHCPProto builds clatch_dhcp.sh from OpenWrt's installed dhcp.sh.
-func GenerateDHCPProto(upstreamPath string) ([]byte, error) {
+// GenerateNetifdDHCPProto builds clatch_dhcp.sh from netifd's installed dhcp.sh.
+func GenerateNetifdDHCPProto(upstreamPath string) ([]byte, error) {
 	raw, err := os.ReadFile(upstreamPath)
 	if err != nil {
 		return nil, err
@@ -113,15 +114,15 @@ func GenerateDHCPProto(upstreamPath string) ([]byte, error) {
 	return []byte(result), nil
 }
 
-// InstallOptions controls OpenWrt protocol handler installation via `clatch install`.
-type InstallOptions struct {
+// NetifdInstallOptions controls netifd protocol handler installation via `clatch install`.
+type NetifdInstallOptions struct {
 	ConfigPath string
 	ProtoDir   string
 	DryRun     bool
 }
 
-// InstallResult reports files installed and recommended UCI commands.
-type InstallResult struct {
+// NetifdInstallResult reports files installed and recommended UCI commands.
+type NetifdInstallResult struct {
 	Applied   bool     `json:"applied"`
 	Config    string   `json:"config"`
 	ProtoDir  string   `json:"proto_dir"`
@@ -129,26 +130,26 @@ type InstallResult struct {
 	NextSteps []string `json:"next_steps"`
 }
 
-// Install validates OpenWrt config and installs netifd protocol handlers
+// InstallNetifd validates a routed gateway config and installs netifd protocol handlers
 // (clatch_static.sh and generated clatch_dhcp.sh) into ProtoDir.
-func Install(opts InstallOptions) (InstallResult, error) {
+func InstallNetifd(opts NetifdInstallOptions) (NetifdInstallResult, error) {
 	if opts.ConfigPath == "" {
-		opts.ConfigPath = DefaultConfigPath
+		opts.ConfigPath = policy.DefaultConfigPath
 	}
 	if opts.ProtoDir == "" {
 		opts.ProtoDir = "/lib/netifd/proto"
 	}
-	cfg, err := ReadConfig(opts.ConfigPath)
+	cfg, err := policy.ReadRoutedConfig(opts.ConfigPath)
 	if err != nil {
-		return InstallResult{}, err
+		return NetifdInstallResult{}, err
 	}
 	dhcpSource := filepath.Join(opts.ProtoDir, "dhcp.sh")
-	dhcpBytes, dhcpErr := GenerateDHCPProto(dhcpSource)
+	dhcpBytes, dhcpErr := GenerateNetifdDHCPProto(dhcpSource)
 
 	staticTarget := filepath.Join(opts.ProtoDir, "clatch_static.sh")
 	dhcpTarget := filepath.Join(opts.ProtoDir, "clatch_dhcp.sh")
 
-	res := InstallResult{
+	res := NetifdInstallResult{
 		Applied:  !opts.DryRun,
 		Config:   opts.ConfigPath,
 		ProtoDir: opts.ProtoDir,

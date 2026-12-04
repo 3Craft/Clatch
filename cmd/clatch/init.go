@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"clatch-gateway/internal/openwrt"
 	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/system"
 )
@@ -37,10 +36,10 @@ func runInit(args []string) (any, error) {
 		return runInitPolicy(args[1:])
 	case "health":
 		return runInitHealth(args[1:])
-	case "openwrt":
-		return runInitOpenWrt(args[1:])
+	case "routed", "openwrt":
+		return runInitRouted(args[1:])
 	default:
-		return nil, usageError("unknown init target %q (expected profile, policy, health, or openwrt)", args[0])
+		return nil, usageError("unknown init target %q (expected profile, policy, health, routed, or openwrt)", args[0])
 	}
 }
 
@@ -269,14 +268,14 @@ func runInitHealth(args []string) (any, error) {
 	return writeInitOutput("health", doc, *output, *force, options.json, []string{"clatch health"})
 }
 
-func runInitOpenWrt(args []string) (any, error) {
+func runInitRouted(args []string) (any, error) {
 	var options inspectionOptions
-	flags := options.flags("init openwrt")
+	flags := options.flags("init routed")
 	policyPath := flags.String("policy", "/etc/clatch/policy.json", "approved policy file path")
 	output := flags.String("output", "", "write generated JSON to path")
 	force := flags.Bool("force", false, "overwrite existing output file")
 	var lanDevices, lans []string
-	var uplinks []openwrt.Uplink
+	var uplinks []policy.Uplink
 	flags.Func("lan-device", "LAN bridge/device name (repeatable)", func(v string) error {
 		if trimmed := strings.TrimSpace(v); trimmed != "" {
 			lanDevices = append(lanDevices, trimmed)
@@ -294,7 +293,7 @@ func runInitOpenWrt(args []string) (any, error) {
 		if !ok || network == "" || device == "" {
 			return fmt.Errorf("expected NETWORK:DEVICE (for example wan:eth1)")
 		}
-		uplinks = append(uplinks, openwrt.Uplink{Network: network, Device: device})
+		uplinks = append(uplinks, policy.Uplink{Network: network, Device: device})
 		return nil
 	})
 	if err := flags.Parse(args); err != nil {
@@ -313,18 +312,18 @@ func runInitOpenWrt(args []string) (any, error) {
 		lans = []string{"192.168.1.0/24"}
 	}
 	if len(uplinks) == 0 {
-		uplinks = []openwrt.Uplink{{Network: "wan", Device: "eth1"}}
+		uplinks = []policy.Uplink{{Network: "wan", Device: "eth1"}}
 	}
-	doc := openwrt.Config{
+	doc := policy.RoutedConfig{
 		Schema:     1,
 		LANDevices: lanDevices,
 		LAN:        lans,
 		Uplinks:    uplinks,
 		Policy:     *policyPath,
 	}
-	return writeInitOutput("openwrt", doc, *output, *force, options.json, []string{
-		fmt.Sprintf("clatch config check --config %s", fallbackPath(*output, openwrt.DefaultConfigPath)),
-		fmt.Sprintf("clatch install apply --config %s", fallbackPath(*output, openwrt.DefaultConfigPath)),
+	return writeInitOutput("routed", doc, *output, *force, options.json, []string{
+		fmt.Sprintf("clatch config check --config %s", fallbackPath(*output, policy.DefaultConfigPath)),
+		fmt.Sprintf("clatch install apply --config %s", fallbackPath(*output, policy.DefaultConfigPath)),
 	})
 }
 

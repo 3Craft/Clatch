@@ -233,7 +233,7 @@ var commandCatalog = []commandSpec{
 			"clatch init profile [--backend xray-core|mihomo|v2ray-core|v2raya] [--mode tproxy|tun] [options]",
 			"clatch init policy [--networks CIDR,...] [--output FILE]",
 			"clatch init health [--dns ADDR] [--expected-exit IP] [--conntrack] [--output FILE]",
-			"clatch init openwrt [--lan-device DEV] [--lan CIDR] [--uplink NET:DEV] [--output FILE]",
+			"clatch init routed [--lan-device DEV] [--lan CIDR] [--uplink NET:DEV] [--output FILE]",
 		},
 		Description: "Generate schema-compliant starter files. On Linux, `init profile` auto-detects local interface, IPv4 CIDR, gateway, and LAN when available.",
 		Flags: []flagSpec{
@@ -431,9 +431,10 @@ var commandCatalog = []commandSpec{
 		Name:        "version",
 		Group:       "inspect",
 		Summary:     "Show Clatch build and CLI schema version",
-		Usage:       []string{"clatch version [--json]"},
-		Description: "Display Clatch release version, build target, embedded BPF status, and CLI schema version.",
+		Usage:       []string{"clatch version [--short] [--json]", "clatch --version | -v | -V"},
+		Description: "Display Clatch release version, VCS commit, build timestamp, target platform, embedded BPF status, and CLI schema version.",
 		Flags: []flagSpec{
+			{Name: "--short", Type: "bool", Description: "Print only the concise version string (e.g. v0.1.0 or dev+abc1234)"},
 			{Name: "--json", Type: "bool", Description: "Write structured JSON output"},
 			{Name: "--format", Type: "string", Default: "text", Description: "Output format: text or json"},
 		},
