@@ -79,7 +79,7 @@ func MountBPF() error {
 	if err := unix.Statfs(mount, &stats); err != nil {
 		return err
 	}
-	if stats.Type == unix.BPF_FS_MAGIC {
+	if uint32(stats.Type) == unix.BPF_FS_MAGIC {
 		return nil
 	}
 	return unix.Mount("bpf", mount, "bpf", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, "mode=700")

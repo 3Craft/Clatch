@@ -183,8 +183,11 @@ kernel with pinned TCX egress support. It is intentionally IPv4-only. Run the
 proxy as a separate service and add each proxy server endpoint to the direct
 policy.
 
-1. Install the release binary as `/usr/sbin/clatch`, then generate and validate
-   the configuration files:
+1. Install the static release binary matching your router architecture
+   (`clatch-linux-amd64` for `x86/64`, `clatch-linux-arm64` for `aarch64`,
+   `clatch-linux-armv7` for 32-bit ARMv7, or `clatch-linux-riscv64` for
+   `riscv64`) as `/usr/sbin/clatch`, then generate and validate the
+   configuration files:
    ```sh
    clatch init openwrt --lan-device br-lan --lan 192.168.56.0/24 --uplink wan:eth1 --output /etc/clatch/config.json
    clatch init policy --networks 198.18.0.1/32,198.18.0.3/32 --output /etc/clatch/policy.json
@@ -231,8 +234,8 @@ the eBPF object itself requires Clang with a BPF target, Linux UAPI headers, and
 `libbpf` headers.
 
 ```sh
-make -j2          # Linux amd64 & arm64 binaries with embedded eBPF
-make macos        # Native macOS offline verifier binary
+make -j4          # Linux & OpenWrt binaries (amd64, arm64, armv7, riscv64) with embedded eBPF
+make macos        # Optional local macOS offline verifier binary
 make test
 ```
 
@@ -241,11 +244,12 @@ included Debian container first:
 
 ```sh
 make bpf-container
-make -j2 VERSION=v0.1.0
+make -j4 VERSION=v0.1.0
 ```
 
 Release artifacts are written to `dist/clatch-linux-amd64`,
-`dist/clatch-linux-arm64`, and `dist/clatch-darwin-<arch>`.
+`dist/clatch-linux-arm64`, `dist/clatch-linux-armv7`, and
+`dist/clatch-linux-riscv64`.
 
 ## Verification and Low-Level Tools
 

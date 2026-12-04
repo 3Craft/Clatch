@@ -31,8 +31,24 @@ echo '{"version":"%s","goos":"%s","goarch":"%s"}'
 `, version, runtime.GOOS, runtime.GOARCH))
 }
 
+func TestReleaseAssetName(t *testing.T) {
+	cases := []struct {
+		goos, goarch, want string
+	}{
+		{"linux", "amd64", "clatch-linux-amd64"},
+		{"linux", "arm64", "clatch-linux-arm64"},
+		{"linux", "arm", "clatch-linux-armv7"},
+		{"linux", "riscv64", "clatch-linux-riscv64"},
+	}
+	for _, tc := range cases {
+		if got := releaseAssetName(tc.goos, tc.goarch); got != tc.want {
+			t.Errorf("releaseAssetName(%q, %q) = %q, want %q", tc.goos, tc.goarch, got, tc.want)
+		}
+	}
+}
+
 func TestUpgradeOnlineCheckApplyMismatchAndRollback(t *testing.T) {
-	assetName := fmt.Sprintf("clatch-%s-%s", runtime.GOOS, runtime.GOARCH)
+	assetName := releaseAssetName(runtime.GOOS, runtime.GOARCH)
 	oldBin := makeMockBinary("v0.1.0", false)
 	newBin := makeMockBinary("v0.2.0", false)
 	badPostBin := makeMockBinary("v0.3.0", true)

@@ -18,19 +18,18 @@ jobs:
         with:
           go-version: "1.26"
 
-      - name: Build eBPF object, Linux binaries, and macOS offline verifiers
+      - name: Build eBPF object and static Linux/OpenWrt binaries
         run: |
           BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           make bpf-container
-          make -j2 VERSION="${GITHUB_REF_NAME}" COMMIT="${GITHUB_SHA::7}" BUILD_TIME="${BUILD_TIME}"
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w -X main.version=${GITHUB_REF_NAME} -X main.commit=${GITHUB_SHA::7} -X main.buildTime=${BUILD_TIME}" -o dist/clatch-darwin-arm64 ./cmd/clatch
-          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.version=${GITHUB_REF_NAME} -X main.commit=${GITHUB_SHA::7} -X main.buildTime=${BUILD_TIME}" -o dist/clatch-darwin-amd64 ./cmd/clatch
-          (cd dist && sha256sum clatch-linux-amd64 clatch-linux-arm64 clatch-darwin-arm64 clatch-darwin-amd64 > SHA256SUMS)
+          make -j4 VERSION="${GITHUB_REF_NAME}" COMMIT="${GITHUB_SHA::7}" BUILD_TIME="${BUILD_TIME}"
+          (cd dist && sha256sum clatch-linux-amd64 clatch-linux-arm64 clatch-linux-armv7 clatch-linux-riscv64 > SHA256SUMS)
 
       - name: Smoke-test Linux release binary
         run: |
           ./dist/clatch-linux-amd64 version --json
           ./dist/clatch-linux-amd64 help --json > /dev/null
+          ./dist/clatch-linux-amd64 schema --list --json > /dev/null
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -39,6 +38,6 @@ jobs:
           files: |
             dist/clatch-linux-amd64
             dist/clatch-linux-arm64
-            dist/clatch-darwin-arm64
-            dist/clatch-darwin-amd64
+            dist/clatch-linux-armv7
+            dist/clatch-linux-riscv64
             dist/SHA256SUMS

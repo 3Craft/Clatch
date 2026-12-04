@@ -126,7 +126,7 @@ func Upgrade(ctx context.Context, opts UpgradeOptions) (UpgradeResult, error) {
 		return UpgradeResult{}, wrapUpgradeNetworkError(err, opts.ProxyURL)
 	}
 
-	assetName := fmt.Sprintf("clatch-%s-%s", runtime.GOOS, runtime.GOARCH)
+	assetName := releaseAssetName(runtime.GOOS, runtime.GOARCH)
 	binAsset, ok := findAsset(release.Assets, assetName)
 	if !ok {
 		return UpgradeResult{}, fmt.Errorf("release %s does not include asset %s", release.TagName, assetName)
@@ -511,6 +511,14 @@ func findAsset(assets []githubAsset, name string) (githubAsset, bool) {
 		}
 	}
 	return githubAsset{}, false
+}
+
+func releaseAssetName(goos, goarch string) string {
+	arch := goarch
+	if goos == "linux" && goarch == "arm" {
+		arch = "armv7"
+	}
+	return fmt.Sprintf("clatch-%s-%s", goos, arch)
 }
 
 func upgradeUserAgent(currentVer string) string {

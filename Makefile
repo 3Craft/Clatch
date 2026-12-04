@@ -7,15 +7,16 @@ BUILD_TIME ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 BPF_IMAGE ?= clatch-bpf-builder
 BPF_OBJECT := internal/guard/gateway_bpfel.o
 BPF_HEADERS ?= /usr/include/$(shell $(CC) -dumpmachine)
-BINARIES := dist/clatch-linux-amd64 dist/clatch-linux-arm64
+BINARIES := dist/clatch-linux-amd64 dist/clatch-linux-arm64 dist/clatch-linux-armv7 dist/clatch-linux-riscv64
 MACOS_BINARY := dist/clatch-darwin-$(shell $(GO) env GOARCH)
+BUILD_SOURCES := $(shell find cmd internal -name '*.go') go.mod go.sum
 LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.buildTime=$(BUILD_TIME)
 
 .PHONY: all bpf bpf-container macos test clean
 all: $(BINARIES)
 
 macos: $(MACOS_BINARY)
-$(MACOS_BINARY): $(shell find cmd internal -name '*.go') go.mod go.sum
+$(MACOS_BINARY): $(BUILD_SOURCES)
 	mkdir -p dist
 	CGO_ENABLED=0 GOOS=darwin $(GO) build -trimpath -ldflags='$(LDFLAGS)' -o $@ ./cmd/clatch
 
@@ -28,7 +29,11 @@ bpf-container:
 	docker run --rm --user "$$(id -u):$$(id -g)" -v "$$(pwd):/src" -w /src $(BPF_IMAGE) \
 		sh -ec 'clang -O2 -g -Wall -Werror -target bpfel -I/usr/include/$$(cc -dumpmachine) -c bpf/guard.bpf.c -o $(BPF_OBJECT)'
 
-dist/clatch-linux-%: $(BPF_OBJECT) $(shell find cmd internal -name '*.go') go.mod go.sum
+dist/clatch-linux-armv7: $(BPF_OBJECT) $(BUILD_SOURCES)
+	mkdir -p dist
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 $(GO) build -tags embedded_bpf -trimpath -ldflags='$(LDFLAGS)' -o $@ ./cmd/clatch
+
+dist/clatch-linux-%: $(BPF_OBJECT) $(BUILD_SOURCES)
 	mkdir -p dist
 	CGO_ENABLED=0 GOOS=linux GOARCH=$* $(GO) build -tags embedded_bpf -trimpath -ldflags='$(LDFLAGS)' -o $@ ./cmd/clatch
 

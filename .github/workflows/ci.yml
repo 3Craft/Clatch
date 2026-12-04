@@ -15,8 +15,12 @@ jobs:
         with:
           go-version: "1.26"
 
-      - name: Run Go vet (Linux)
-        run: go vet ./...
+      - name: Run Go vet (Linux multi-arch)
+        run: |
+          go vet ./...
+          GOOS=linux GOARCH=arm64 go vet ./...
+          GOOS=linux GOARCH=arm GOARM=7 go vet ./...
+          GOOS=linux GOARCH=riscv64 go vet ./...
 
       - name: Run unit tests (Linux)
         run: go test -race -v ./...
@@ -32,9 +36,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang libbpf-dev linux-libc-dev
 
-      - name: Build static Linux binaries (amd64 & arm64)
+      - name: Build static Linux & OpenWrt binaries (amd64, arm64, armv7, riscv64)
         run: |
-          make -j2 VERSION=ci COMMIT="${GITHUB_SHA::7}"
+          make -j4 VERSION=ci COMMIT="${GITHUB_SHA::7}"
           ./dist/clatch-linux-amd64 version --json
           ./dist/clatch-linux-amd64 help --json > /dev/null
           ./dist/clatch-linux-amd64 schema --list --json > /dev/null

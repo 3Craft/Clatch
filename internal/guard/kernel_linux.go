@@ -135,7 +135,7 @@ func createGeneration(object, dir string, entries Policy, settings Settings, all
 	if err := unix.Statfs(filepath.Dir(dir), &fs); err != nil {
 		return nil, err
 	}
-	if fs.Type != unix.BPF_FS_MAGIC {
+	if uint32(fs.Type) != unix.BPF_FS_MAGIC {
 		return nil, fmt.Errorf("pin directory parent is outside bpffs: %s", dir)
 	}
 	inner, err := newPolicy(entries)
