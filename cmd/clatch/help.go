@@ -54,8 +54,8 @@ var commandCatalog = []commandSpec{
 		Summary:   "Show local guard, proxy, policy, and deployment status",
 		Usage:     []string{"clatch status [--config CONFIG] [--strict] [--json|--format text|json]"},
 		LinuxOnly: true,
-		Description: "Inspect local Linux gateway state without sending external network probes. " +
-			"Default configuration: " + policy.DefaultConfigPath + ".",
+		Description: "Inspect local gateway state without sending external network probes. " +
+			"Reads " + policy.DefaultConfigPath + " and auto-detects single-arm or routed-WAN mode.",
 		Flags: []flagSpec{
 			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration file"},
 			{Name: "--strict", Type: "bool", Description: "Exit with code 1 unless gateway state is healthy"},
@@ -65,7 +65,7 @@ var commandCatalog = []commandSpec{
 		Examples: []string{
 			"clatch status",
 			"clatch status --json",
-			"clatch status --strict --config /etc/clatch/config.json",
+			"clatch status --strict",
 		},
 	},
 	{
@@ -116,12 +116,12 @@ var commandCatalog = []commandSpec{
 		Name:    "explain",
 		Group:   "inspect",
 		Summary: "Explain whether an IP address is allowed direct egress or blocked",
-		Usage:   []string{"clatch explain IP [--config CONFIG] [--openwrt CONFIG] [--live] [--json]"},
-		Description: "Evaluate longest-prefix match against the approved policy (works offline on macOS/Linux) " +
+		Usage:   []string{"clatch explain IP [--config CONFIG] [--live] [--json]"},
+		Description: "Evaluate longest-prefix match against the approved policy (auto-detects Linux or OpenWrt config; works offline on macOS/Linux) " +
 			"and optionally compare against the live Linux kernel TCX trie (--live).",
 		Flags: []flagSpec{
-			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Linux gateway configuration"},
-			{Name: "--openwrt", Type: "path", Description: "OpenWrt gateway configuration (use instead of --config)"},
+			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration (auto-detects Linux or OpenWrt)"},
+			{Name: "--openwrt", Type: "path", Description: "Explicit OpenWrt configuration path (alias for --config)"},
 			{Name: "--live", Type: "bool", Description: "Also inspect the live kernel TCX LPM trie (Linux root only)"},
 			{Name: "--json", Type: "bool", Description: "Write structured JSON verdict"},
 			{Name: "--format", Type: "string", Default: "text", Description: "Output format: text or json"},
@@ -129,20 +129,19 @@ var commandCatalog = []commandSpec{
 		Examples: []string{
 			"clatch explain 1.1.1.1",
 			"clatch explain 192.0.2.50 --live --json",
-			"clatch explain 198.18.0.1 --openwrt /etc/clatch/openwrt.json",
 		},
 	},
 	{
 		Name:         "stats",
 		Group:        "inspect",
 		Summary:      "Show TCX packet allow/deny counters",
-		Usage:        []string{"clatch stats [--config CONFIG] [--openwrt CONFIG] [--json]"},
-		Description:  "Read per-CPU TCX packet counters for the configured gateway or OpenWrt uplinks.",
+		Usage:        []string{"clatch stats [--config CONFIG] [--json]"},
+		Description:  "Read per-CPU TCX packet counters (auto-detects Linux or OpenWrt gateway config).",
 		RequiresRoot: true,
 		LinuxOnly:    true,
 		Flags: []flagSpec{
-			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration"},
-			{Name: "--openwrt", Type: "path", Description: "OpenWrt gateway configuration"},
+			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration (auto-detects Linux or OpenWrt)"},
+			{Name: "--openwrt", Type: "path", Description: "Explicit OpenWrt configuration path (alias for --config)"},
 			{Name: "--json", Type: "bool", Description: "Write structured JSON counters"},
 			{Name: "--format", Type: "string", Default: "text", Description: "Output format: text or json"},
 		},
@@ -158,9 +157,11 @@ var commandCatalog = []commandSpec{
 		LinuxOnly: true,
 		Usage: []string{
 			"clatch guard verify [CONFIG] [--config CONFIG] [--json]",
+			"clatch guard verify CONFIG LOGICAL DEVICE [--json]",
+			"clatch guard prepare CONFIG LOGICAL DEVICE [--json]",
 			"clatch guard ensure CONFIG IFACE",
 		},
-		Description: "Verify or establish both independent guard layers (nftables and pinned TCX).",
+		Description: "Verify or establish both independent guard layers (nftables and pinned TCX). Auto-detects Linux systemd or OpenWrt configs.",
 		Flags: []flagSpec{
 			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration file (for verify)"},
 			{Name: "--json", Type: "bool", Description: "Write structured JSON output"},
@@ -171,8 +172,8 @@ var commandCatalog = []commandSpec{
 		Name:         "guard verify",
 		Group:        "inspect",
 		Summary:      "Verify nftables and TCX enforcement",
-		Usage:        []string{"clatch guard verify [CONFIG] [--config CONFIG] [--json]"},
-		Description:  "Verify live nftables rules, pinned TCX link, approved policy digest, and TUN binding. Default config " + policy.DefaultConfigPath + ".",
+		Usage:        []string{"clatch guard verify [CONFIG] [--config CONFIG] [--json]", "clatch guard verify CONFIG LOGICAL DEVICE [--json]"},
+		Description:  "Verify live nftables rules, pinned TCX link(s), approved policy digest, and TUN binding. Auto-detects Linux or OpenWrt configs.",
 		RequiresRoot: true,
 		LinuxOnly:    true,
 		Flags: []flagSpec{
@@ -180,6 +181,16 @@ var commandCatalog = []commandSpec{
 			{Name: "--json", Type: "bool", Description: "Write structured JSON output"},
 			{Name: "--format", Type: "string", Default: "text", Description: "Output format: text or json"},
 		},
+	},
+	{
+		Name:         "guard prepare",
+		Group:        "advanced",
+		Summary:      "Attach guarded WAN protection before bringing up a routed OpenWrt uplink",
+		Usage:        []string{"clatch guard prepare CONFIG LOGICAL DEVICE [--json]"},
+		Description:  "Invoked by netifd protocol handlers (clatch_dhcp / clatch_static) before publishing a WAN address or lease.",
+		Mutating:     true,
+		RequiresRoot: true,
+		LinuxOnly:    true,
 	},
 	{
 		Name:         "guard ensure",
@@ -269,26 +280,30 @@ var commandCatalog = []commandSpec{
 	{
 		Name:      "install",
 		Group:     "manage",
-		Summary:   "Install a Linux gateway with automatic rollback protection",
+		Summary:   "Install Clatch on a Linux systemd gateway or OpenWrt router",
 		LinuxOnly: true,
 		Usage: []string{
-			"clatch install plan PROFILE [--json]",
-			"clatch install apply PROFILE BACKUP [--json]",
+			"clatch install plan [PROFILE|CONFIG] [--json]",
+			"clatch install apply [PROFILE BACKUP | CONFIG] [--proto-dir DIR] [--json]",
 			"clatch install confirm [BACKUP] [--json]",
 			"clatch install rollback [BACKUP] [--json]",
 		},
-		Description:  "Plan, apply, confirm, or roll back a systemd Linux Clatch installation (supports ifupdown and systemd-networkd on Linux >= 6.6). `confirm` and `rollback` automatically resolve the active backup from /etc/clatch/clatch-install.json when BACKUP is omitted.",
+		Description:  "Plan, apply, confirm, or roll back a Clatch installation. On systemd Linux (ifupdown or systemd-networkd) uses a profile and backup directory with rollback timer; on routed-WAN hosts reads /etc/clatch/config.json and installs netifd protocol handlers (clatch_static.sh, clatch_dhcp.sh).",
 		Mutating:     true,
 		RequiresRoot: true,
 		Flags: []flagSpec{
-			{Name: "--profile", Type: "path", Description: "Install profile JSON path (alternative to positional PROFILE)"},
-			{Name: "--backup", Type: "path", Description: "Absolute backup directory path (alternative to positional BACKUP)"},
+			{Name: "--profile", Type: "path", Description: "Install profile JSON path (Linux systemd)"},
+			{Name: "--backup", Type: "path", Description: "Absolute backup directory path (Linux systemd)"},
+			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Routed gateway configuration path"},
+			{Name: "--proto-dir", Type: "path", Default: "/lib/netifd/proto", Description: "Target netifd proto directory"},
 			{Name: "--json", Type: "bool", Description: "Write structured JSON output"},
 			{Name: "--format", Type: "string", Default: "text", Description: "Output format: text or json"},
 		},
 		Examples: []string{
 			"clatch install plan /root/gateway-profile.json",
 			"clatch install apply /root/gateway-profile.json /root/clatch-install",
+			"clatch install plan",
+			"clatch install apply",
 			"clatch install confirm",
 			"clatch install rollback",
 		},
@@ -329,10 +344,10 @@ var commandCatalog = []commandSpec{
 	{
 		Name:      "whitelist",
 		Group:     "manage",
-		Summary:   "Inspect or change the native v2rayA whitelist",
+		Summary:   "Inspect or change direct whitelist IPs",
 		LinuxOnly: true,
 		Usage: []string{
-			"clatch whitelist show [options]",
+			"clatch whitelist show [--all] [options]",
 			"clatch whitelist add CIDR|IP... [--apply] [options]",
 			"clatch whitelist remove CIDR|IP... [--apply] [options]",
 			"clatch whitelist import --file PATH|- [--replace] [--apply] [options]",
@@ -340,27 +355,47 @@ var commandCatalog = []commandSpec{
 			"clatch whitelist restore BACKUP [--apply] [options]",
 			"clatch whitelist recover BACKUP [options]",
 		},
-		Description:  "Preview or atomically apply native v2rayA whitelist changes with SQLite backup and automatic recovery. Flags may appear before or after the subcommand.",
+		Description:  "Preview or atomically apply whitelist changes using /etc/clatch/config.json. Auto-detects routed-WAN mode (updates policy.json and hot-reloads TCX/nftables without dropping links) or native v2rayA mode (SQLite backup and recovery). Flags may appear before or after the subcommand.",
 		Mutating:     true,
 		RequiresRoot: true,
 		Flags: []flagSpec{
 			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration file"},
 			{Name: "--apply", Type: "bool", Description: "Commit the previewed change (omit for dry-run preview)"},
+			{Name: "--all", Type: "bool", Description: "List all direct CIDRs instead of only /32 host entries (routed-WAN show)"},
 			{Name: "--file", Type: "path", Description: "Import whitelist entries from file or - for stdin (import only)"},
-			{Name: "--replace", Type: "bool", Description: "Replace existing custom IPs instead of merging (import only)"},
-			{Name: "--backups", Type: "path", Default: "/root/backups/gateway", Description: "Private backup root directory"},
-			{Name: "--geoip", Type: "path", Description: "Explicit GeoIP database path"},
-			{Name: "--confdir", Type: "path", Description: "Override v2rayA configuration directory"},
-			{Name: "--service", Type: "string", Description: "Override v2rayA systemd service name"},
-			{Name: "--dns-server", Type: "addr[:port]", Description: "IPv4 DNS endpoint for readiness check (alias: --dns)"},
+			{Name: "--replace", Type: "bool", Description: "Replace existing entries instead of merging (import only)"},
+			{Name: "--backups", Type: "path", Default: "/root/backups/gateway", Description: "Private backup root directory (native v2rayA)"},
+			{Name: "--geoip", Type: "path", Description: "Explicit GeoIP database path (native v2rayA)"},
+			{Name: "--confdir", Type: "path", Description: "Override v2rayA configuration directory (native v2rayA)"},
+			{Name: "--service", Type: "string", Description: "Override v2rayA systemd service name (native v2rayA)"},
+			{Name: "--dns-server", Type: "addr[:port]", Description: "IPv4 DNS endpoint for readiness check (native v2rayA)"},
 			{Name: "--json", Type: "bool", Description: "Write structured JSON output"},
 			{Name: "--format", Type: "string", Default: "text", Description: "Output format: text or json"},
 		},
 		Examples: []string{
 			"clatch whitelist show",
-			"clatch whitelist add 198.51.100.10/32",
-			"clatch whitelist add 198.51.100.10/32 --apply",
-			"clatch whitelist refresh --apply --json",
+			"clatch whitelist add 198.51.100.10",
+			"clatch whitelist add 198.51.100.10 --apply",
+			"clatch whitelist remove 198.51.100.10 --apply",
+		},
+	},
+	{
+		Name:         "reload",
+		Group:        "manage",
+		Summary:      "Atomically hot-reload live TCX eBPF policy maps and nftables from policy.json",
+		Usage:        []string{"clatch reload [CONFIG] [--config CONFIG] [--json]"},
+		Description:  "Hot-reload active routed-WAN TCX eBPF LPM maps and nftables after editing policy.json without detaching uplinks.",
+		Mutating:     true,
+		RequiresRoot: true,
+		LinuxOnly:    true,
+		Flags: []flagSpec{
+			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration path"},
+			{Name: "--json", Type: "bool", Description: "Write structured JSON output"},
+			{Name: "--format", Type: "string", Default: "text", Description: "Output format: text or json"},
+		},
+		Examples: []string{
+			"clatch reload",
+			"clatch reload --json",
 		},
 	},
 	{
@@ -380,30 +415,6 @@ var commandCatalog = []commandSpec{
 			{Name: "--config", Type: "path", Description: "Gateway configuration path (alternative to positional CONFIG)"},
 			{Name: "--dir", Type: "path", Description: "Transaction directory (alternative to positional DIRECTORY)"},
 			{Name: "--source", Type: "path", Description: "Candidate policy source JSON (for stage)"},
-			{Name: "--json", Type: "bool", Description: "Write structured JSON output"},
-			{Name: "--format", Type: "string", Default: "text", Description: "Output format: text or json"},
-		},
-	},
-	{
-		Name:    "openwrt",
-		Group:   "manage",
-		Summary: "Validate, install, and manage guarded OpenWrt uplinks",
-		Usage: []string{
-			"clatch openwrt check [CONFIG] [--config CONFIG] [--json]",
-			"clatch openwrt install [--config CONFIG] [--proto-dir DIR] [--dry-run] [--json]",
-			"clatch openwrt status [CONFIG] [--config CONFIG] [--json]",
-			"clatch openwrt prepare CONFIG LOGICAL DEVICE [--json]",
-			"clatch openwrt verify CONFIG LOGICAL DEVICE [--json]",
-			"clatch openwrt tproxy-start CONFIG PORT [--json]",
-			"clatch openwrt tproxy-stop [--json]",
-		},
-		Description:  "Validate OpenWrt configs (`check` works offline on macOS/Linux), install netifd protocol handlers (`install`), inspect status, and manage guarded WAN uplinks.",
-		Mutating:     true,
-		RequiresRoot: true,
-		Flags: []flagSpec{
-			{Name: "--config", Type: "path", Default: "/etc/clatch/openwrt.json", Description: "OpenWrt configuration file (for check, status, install)"},
-			{Name: "--proto-dir", Type: "path", Default: "/lib/netifd/proto", Description: "Target netifd proto directory (for install)"},
-			{Name: "--dry-run", Type: "bool", Description: "Preview protocol handler files without writing (for install)"},
 			{Name: "--json", Type: "bool", Description: "Write structured JSON output"},
 			{Name: "--format", Type: "string", Default: "text", Description: "Output format: text or json"},
 		},
@@ -527,14 +538,14 @@ func renderRootHelp() string {
 	out.WriteString("Usage: clatch COMMAND [options]\n\n")
 	if runtime.GOOS != "linux" {
 		fmt.Fprintf(&out, "Platform note: running offline verifier on %s/%s.\n", runtime.GOOS, runtime.GOARCH)
-		out.WriteString("Offline commands: doctor, explain, config check, nft render, init, schema, openwrt check, version, help.\n\n")
+		out.WriteString("Offline commands: doctor, explain, config check, nft render, whitelist show/dry-run (OpenWrt), init, schema, version, help.\n\n")
 	}
 	out.WriteString("Inspect & diagnose\n")
 	writeGroupHelp(&out, []string{"status", "health", "doctor", "explain", "stats", "guard verify", "config check", "version"})
 	out.WriteString("\nSetup & schemas\n")
 	writeGroupHelp(&out, []string{"init", "schema"})
 	out.WriteString("\nManage a gateway\n")
-	writeGroupHelp(&out, []string{"install", "upgrade", "uninstall", "whitelist", "policy", "openwrt", "diagnostic"})
+	writeGroupHelp(&out, []string{"install", "upgrade", "uninstall", "whitelist", "reload", "policy", "diagnostic"})
 	out.WriteString("\nAdvanced commands: bpf, nft, native, tproxy, managed-tun.\n")
 	out.WriteString("Global output options: --json, --format text|json, or CLATCH_FORMAT=json.\n")
 	out.WriteString("Run `clatch COMMAND --help` for details, or `clatch help --json` for a machine-readable catalog.\n")

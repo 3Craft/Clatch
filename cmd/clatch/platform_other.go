@@ -9,6 +9,7 @@ import (
 	"runtime"
 
 	"clatch-gateway/internal/deploy"
+	"clatch-gateway/internal/openwrt"
 	"clatch-gateway/internal/policy"
 )
 
@@ -21,19 +22,18 @@ func runPlatformCommand(args []string) (any, error) {
 		return nil, errUsage
 	}
 	switch args[0] {
-	case "openwrt":
-		if len(args) >= 2 && args[1] == "check" {
-			return runOpenWrtCheck(args[2:])
+	case "whitelist":
+		cfgPath, explicit := extractConfigFlag(args[1:])
+		target, err := resolveGatewayTarget(cfgPath, explicit, "")
+		if err != nil {
+			return nil, err
 		}
-		if len(args) >= 2 {
-			switch args[1] {
-			case "install", "status", "prepare", "verify", "tproxy-start", "tproxy-stop":
-				return nil, unsupportedPlatformError("openwrt " + args[1])
-			}
+		if target.Mode == modeOpenWrt {
+			return runOpenWrtWhitelist(args[1:])
 		}
-		return nil, errUsage
+		return nil, unsupportedPlatformError(topicFor(args))
 	case "status", "health", "stats", "guard", "install", "upgrade", "uninstall",
-		"whitelist", "policy", "diagnostic", "bpf", "native", "tproxy", "managed-tun":
+		"reload", "policy", "diagnostic", "bpf", "native", "tproxy", "managed-tun":
 		return nil, unsupportedPlatformError(topicFor(args))
 	default:
 		return nil, errUsage
@@ -45,6 +45,10 @@ func detectHostNetwork() (string, string, string, string) {
 }
 
 func explainLiveKernel(_ netip.Addr, _ string) (policy.Verdict, error) {
+	return policy.Verdict{}, unsupportedPlatformError("explain --live")
+}
+
+func explainOpenWrtLiveKernel(_ netip.Addr, _ openwrt.Config) (policy.Verdict, error) {
 	return policy.Verdict{}, unsupportedPlatformError("explain --live")
 }
 

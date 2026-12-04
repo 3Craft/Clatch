@@ -42,13 +42,14 @@ func runStats(args []string) (any, error) {
 	if err := options.resolve(flags, ""); err != nil {
 		return nil, err
 	}
-	if openwrtPath != "" && options.explicit {
-		return nil, usageError("use either --config or --openwrt, not both")
+	target, err := resolveGatewayTarget(options.config, options.explicit, openwrtPath)
+	if err != nil {
+		return nil, err
 	}
 
 	var report statsReport
-	if openwrtPath != "" {
-		uplinks, err := openwrt.UplinkStats(openwrtPath)
+	if target.Mode == modeOpenWrt {
+		uplinks, err := openwrt.UplinkStats(target.Path)
 		if err != nil {
 			return nil, err
 		}
@@ -59,14 +60,14 @@ func runStats(args []string) (any, error) {
 			denyTotal += d
 		}
 		report = statsReport{
-			Mode:       "openwrt",
-			Config:     openwrtPath,
+			Mode:       "routed",
+			Config:     target.Path,
 			AllowTotal: allowTotal,
 			DenyTotal:  denyTotal,
 			Uplinks:    uplinks,
 		}
 	} else {
-		cfg, err := policy.ReadConfig(options.config)
+		cfg, err := policy.ReadConfig(target.Path)
 		if err != nil {
 			return nil, err
 		}
@@ -77,7 +78,7 @@ func runStats(args []string) (any, error) {
 		allowTotal, denyTotal := summarizeCounters(counters)
 		report = statsReport{
 			Mode:       "linux",
-			Config:     options.config,
+			Config:     target.Path,
 			Interface:  cfg.Interface,
 			Pins:       cfg.Pins,
 			AllowTotal: allowTotal,

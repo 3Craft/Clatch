@@ -323,8 +323,8 @@ func runInitOpenWrt(args []string) (any, error) {
 		Policy:     *policyPath,
 	}
 	return writeInitOutput("openwrt", doc, *output, *force, options.json, []string{
-		fmt.Sprintf("clatch openwrt check --config %s", fallbackPath(*output, openwrt.DefaultConfigPath)),
-		fmt.Sprintf("clatch openwrt install --config %s", fallbackPath(*output, openwrt.DefaultConfigPath)),
+		fmt.Sprintf("clatch config check --config %s", fallbackPath(*output, openwrt.DefaultConfigPath)),
+		fmt.Sprintf("clatch install apply --config %s", fallbackPath(*output, openwrt.DefaultConfigPath)),
 	})
 }
 

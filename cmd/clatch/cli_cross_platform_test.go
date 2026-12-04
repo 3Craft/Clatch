@@ -85,7 +85,7 @@ func TestCrossPlatformOfflineVerifier(t *testing.T) {
 		t.Fatalf("init profile: code=%d stderr=%q", code, stderr.String())
 	}
 
-	// 3. config check, nft render, explain, openwrt check work offline on macOS & Linux.
+	// 3. config check, nft render, explain, whitelist preview work offline on macOS & Linux.
 	stdout.Reset()
 	stderr.Reset()
 	if code := execute([]string{"config", "check", cfgPath}, &stdout, &stderr); code != 0 ||
@@ -112,9 +112,40 @@ func TestCrossPlatformOfflineVerifier(t *testing.T) {
 
 	stdout.Reset()
 	stderr.Reset()
-	if code := execute([]string{"openwrt", "check", owrtPath}, &stdout, &stderr); code != 0 ||
-		!strings.Contains(stdout.String(), "OpenWrt configuration is valid") {
-		t.Fatalf("openwrt check: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	if code := execute([]string{"config", "check", owrtPath}, &stdout, &stderr); code != 0 ||
+		!strings.Contains(stdout.String(), "Configuration is valid") {
+		t.Fatalf("unified config check for routed gateway: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := execute([]string{"explain", "198.51.100.10", "--config", owrtPath, "--json"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("unified explain for routed gateway: code=%d stderr=%q", code, stderr.String())
+	}
+	var owrtExp explainReport
+	if err := json.Unmarshal(stdout.Bytes(), &owrtExp); err != nil || owrtExp.Mode != "routed" || owrtExp.Verdict.Decision != "allow_direct" {
+		t.Fatalf("unexpected unified routed explain: %s (err=%v)", stdout.String(), err)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := execute([]string{"whitelist", "show", "--config", owrtPath}, &stdout, &stderr); code != 0 ||
+		!strings.Contains(stdout.String(), "198.51.100.10/32") {
+		t.Fatalf("unified whitelist show for openwrt: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := execute([]string{"whitelist", "add", "203.0.113.7", "--config", owrtPath}, &stdout, &stderr); code != 0 ||
+		!strings.Contains(stdout.String(), "preview (dry run)") || !strings.Contains(stdout.String(), "203.0.113.7/32") {
+		t.Fatalf("unified whitelist add preview for openwrt: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+
+	// Ensure legacy `openwrt` subcommand is removed (returns usage error code 2).
+	stdout.Reset()
+	stderr.Reset()
+	if code := execute([]string{"openwrt", "status"}, &stdout, &stderr); code != 2 {
+		t.Fatalf("expected removed openwrt subcommand to fail with code 2, got %d (stdout=%q stderr=%q)", code, stdout.String(), stderr.String())
 	}
 
 	// 4. On non-Linux (e.g. macOS), Linux-only runtime commands give a friendly UNSUPPORTED_PLATFORM error.
@@ -127,7 +158,8 @@ func TestCrossPlatformOfflineVerifier(t *testing.T) {
 			{"uninstall", "--json"},
 			{"stats", "--json"},
 			{"explain", "1.1.1.1", "--config", cfgPath, "--live", "--json"},
-			{"openwrt", "status", "--json"},
+			{"reload", "--config", owrtPath, "--json"},
+			{"whitelist", "add", "203.0.113.7", "--config", owrtPath, "--apply", "--json"},
 		} {
 			stdout.Reset()
 			stderr.Reset()

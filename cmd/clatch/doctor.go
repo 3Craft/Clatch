@@ -71,17 +71,34 @@ func runDoctorChecks(configPath string, configExplicit bool, profilePath, openwr
 	var report doctorReport
 	runHostDoctorChecks(&report, profilePath)
 
-	// Gateway configuration validation
+	// Gateway configuration validation (auto-detects single-arm or routed-WAN schema)
+	validatedPrimary := false
+	primaryRouted := false
 	if _, err := os.Stat(configPath); err == nil {
-		if _, checkErr := checkConfig(configPath); checkErr != nil {
-			report.add(doctorCheck{
-				ID:      "config.gateway",
-				Status:  "fail",
-				Message: fmt.Sprintf("Config %s failed validation: %v", configPath, checkErr),
-				Hint:    fmt.Sprintf("Run `clatch config check --config %s` for details.", configPath),
-			})
+		validatedPrimary = true
+		if detectConfigFileMode(configPath) == modeOpenWrt {
+			primaryRouted = true
+			if _, checkErr := openwrt.ReadConfig(configPath); checkErr != nil {
+				report.add(doctorCheck{
+					ID:      "config.gateway",
+					Status:  "fail",
+					Message: fmt.Sprintf("Gateway config %s failed validation: %v", configPath, checkErr),
+					Hint:    fmt.Sprintf("Run `clatch config check --config %s` for details.", configPath),
+				})
+			} else {
+				report.add(doctorCheck{ID: "config.gateway", Status: "pass", Message: fmt.Sprintf("Gateway config %s is valid", configPath)})
+			}
 		} else {
-			report.add(doctorCheck{ID: "config.gateway", Status: "pass", Message: fmt.Sprintf("Gateway config %s and approved policy are valid", configPath)})
+			if _, checkErr := checkConfig(configPath); checkErr != nil {
+				report.add(doctorCheck{
+					ID:      "config.gateway",
+					Status:  "fail",
+					Message: fmt.Sprintf("Config %s failed validation: %v", configPath, checkErr),
+					Hint:    fmt.Sprintf("Run `clatch config check --config %s` for details.", configPath),
+				})
+			} else {
+				report.add(doctorCheck{ID: "config.gateway", Status: "pass", Message: fmt.Sprintf("Gateway config %s and approved policy are valid", configPath)})
+			}
 		}
 	} else if configExplicit {
 		report.add(doctorCheck{
@@ -92,23 +109,23 @@ func runDoctorChecks(configPath string, configExplicit bool, profilePath, openwr
 		})
 	}
 
-	// OpenWrt configuration validation
-	checkOWRT := openwrtPath
-	if checkOWRT == "" {
-		if _, err := os.Stat(openwrt.DefaultConfigPath); err == nil {
-			checkOWRT = openwrt.DefaultConfigPath
+	// Optional explicit --openwrt or legacy /etc/clatch/openwrt.json validation
+	checkLegacy := openwrtPath
+	if checkLegacy == "" && !validatedPrimary {
+		if _, err := os.Stat(openwrt.LegacyConfigPath); err == nil {
+			checkLegacy = openwrt.LegacyConfigPath
 		}
 	}
-	if checkOWRT != "" {
-		if _, err := openwrt.ReadConfig(checkOWRT); err != nil {
+	if checkLegacy != "" && checkLegacy != configPath {
+		if _, err := openwrt.ReadConfig(checkLegacy); err != nil {
 			report.add(doctorCheck{
-				ID:      "config.openwrt",
+				ID:      "config.gateway",
 				Status:  "fail",
-				Message: fmt.Sprintf("OpenWrt config %s failed validation: %v", checkOWRT, err),
-				Hint:    "Run `clatch schema openwrt` to inspect required fields.",
+				Message: fmt.Sprintf("Gateway config %s failed validation: %v", checkLegacy, err),
+				Hint:    fmt.Sprintf("Run `clatch config check --config %s` for details.", checkLegacy),
 			})
 		} else {
-			report.add(doctorCheck{ID: "config.openwrt", Status: "pass", Message: fmt.Sprintf("OpenWrt config %s is valid", checkOWRT)})
+			report.add(doctorCheck{ID: "config.gateway", Status: "pass", Message: fmt.Sprintf("Gateway config %s is valid", checkLegacy)})
 		}
 	}
 
@@ -126,13 +143,17 @@ func runDoctorChecks(configPath string, configExplicit bool, profilePath, openwr
 			fmt.Sprintf("clatch install plan %s", profilePath),
 			fmt.Sprintf("clatch install apply %s /root/clatch-install", profilePath),
 		)
-	} else if _, err := os.Stat(configPath); err == nil {
+	} else if primaryRouted || checkLegacy != "" {
+		report.NextSteps = append(report.NextSteps,
+			"clatch status",
+			"clatch health",
+			"clatch whitelist show",
+		)
+	} else if validatedPrimary {
 		report.NextSteps = append(report.NextSteps,
 			fmt.Sprintf("clatch status --config %s", configPath),
 			fmt.Sprintf("clatch health --config %s", configPath),
 		)
-	} else if checkOWRT != "" {
-		report.NextSteps = append(report.NextSteps, fmt.Sprintf("clatch openwrt status --config %s", checkOWRT))
 	} else {
 		report.NextSteps = append(report.NextSteps,
 			"clatch init profile --backend xray-core --output /root/gateway-profile.json",

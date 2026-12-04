@@ -15,7 +15,10 @@ import (
 	"clatch-gateway/internal/policy"
 )
 
-const DefaultConfigPath = "/etc/clatch/openwrt.json"
+const (
+	DefaultConfigPath = "/etc/clatch/config.json"
+	LegacyConfigPath  = "/etc/clatch/openwrt.json"
+)
 
 type Uplink struct {
 	Network string `json:"network"`
@@ -49,11 +52,11 @@ func ReadConfig(path string) (Config, error) {
 		return config, err
 	}
 	if decoder.Decode(new(any)) != io.EOF {
-		return config, fmt.Errorf("unexpected data after OpenWrt gateway config")
+		return config, fmt.Errorf("unexpected data after routed gateway config")
 	}
 	if config.Schema != 1 || len(config.LANDevices) == 0 || len(config.Uplinks) == 0 ||
 		!filepath.IsAbs(config.Policy) || filepath.Clean(config.Policy) != config.Policy {
-		return config, fmt.Errorf("OpenWrt config requires schema 1, LAN devices, uplinks and an absolute policy path")
+		return config, fmt.Errorf("routed gateway config requires schema 1, LAN devices, uplinks and an absolute policy path")
 	}
 	seen := map[string]bool{"lo": true}
 	for _, lan := range config.LANDevices {
@@ -89,7 +92,7 @@ func ReadConfig(path string) (Config, error) {
 	}
 	config.lan4 = policy.Elements(prefixes, 32)
 	if config.lan4 == "" {
-		return config, fmt.Errorf("OpenWrt requires protected LAN IPv4 source prefixes")
+		return config, fmt.Errorf("routed gateway requires protected LAN IPv4 source prefixes")
 	}
 	source, err := policy.ReadSource(config.Policy)
 	if err != nil {
@@ -100,7 +103,7 @@ func ReadConfig(path string) (Config, error) {
 		return config, err
 	}
 	if policy.Elements(config.direct, 32) == "" {
-		return config, fmt.Errorf("OpenWrt requires approved IPv4 destinations")
+		return config, fmt.Errorf("routed gateway requires approved IPv4 destinations")
 	}
 	return config, nil
 }
@@ -128,5 +131,5 @@ func (c Config) find(network, device string) (Uplink, error) {
 			return u, nil
 		}
 	}
-	return Uplink{}, fmt.Errorf("unconfigured OpenWrt uplink %s/%s", network, device)
+	return Uplink{}, fmt.Errorf("unconfigured uplink %s/%s", network, device)
 }

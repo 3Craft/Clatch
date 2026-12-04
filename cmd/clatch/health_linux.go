@@ -46,8 +46,12 @@ func runHealth(args []string) (any, error) {
 	if err := options.resolve(flags, ""); err != nil {
 		return nil, err
 	}
-	request.ConfigPath = options.config
-	defaults, err := health.ReadDefaults(options.config)
+	target, err := resolveGatewayTarget(options.config, options.explicit, "")
+	if err != nil {
+		return nil, err
+	}
+	request.ConfigPath = target.Path
+	defaults, err := health.ReadDefaults(target.Path)
 	if err != nil {
 		return failedHealth(options, request, err)
 	}
@@ -74,8 +78,8 @@ func runHealth(args []string) (any, error) {
 	if !request.Resolver.IsValid() && defaults.DNS != "" {
 		request.Resolver, _ = health.ParseResolver(defaults.DNS)
 	}
-	if options.explicit || !request.Resolver.IsValid() {
-		config, err := policy.ReadConfig(options.config)
+	if target.Mode == modeLinux && (options.explicit || !request.Resolver.IsValid()) {
+		config, err := policy.ReadConfig(target.Path)
 		if err != nil && (options.explicit || !errors.Is(err, os.ErrNotExist)) {
 			return failedHealth(options, request, err)
 		}

@@ -3,7 +3,10 @@
 package openwrt
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 
 	"clatch-gateway/internal/guard"
 )
@@ -93,4 +96,25 @@ func UplinkStats(path string) (map[string]map[string]uint64, error) {
 		out[u.Network+"/"+u.Device] = counters
 	}
 	return out, nil
+}
+
+// AttachedPins returns bpffs pin directories for all currently attached uplinks.
+func AttachedPins(cfg Config) ([]string, error) {
+	pinsList := make([]string, 0, len(cfg.Uplinks))
+	for _, u := range cfg.Uplinks {
+		pins, err := pinsFor(u.Device)
+		if err != nil {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(pins, "link")); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		pinsList = append(pinsList, pins)
+	}
+	if len(pinsList) == 0 {
+		return nil, fmt.Errorf("no attached TCX uplinks found")
+	}
+	return pinsList, nil
 }

@@ -195,7 +195,7 @@ var schemaCatalog = map[string]schemaEntry{
 	"openwrt": {
 		Name:        "openwrt",
 		Description: "Routed OpenWrt IPv4 WAN guard configuration",
-		DefaultPath: "/etc/clatch/openwrt.json",
+		DefaultPath: "/etc/clatch/config.json",
 		Schema: `{
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://clatch.dev/schemas/openwrt.v1.json",

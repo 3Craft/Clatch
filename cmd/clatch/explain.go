@@ -70,16 +70,14 @@ func runExplain(args []string) (any, error) {
 	if err != nil {
 		return nil, usageError("invalid IP address %q", target)
 	}
-	if openwrtPath != "" && options.explicit {
-		return nil, usageError("use either --config or --openwrt, not both")
+	targetCfg, err := resolveGatewayTarget(options.config, options.explicit, openwrtPath)
+	if err != nil {
+		return nil, err
 	}
 
 	var report explainReport
-	if openwrtPath != "" {
-		if live {
-			return nil, usageError("--live is currently supported only for Linux gateway configs (--config)")
-		}
-		cfg, err := openwrt.ReadConfig(openwrtPath)
+	if targetCfg.Mode == modeOpenWrt {
+		cfg, err := openwrt.ReadConfig(targetCfg.Path)
 		if err != nil {
 			return nil, err
 		}
@@ -87,12 +85,34 @@ func runExplain(args []string) (any, error) {
 		verdict := policy.Explain(addr, entries)
 		report = explainReport{
 			Target:  addr.String(),
-			Mode:    "openwrt",
-			Config:  openwrtPath,
+			Mode:    "routed",
+			Config:  targetCfg.Path,
 			Verdict: verdict,
 		}
+		if live {
+			liveVerdict, liveErr := explainOpenWrtLiveKernel(addr, cfg)
+			if liveErr != nil {
+				if liveErr == errUnsupportedPlatform || strings.Contains(liveErr.Error(), errUnsupportedPlatform.Error()) {
+					return nil, liveErr
+				}
+				report.LiveChecked = true
+				report.LiveError = liveErr.Error()
+			} else {
+				report.LiveChecked = true
+				report.LiveVerdict = &liveVerdict
+				matches := liveVerdict.Decision == verdict.Decision &&
+					liveVerdict.MatchedPrefix == verdict.MatchedPrefix &&
+					liveVerdict.FlagMask == verdict.FlagMask
+				report.LiveMatches = &matches
+			}
+		}
+		if !verdict.AllowedDirect && addr.Is4() {
+			report.NextSteps = []string{
+				fmt.Sprintf("clatch whitelist add %s/32 --apply", addr),
+			}
+		}
 	} else {
-		cfg, err := policy.ReadConfig(options.config)
+		cfg, err := policy.ReadConfig(targetCfg.Path)
 		if err != nil {
 			return nil, err
 		}
@@ -105,7 +125,7 @@ func runExplain(args []string) (any, error) {
 		report = explainReport{
 			Target:    addr.String(),
 			Mode:      "linux",
-			Config:    options.config,
+			Config:    targetCfg.Path,
 			PolicySHA: approved.NetworkSHA256,
 			Verdict:   verdict,
 		}

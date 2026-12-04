@@ -39,7 +39,7 @@ proto_clatch_static_setup() {
 			;;
 	esac
 	[ -n "$netmask" ] || return 1
-	/usr/sbin/clatch openwrt prepare /etc/clatch/openwrt.json "$config" "$device" || {
+	/usr/sbin/clatch guard prepare /etc/clatch/config.json "$config" "$device" || {
 		proto_notify_error "$config" CLATCH_GUARD_FAILED
 		return 1
 	}
@@ -68,7 +68,7 @@ proto_clatch_dhcp_init_config() {
 }
 
 proto_clatch_dhcp_setup() {
-	/usr/sbin/clatch openwrt prepare /etc/clatch/openwrt.json "$1" "$2" || {
+	/usr/sbin/clatch guard prepare /etc/clatch/config.json "$1" "$2" || {
 		proto_notify_error "$1" CLATCH_GUARD_FAILED
 		return 1
 	}
@@ -76,7 +76,7 @@ proto_clatch_dhcp_setup() {
 }
 
 proto_clatch_dhcp_renew() {
-	/usr/sbin/clatch openwrt prepare /etc/clatch/openwrt.json "$1" "$2" || {
+	/usr/sbin/clatch guard prepare /etc/clatch/config.json "$1" "$2" || {
 		proto_notify_error "$1" CLATCH_GUARD_FAILED
 		return 1
 	}
@@ -113,7 +113,7 @@ func GenerateDHCPProto(upstreamPath string) ([]byte, error) {
 	return []byte(result), nil
 }
 
-// InstallOptions controls `clatch openwrt install`.
+// InstallOptions controls OpenWrt protocol handler installation via `clatch install`.
 type InstallOptions struct {
 	ConfigPath string
 	ProtoDir   string
@@ -177,7 +177,7 @@ func Install(opts InstallOptions) (InstallResult, error) {
 	}
 	res.NextSteps = append(res.NextSteps,
 		"uci commit network && /etc/init.d/network reload",
-		fmt.Sprintf("clatch openwrt status --config %s", opts.ConfigPath),
+		"clatch status",
 	)
 	return res, nil
 }

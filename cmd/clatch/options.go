@@ -202,7 +202,7 @@ func classifyError(err error, topic string) errorDetail {
 	case errors.Is(err, errUnsupportedPlatform):
 		detail.Code = "UNSUPPORTED_PLATFORM"
 		detail.Hint = fmt.Sprintf(
-			"Available offline on %s/%s: config check, nft render, explain, init, schema, doctor, openwrt check, version, help. Run runtime/kernel commands on Linux.",
+			"Available offline on %s/%s: config check, nft render, explain, whitelist show/dry-run (OpenWrt), init, schema, doctor, version, help. Run runtime/kernel commands on Linux.",
 			runtime.GOOS, runtime.GOARCH,
 		)
 		detail.NextSteps = []string{"clatch --help", "clatch doctor"}

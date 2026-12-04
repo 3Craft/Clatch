@@ -28,7 +28,7 @@ proto_clatch_static_setup() {
 			;;
 	esac
 	[ -n "$netmask" ] || return 1
-	/usr/sbin/clatch openwrt prepare /etc/clatch/openwrt.json "$config" "$device" || {
+	/usr/sbin/clatch guard prepare /etc/clatch/config.json "$config" "$device" || {
 		proto_notify_error "$config" CLATCH_GUARD_FAILED
 		return 1
 	}

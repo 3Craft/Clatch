@@ -17,6 +17,7 @@ import (
 	"clatch-gateway/internal/deploy"
 	"clatch-gateway/internal/diagnostic"
 	"clatch-gateway/internal/guard"
+	"clatch-gateway/internal/openwrt"
 	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/system"
 )
@@ -54,10 +55,10 @@ func runPlatformCommand(args []string) (any, error) {
 		return runUninstall(args[1:])
 	case "whitelist":
 		return runWhitelist(args[1:])
+	case "reload":
+		return runReload(args[1:])
 	case "policy":
 		return runPolicy(args[1:])
-	case "openwrt":
-		return runOpenWrt(args[1:])
 	case "bpf":
 		return runBPF(args[1:])
 	case "tproxy":
@@ -183,6 +184,66 @@ func detectHostNetwork() (ifaceName, hostCIDR, gateway, lanCIDR string) {
 	return ifaceName, hostCIDR, gateway, lanCIDR
 }
 
+func runReload(args []string) (any, error) {
+	options, err := readOptions("reload", args, true)
+	if err != nil {
+		return nil, err
+	}
+	target, err := resolveGatewayTarget(options.config, options.explicit, "")
+	if err != nil {
+		return nil, err
+	}
+	if target.Mode == modeOpenWrt {
+		report, err := openwrt.Reload(target.Path)
+		if err != nil {
+			return nil, err
+		}
+		res := inspection{value: report}
+		if !options.json {
+			res.text = formatOpenWrtReload(report)
+		}
+		return res, nil
+	}
+	return nil, fmt.Errorf("`clatch reload` applies to routed-WAN configs; for %s use `clatch whitelist refresh --apply` (native v2rayA) or `clatch policy stage/commit` (standalone)", target.Path)
+}
+
+func formatOpenWrtReload(r openwrt.ReloadResult) string {
+	var out strings.Builder
+	fmt.Fprintf(&out, "Guard policy reloaded\nConfiguration  %s\nPolicy         %s (%d direct networks)\nnftables       reloaded=%t\n",
+		r.Config, r.Policy, r.DirectNetworks, r.NFTApplied)
+	for _, u := range r.Uplinks {
+		if u.Status == "reloaded" {
+			fmt.Fprintf(&out, "Uplink         %s (%s) reloaded (link=%d prog=%d)\n", u.Network, u.Device, u.LinkID, u.ProgramID)
+		} else {
+			fmt.Fprintf(&out, "Uplink         %s (%s) %s\n", u.Network, u.Device, u.Status)
+		}
+	}
+	return out.String()
+}
+
+func explainOpenWrtLiveKernel(addr netip.Addr, cfg openwrt.Config) (policy.Verdict, error) {
+	pinsList, err := openwrt.AttachedPins(cfg)
+	if err != nil {
+		return policy.Verdict{}, err
+	}
+	var first policy.Verdict
+	for i, pins := range pinsList {
+		v, err := explainLiveKernel(addr, pins)
+		if err != nil {
+			return policy.Verdict{}, fmt.Errorf("%s: %w", pins, err)
+		}
+		if i == 0 {
+			first = v
+			continue
+		}
+		if v.Decision != first.Decision || v.MatchedPrefix != first.MatchedPrefix || v.FlagMask != first.FlagMask {
+			return policy.Verdict{}, fmt.Errorf("uplink TCX policies diverge between %s (%s) and %s (%s)",
+				pinsList[0], first.Decision, pins, v.Decision)
+		}
+	}
+	return first, nil
+}
+
 func explainLiveKernel(addr netip.Addr, pins string) (policy.Verdict, error) {
 	active, err := guard.Dump(pins)
 	if err != nil {
@@ -276,7 +337,8 @@ func runHostDoctorChecks(report *doctorReport, profilePath string) {
 		})
 	}
 
-	if osID != "openwrt" {
+	isOpenWrt := osID == "openwrt" || osID == "immortalwrt" || fileExists("/etc/openwrt_release")
+	if !isOpenWrt {
 		var missingSys []string
 		for _, tool := range []string{"systemctl", "systemd-analyze", "useradd"} {
 			if _, err := exec.LookPath(tool); err != nil {

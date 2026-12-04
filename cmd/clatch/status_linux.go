@@ -11,6 +11,7 @@ import (
 	"clatch-gateway/internal/deploy"
 	"clatch-gateway/internal/gateway"
 	"clatch-gateway/internal/native"
+	"clatch-gateway/internal/openwrt"
 	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/system"
 )
@@ -55,7 +56,22 @@ func runStatus(args []string) (any, error) {
 	if err := options.resolve(flags, ""); err != nil {
 		return nil, err
 	}
-	report, err := localStatus(options.config, options.explicit)
+	target, err := resolveGatewayTarget(options.config, options.explicit, "")
+	if err != nil {
+		return nil, err
+	}
+	if target.Mode == modeOpenWrt {
+		report, err := openwrt.Status(target.Path)
+		if err == nil && strict && report.State != "healthy" {
+			err = fmt.Errorf("gateway state is %s", report.State)
+		}
+		result := inspection{value: report}
+		if !options.json {
+			result.text = formatOpenWrtStatus(report)
+		}
+		return result, err
+	}
+	report, err := localStatus(target.Path, options.explicit)
 	if err == nil && strict && report.State != "healthy" {
 		err = fmt.Errorf("gateway state is %s", report.State)
 	}
@@ -233,6 +249,35 @@ func (r statusReport) text() string {
 		} else {
 			fmt.Fprintf(&out, "               %s\n", step)
 		}
+	}
+	return out.String()
+}
+
+func formatOpenWrtStatus(r openwrt.StatusReport) string {
+	var out strings.Builder
+	fmt.Fprintf(&out, "Clatch is %s\nConfiguration  %s\n", r.State, r.Config)
+	if r.Policy != "" {
+		fmt.Fprintf(&out, "Policy         %s (%d direct networks)\n", r.Policy, r.DirectNetworks)
+	}
+	if len(r.LANDevices) > 0 {
+		fmt.Fprintf(&out, "LAN devices    %s\n", strings.Join(r.LANDevices, ", "))
+	}
+	if r.ProxyDevice != "" {
+		fmt.Fprintf(&out, "Proxy device   %s\n", r.ProxyDevice)
+	}
+	if len(r.UnmanagedEgressDevices) > 0 {
+		fmt.Fprintf(&out, "Unmanaged      %s\n", strings.Join(r.UnmanagedEgressDevices, ", "))
+	}
+	for _, u := range r.Uplinks {
+		if u.Verified {
+			allow, deny := summarizeCounters(u.Stats)
+			fmt.Fprintf(&out, "Uplink         %s (%s) verified (allow=%d deny=%d)\n", u.Network, u.Device, allow, deny)
+		} else {
+			fmt.Fprintf(&out, "Uplink         %s (%s) failed: %s\n", u.Network, u.Device, u.Error)
+		}
+	}
+	for _, issue := range r.Issues {
+		fmt.Fprintf(&out, "Issue          %s\n", issue)
 	}
 	return out.String()
 }

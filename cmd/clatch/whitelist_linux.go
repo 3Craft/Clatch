@@ -16,6 +16,14 @@ import (
 )
 
 func runWhitelist(args []string) (any, error) {
+	cfgPath, explicit := extractConfigFlag(args)
+	target, err := resolveGatewayTarget(cfgPath, explicit, "")
+	if err != nil {
+		return nil, err
+	}
+	if target.Mode == modeOpenWrt {
+		return runOpenWrtWhitelist(args)
+	}
 	req, file, asJSON, err := parseWhitelistArgs(args)
 	if err != nil {
 		return nil, err

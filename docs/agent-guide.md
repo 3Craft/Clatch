@@ -51,7 +51,7 @@ CLATCH_FORMAT=json clatch doctor --profile ./gateway-profile.json --config ./con
 CLATCH_FORMAT=json clatch config check ./config.json
 CLATCH_FORMAT=json clatch nft render ./config.json
 CLATCH_FORMAT=json clatch explain 1.1.1.1 --config ./config.json
-CLATCH_FORMAT=json clatch openwrt check ./openwrt.json
+CLATCH_FORMAT=json clatch config check ./openwrt.json
 ```
 
 ## Read-Only Triage Playbook (Linux Gateway)
@@ -68,12 +68,23 @@ CLATCH_FORMAT=json clatch stats
 CLATCH_FORMAT=json clatch health
 ```
 
-For OpenWrt gateways:
+For OpenWrt / routed-WAN gateways, the same top-level commands read `/etc/clatch/config.json` automatically:
 
 ```sh
-CLATCH_FORMAT=json clatch openwrt status
-CLATCH_FORMAT=json clatch explain 198.18.0.1 --openwrt /etc/clatch/openwrt.json
-CLATCH_FORMAT=json clatch stats --openwrt /etc/clatch/openwrt.json
+CLATCH_FORMAT=json clatch status
+CLATCH_FORMAT=json clatch whitelist show
+CLATCH_FORMAT=json clatch explain 198.18.0.1 --live
+CLATCH_FORMAT=json clatch stats
+CLATCH_FORMAT=json clatch health
+```
+
+To update OpenWrt direct whitelist entries atomically (writes `policy.json` and hot-reloads active TCX eBPF maps and nftables without detaching uplinks):
+
+```sh
+clatch whitelist add 203.0.113.10 --json
+clatch whitelist add 203.0.113.10 --apply --json
+clatch whitelist remove 203.0.113.10 --apply --json
+clatch reload --json
 ```
 
 ## Safe Mutation Playbooks
@@ -116,9 +127,9 @@ clatch uninstall --yes --json
 ### 3. OpenWrt installation
 
 ```sh
-clatch openwrt check --json
-clatch openwrt install --dry-run --json
-clatch openwrt install --json
+clatch config check --json
+clatch install plan --json
+clatch install apply --json
 ```
 
 ### 4. Native v2rayA whitelist updates

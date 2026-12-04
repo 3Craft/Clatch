@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"clatch-gateway/internal/deploy"
+	"clatch-gateway/internal/openwrt"
 )
 
 func runInstall(args []string) (any, error) {
@@ -16,10 +17,11 @@ func runInstall(args []string) (any, error) {
 	}
 	action := args[0]
 	var options inspectionOptions
-	var profileFlag, backupFlag string
+	var profileFlag, backupFlag, protoDir string
 	flags := options.flags("install " + action)
 	flags.StringVar(&profileFlag, "profile", "", "install profile JSON path")
 	flags.StringVar(&backupFlag, "backup", "", "absolute backup directory path")
+	flags.StringVar(&protoDir, "proto-dir", "/lib/netifd/proto", "OpenWrt netifd protocol handler directory")
 
 	var positional, flagArgs []string
 	for i := 1; i < len(args); i++ {
@@ -31,6 +33,7 @@ func runInstall(args []string) (any, error) {
 		if strings.HasPrefix(arg, "-") {
 			flagArgs = append(flagArgs, arg)
 			if (arg == "--profile" || arg == "-profile" || arg == "--backup" || arg == "-backup" ||
+				arg == "--proto-dir" || arg == "-proto-dir" ||
 				arg == "--format" || arg == "-format" || arg == "--config" || arg == "-config") && i+1 < len(args) {
 				i++
 				flagArgs = append(flagArgs, args[i])
@@ -44,6 +47,12 @@ func runInstall(args []string) (any, error) {
 	}
 	if err := options.resolveFormat(flags); err != nil {
 		return nil, err
+	}
+
+	if action == "plan" || action == "apply" {
+		if owrtPath, isOWRT := detectOpenWrtInstallTarget(options.config, profileFlag, backupFlag, positional); isOWRT {
+			return runOpenWrtInstallTarget(owrtPath, protoDir, action == "plan", options.json)
+		}
 	}
 
 	var profile, backup string
@@ -101,6 +110,64 @@ func runInstall(args []string) (any, error) {
 	res := inspection{value: result}
 	if !options.json {
 		res.text = formatInstallResult(action, profile, backup, result)
+	}
+	return res, nil
+}
+
+func detectOpenWrtInstallTarget(configFlag, profileFlag, backupFlag string, positional []string) (string, bool) {
+	if backupFlag != "" || len(positional) > 1 {
+		return "", false
+	}
+	candidate := configFlag
+	if candidate == "" {
+		candidate = profileFlag
+	}
+	if candidate == "" && len(positional) == 1 {
+		candidate = positional[0]
+	}
+	if candidate != "" {
+		if detectConfigFileMode(candidate) == modeOpenWrt {
+			return candidate, true
+		}
+		return "", false
+	}
+	if pathExists(openwrt.DefaultConfigPath) && detectConfigFileMode(openwrt.DefaultConfigPath) == modeOpenWrt {
+		return openwrt.DefaultConfigPath, true
+	}
+	if pathExists(openwrt.LegacyConfigPath) {
+		return openwrt.LegacyConfigPath, true
+	}
+	return "", false
+}
+
+func runOpenWrtInstallTarget(configPath, protoDir string, dryRun, asJSON bool) (any, error) {
+	result, err := openwrt.Install(openwrt.InstallOptions{
+		ConfigPath: configPath,
+		ProtoDir:   protoDir,
+		DryRun:     dryRun,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out strings.Builder
+	if result.Applied {
+		fmt.Fprintln(&out, "Protocol handlers installed")
+	} else {
+		fmt.Fprintln(&out, "Install plan (dry run)")
+	}
+	fmt.Fprintf(&out, "Configuration  %s\nProto dir      %s\n", result.Config, result.ProtoDir)
+	for _, f := range result.Files {
+		fmt.Fprintf(&out, "File           %s\n", f)
+	}
+	if len(result.NextSteps) > 0 {
+		out.WriteString("\nNext steps:\n")
+		for _, step := range result.NextSteps {
+			fmt.Fprintf(&out, "  %s\n", step)
+		}
+	}
+	res := inspection{value: result}
+	if !asJSON {
+		res.text = out.String()
 	}
 	return res, nil
 }

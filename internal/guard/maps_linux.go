@@ -99,6 +99,14 @@ func Dump(dir string) (ActivePolicy, error) {
 	return ActivePolicy{Settings: settings, MapID: id, Entries: rows}, nil
 }
 
+func ReadActivePolicy(dir string) (Policy, error) {
+	_, _, entries, err := readPolicy(dir, false)
+	if err != nil {
+		return nil, err
+	}
+	return entries, nil
+}
+
 func UpdatePolicy(dir string, policy Policy) error {
 	outer, err := openMap(dir, "policy_sets")
 	if err != nil {

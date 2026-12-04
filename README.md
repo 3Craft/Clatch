@@ -165,8 +165,8 @@ clatch policy commit /etc/clatch/config.json /root/policy-tx
   - `clatch schema --list` and `clatch schema <NAME>` print Draft 2020-12 JSON
     Schemas for `install-profile`, `config`, `policy-source`, `health`, and `openwrt`.
 - **Cross-platform offline verifier (macOS)**:
-  - Run `config check`, `nft render`, `explain` (offline), `init`, `schema`,
-    `doctor`, `openwrt check`, `version`, and `help` natively on macOS before
+  - Run `config check`, `nft render`, `explain` (offline), `whitelist show`/dry-run (OpenWrt), `init`, `schema`,
+    `doctor`, `version`, and `help` natively on macOS before
     deploying to Linux. Linux-only runtime commands exit cleanly with an
     `UNSUPPORTED_PLATFORM` hint.
 - **Exit codes**: `0` succeeded (`status` without `--strict` returns `0` even on
@@ -186,9 +186,9 @@ policy.
 1. Install the release binary as `/usr/sbin/clatch`, then generate and validate
    the configuration files:
    ```sh
-   clatch init openwrt --lan-device br-lan --lan 192.168.56.0/24 --uplink wan:eth1 --output /etc/clatch/openwrt.json
+   clatch init openwrt --lan-device br-lan --lan 192.168.56.0/24 --uplink wan:eth1 --output /etc/clatch/config.json
    clatch init policy --networks 198.18.0.1/32,198.18.0.3/32 --output /etc/clatch/policy.json
-   clatch openwrt check
+   clatch config check
    ```
    See also [deploy/openwrt/openwrt.example.json](deploy/openwrt/openwrt.example.json)
    and [deploy/openwrt/policy.example.json](deploy/openwrt/policy.example.json).
@@ -197,25 +197,30 @@ policy.
 2. Install the embedded `netifd` protocol handlers (`clatch_static.sh` and
    auto-generated `clatch_dhcp.sh`):
    ```sh
-   clatch openwrt install --dry-run
-   clatch openwrt install
+   clatch install plan
+   clatch install apply
    ```
 3. From the local console, configure each external IPv4 interface with
    `proto=clatch_static` or `proto=clatch_dhcp` and its exact UCI `device`.
    Disable separate WAN IPv6 interfaces and flow offloading before bringing up
    guarded uplinks.
-4. Inspect and verify:
+4. Inspect, verify, and manage the direct whitelist using the same top-level commands as Linux gateways (all platforms share `/etc/clatch/config.json`):
    ```sh
-   clatch openwrt status
-   clatch openwrt verify /etc/clatch/openwrt.json wan eth1
-   clatch explain 198.18.0.1 --openwrt /etc/clatch/openwrt.json
-   clatch stats --openwrt /etc/clatch/openwrt.json
+   clatch status
+   clatch guard verify
+   clatch whitelist show
+   clatch whitelist add 203.0.113.10 --apply
+   clatch whitelist remove 203.0.113.10 --apply
+   clatch reload
+   clatch explain 198.18.0.1 --live
+   clatch stats
+   clatch health
    ```
 5. For LAN TCP and UDP capture, install `kmod-nft-tproxy` and configure a
    transparent listener on `127.0.0.1`:
    ```sh
-   clatch openwrt tproxy-start /etc/clatch/openwrt.json 12345
-   clatch openwrt tproxy-stop
+   clatch tproxy start /etc/clatch/config.json 12345
+   clatch tproxy stop
    ```
 
 ## Build from Source

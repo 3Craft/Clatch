@@ -96,7 +96,7 @@ func StartTPROXY(path string, port uint16) error {
 		return err
 	}
 	if cfg.ProxyDevice != "" {
-		return fmt.Errorf("TPROXY and a TUN device cannot share the same OpenWrt profile")
+		return fmt.Errorf("TPROXY and a TUN device cannot share the same gateway profile")
 	}
 	return system.WithLock(lock, func() error {
 		for _, uplink := range cfg.Uplinks {

@@ -7,21 +7,74 @@ import (
 	"strings"
 
 	"clatch-gateway/internal/gateway"
+	"clatch-gateway/internal/guard"
+	"clatch-gateway/internal/openwrt"
 )
 
 func runGuard(args []string) (any, error) {
-	if len(args) == 3 && args[0] == "ensure" {
-		return gateway.Ensure(args[1], args[2])
+	if len(args) == 0 {
+		return nil, errUsage
 	}
-	if len(args) > 0 && args[0] == "verify" {
+	switch args[0] {
+	case "ensure":
+		if len(args) == 3 {
+			return gateway.Ensure(args[1], args[2])
+		}
+		return nil, errUsage
+	case "prepare":
+		pos, asJSON, err := splitSimpleFlags("guard prepare", args[1:])
+		if err != nil {
+			return nil, err
+		}
+		if len(pos) != 3 {
+			return nil, errUsage
+		}
+		info, err := openwrt.Prepare(pos[0], pos[1], pos[2])
+		if err != nil {
+			return nil, err
+		}
+		return formatOpenWrtLink("prepared", pos[1], pos[2], info, asJSON), nil
+	case "verify":
+		// Support single-uplink form: `clatch guard verify CONFIG LOGICAL DEVICE [--json]`
+		if pos, asJSON, err := splitSimpleFlags("guard verify", args[1:]); err == nil && len(pos) == 3 {
+			info, vErr := openwrt.Verify(pos[0], pos[1], pos[2])
+			if vErr != nil {
+				return nil, vErr
+			}
+			return formatOpenWrtLink("verified", pos[1], pos[2], info, asJSON), nil
+		}
 		options, err := readOptions("guard verify", args[1:], true)
 		if err != nil {
 			return nil, err
 		}
-		result, err := gateway.Verify(options.config)
-		return checkReport(options, result, formatGuardVerify(options.config, result, err), err)
+		target, err := resolveGatewayTarget(options.config, options.explicit, "")
+		if err != nil {
+			return nil, err
+		}
+		if target.Mode == modeOpenWrt {
+			report, statusErr := openwrt.Status(target.Path)
+			if statusErr == nil && report.State != "healthy" {
+				statusErr = fmt.Errorf("guard verification failed (%s)", strings.Join(report.Issues, "; "))
+			}
+			res := inspection{value: report}
+			if !options.json {
+				res.text = formatOpenWrtStatus(report)
+			}
+			return res, statusErr
+		}
+		result, err := gateway.Verify(target.Path)
+		return checkReport(options, result, formatGuardVerify(target.Path, result, err), err)
 	}
 	return nil, errUsage
+}
+
+func formatOpenWrtLink(action, logical, device string, info guard.LinkInfo, asJSON bool) inspection {
+	res := inspection{value: info}
+	if !asJSON {
+		res.text = fmt.Sprintf("Uplink %s (%s) %s\nTCX            link=%d prog=%d ifindex=%d\n",
+			logical, device, action, info.LinkID, info.ProgramID, info.Ifindex)
+	}
+	return res
 }
 
 func formatGuardVerify(path string, result map[string]any, err error) string {
