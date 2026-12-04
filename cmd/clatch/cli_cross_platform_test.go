@@ -171,7 +171,6 @@ func TestCrossPlatformOfflineVerifier(t *testing.T) {
 			{"status", "--json"},
 			{"guard", "verify", "--json"},
 			{"install", "plan", profilePath, "--json"},
-			{"upgrade", "--json"},
 			{"uninstall", "--json"},
 			{"stats", "--json"},
 			{"explain", "1.1.1.1", "--config", cfgPath, "--live", "--json"},

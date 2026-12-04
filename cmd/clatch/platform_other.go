@@ -31,7 +31,7 @@ func runPlatformCommand(args []string) (any, error) {
 			return runRoutedWhitelist(args[1:])
 		}
 		return nil, unsupportedPlatformError(topicFor(args))
-	case "status", "health", "stats", "guard", "install", "upgrade", "uninstall",
+	case "status", "health", "stats", "guard", "install", "uninstall",
 		"reload", "policy", "diagnostic", "bpf", "native", "tproxy", "managed-tun":
 		return nil, unsupportedPlatformError(topicFor(args))
 	default:

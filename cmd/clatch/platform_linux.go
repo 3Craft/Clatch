@@ -49,8 +49,6 @@ func runPlatformCommand(args []string) (any, error) {
 		return runGuard(args[1:])
 	case "install":
 		return runInstall(args[1:])
-	case "upgrade":
-		return runUpgrade(args[1:])
 	case "uninstall":
 		return runUninstall(args[1:])
 	case "whitelist":
@@ -70,39 +68,6 @@ func runPlatformCommand(args []string) (any, error) {
 	default:
 		return nil, errUsage
 	}
-}
-
-func runUpgrade(args []string) (any, error) {
-	var options inspectionOptions
-	var backupDir string
-	flags := options.flags("upgrade")
-	flags.StringVar(&backupDir, "backup", "", "backup directory for previous binary")
-	if err := flags.Parse(args); err != nil {
-		return nil, usageError("%v", err)
-	}
-	if flags.NArg() != 0 {
-		return nil, usageError("unexpected arguments")
-	}
-	if err := options.resolve(flags, ""); err != nil {
-		return nil, err
-	}
-	result, err := deploy.Upgrade(options.config, backupDir)
-	if err != nil {
-		return nil, err
-	}
-	var out strings.Builder
-	if result.Unchanged {
-		fmt.Fprintf(&out, "Clatch binary is already up to date\nBinary         %s\nSHA-256        %s\n",
-			result.BinaryPath, result.NewSHA256[:12])
-	} else {
-		fmt.Fprintf(&out, "Clatch upgraded and verified\nBinary         %s\nBackup         %s\nOld SHA-256    %s\nNew SHA-256    %s\n",
-			result.BinaryPath, result.BackupPath, result.OldSHA256[:12], result.NewSHA256[:12])
-	}
-	res := inspection{value: result}
-	if !options.json {
-		res.text = out.String()
-	}
-	return res, nil
 }
 
 func runUninstall(args []string) (any, error) {

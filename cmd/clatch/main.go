@@ -123,6 +123,8 @@ func run(args []string) (any, error) {
 		return runSchema(args[1:])
 	case "completion":
 		return runCompletion(args[1:])
+	case "upgrade":
+		return runUpgrade(args[1:])
 	case "version":
 		return runVersion(args[1:])
 	case "config":

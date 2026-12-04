@@ -9,93 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"clatch-gateway/internal/firewall"
-	"clatch-gateway/internal/gateway"
 	"clatch-gateway/internal/guard"
 	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/system"
 )
-
-// UpgradeResult reports the outcome of `clatch upgrade`.
-type UpgradeResult struct {
-	State      string `json:"state"`
-	Unchanged  bool   `json:"unchanged,omitempty"`
-	BinaryPath string `json:"binary_path"`
-	BackupPath string `json:"backup_path,omitempty"`
-	OldSHA256  string `json:"old_sha256,omitempty"`
-	NewSHA256  string `json:"new_sha256"`
-	GuardOK    bool   `json:"guard_verified"`
-}
-
-// Upgrade atomically replaces /usr/local/sbin/clatch on an installed gateway
-// with the running executable, backing up the previous binary and verifying
-// live guard state afterwards.
-func Upgrade(configFile, backupDir string) (UpgradeResult, error) {
-	if os.Geteuid() != 0 {
-		return UpgradeResult{}, fmt.Errorf("upgrade requires root")
-	}
-	if configFile == "" {
-		configFile = configPath
-	}
-	var res UpgradeResult
-	err := system.WithLock(installLock, func() error {
-		if _, err := policy.ReadConfig(configFile); err != nil {
-			return fmt.Errorf("cannot upgrade without a valid installed config at %s: %w", configFile, err)
-		}
-		if _, err := gateway.Verify(configFile); err != nil {
-			return fmt.Errorf("refusing to upgrade while live guard verification fails: %w", err)
-		}
-		currentBytes, err := os.ReadFile(binaryPath)
-		if err != nil {
-			return fmt.Errorf("read installed binary %s: %w", binaryPath, err)
-		}
-		nextBytes, err := runningExecutable()
-		if err != nil {
-			return err
-		}
-		oldSHA := digest(currentBytes)
-		newSHA := digest(nextBytes)
-		res = UpgradeResult{
-			BinaryPath: binaryPath,
-			OldSHA256:  oldSHA,
-			NewSHA256:  newSHA,
-			GuardOK:    true,
-		}
-		if oldSHA == newSHA {
-			res.State = "unchanged"
-			res.Unchanged = true
-			return nil
-		}
-		if backupDir == "" {
-			backupDir = fmt.Sprintf("/root/clatch-upgrade-%s", time.Now().UTC().Format("20060102T150405Z"))
-		}
-		if !filepath.IsAbs(backupDir) || filepath.Clean(backupDir) != backupDir || backupDir == "/" {
-			return fmt.Errorf("upgrade backup directory must be a canonical absolute path")
-		}
-		if err := os.MkdirAll(backupDir, 0700); err != nil {
-			return err
-		}
-		backupBin := filepath.Join(backupDir, "clatch.prev")
-		if err := system.WriteAtomic(backupBin, currentBytes, 0700); err != nil {
-			return err
-		}
-		res.BackupPath = backupBin
-		if err := system.WriteAtomic(binaryPath, nextBytes, 0755); err != nil {
-			return err
-		}
-		if _, err := system.Command("", binaryPath, "guard", "verify", "--config", configFile, "--json"); err != nil {
-			restoreErr := system.WriteAtomic(binaryPath, currentBytes, 0755)
-			res.GuardOK = false
-			res.State = "rolled_back"
-			return errors.Join(fmt.Errorf("upgraded binary failed guard verification: %w", err), restoreErr)
-		}
-		res.State = "upgraded"
-		return nil
-	})
-	return res, err
-}
 
 // UninstallOptions configures `clatch uninstall`.
 type UninstallOptions struct {
