@@ -49,4 +49,42 @@ func TestNetifdInstallAndGenerateDHCP(t *testing.T) {
 	if strings.Contains(string(dhcpOut), "add_protocol dhcp\n") || !strings.Contains(string(dhcpOut), "add_protocol clatch_dhcp") {
 		t.Fatalf("unexpected generated clatch_dhcp.sh:\n%s", string(dhcpOut))
 	}
+	if !strings.Contains(string(dhcpOut), cfgPath) {
+		t.Fatalf("generated clatch_dhcp.sh should reference configured path %s:\n%s", cfgPath, string(dhcpOut))
+	}
+	staticOut, err := os.ReadFile(filepath.Join(protoDir, "clatch_static.sh"))
+	if err != nil || !strings.Contains(string(staticOut), cfgPath) {
+		t.Fatalf("generated clatch_static.sh should reference configured path %s: %q (err=%v)", cfgPath, string(staticOut), err)
+	}
+
+	// Missing dhcp.sh must surface a warning and avoid recommending clatch_dhcp.
+	noDHCPDir := filepath.Join(dir, "proto-nodhcp")
+	noDHCPRes, err := InstallNetifd(NetifdInstallOptions{ConfigPath: cfgPath, ProtoDir: noDHCPDir, DryRun: true})
+	if err != nil || len(noDHCPRes.Warnings) == 0 {
+		t.Fatalf("expected warning when dhcp.sh is absent: res=%+v err=%v", noDHCPRes, err)
+	}
+	for _, step := range noDHCPRes.NextSteps {
+		if strings.Contains(step, "proto='clatch_dhcp'") {
+			t.Fatalf("should not recommend clatch_dhcp when dhcp.sh is absent: %v", noDHCPRes.NextSteps)
+		}
+	}
+}
+
+func TestNetifdEmbeddedScriptsMatchDeployOpenWrt(t *testing.T) {
+	openwrtDir := filepath.Join("..", "..", "deploy", "openwrt")
+	diskStatic, err := os.ReadFile(filepath.Join(openwrtDir, "clatch_static.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(diskStatic) != staticProtoScript {
+		t.Fatalf("internal/deploy/netifd.go staticProtoScript drifted from deploy/openwrt/clatch_static.sh")
+	}
+
+	diskGenDHCP, err := os.ReadFile(filepath.Join(openwrtDir, "generate-dhcp.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(diskGenDHCP), strings.TrimSpace(dhcpProtoSuffix)) {
+		t.Fatalf("internal/deploy/netifd.go dhcpProtoSuffix drifted from deploy/openwrt/generate-dhcp.sh")
+	}
 }

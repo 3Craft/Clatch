@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "networks": [
+    "198.51.100.10/32"
+  ],
+  "metadata": {
+    "note": "Include your upstream proxy server IPv4 addresses and any approved direct CIDRs."
+  }
+}

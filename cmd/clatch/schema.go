@@ -44,7 +44,7 @@ var schemaCatalog = map[string]schemaEntry{
       "properties": {
         "kind": { "type": "string", "enum": ["xray-core", "mihomo", "v2ray-core"] },
         "mode": { "type": "string", "enum": ["tproxy", "tun"], "default": "tproxy" },
-        "service": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.@-]*\\.service$" },
+        "service": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.@-]*$" },
         "binary": { "type": "string", "pattern": "^/" },
         "config": { "type": "string", "pattern": "^/" },
         "policy_source": { "type": "string", "pattern": "^/" },
@@ -84,9 +84,9 @@ var schemaCatalog = map[string]schemaEntry{
     "pins": { "type": "string", "pattern": "^/" },
     "policy": { "type": "string", "pattern": "^/" },
     "rules_file": { "type": "string", "pattern": "^/" },
-    "libexec": { "type": "string" },
+    "libexec": { "type": "string", "deprecated": true },
     "native_confdir": { "type": "string", "pattern": "^/", "default": "/etc/v2raya" },
-    "native_service": { "type": "string", "default": "v2raya" },
+    "native_service": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.@-]*$", "default": "v2raya" },
     "lan": { "type": "array", "minItems": 1, "items": { "type": "string" } },
     "local": { "type": "array", "minItems": 1, "items": { "type": "string" } },
     "lan_icmp_diagnostic": {
@@ -104,8 +104,8 @@ var schemaCatalog = map[string]schemaEntry{
       "required": ["kind", "service", "binary", "config", "policy_source", "dns_address", "dns_port"],
       "properties": {
         "kind": { "type": "string", "enum": ["xray-core", "mihomo", "v2ray-core"] },
-        "mode": { "type": "string", "enum": ["tproxy", "tun"] },
-        "service": { "type": "string" },
+        "mode": { "type": "string", "enum": ["tproxy", "tun"], "default": "tproxy" },
+        "service": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.@-]*$" },
         "binary": { "type": "string", "pattern": "^/" },
         "config": { "type": "string", "pattern": "^/" },
         "policy_source": { "type": "string", "pattern": "^/" },
@@ -177,7 +177,6 @@ var schemaCatalog = map[string]schemaEntry{
     "proxy_url": { "type": "string", "format": "uri", "description": "Override default proxy exit-IP HTTPS probe URL." },
     "dns_probes": {
       "type": "array",
-      "minItems": 1,
       "description": "Override default DNS probe list.",
       "items": {
         "type": "object",
@@ -205,7 +204,7 @@ var schemaCatalog = map[string]schemaEntry{
   "required": ["schema", "lan_devices", "lan", "uplinks", "policy"],
   "properties": {
     "schema": { "const": 1 },
-    "lan_devices": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+    "lan_devices": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^[a-zA-Z0-9_.-]{1,15}$" } },
     "lan": { "type": "array", "minItems": 1, "items": { "type": "string" } },
     "uplinks": {
       "type": "array",
@@ -222,7 +221,7 @@ var schemaCatalog = map[string]schemaEntry{
     },
     "policy": { "type": "string", "pattern": "^/" },
     "proxy_device": { "type": "string", "pattern": "^[a-zA-Z0-9_.-]{1,15}$" },
-    "unmanaged_egress_devices": { "type": "array", "items": { "type": "string" } }
+    "unmanaged_egress_devices": { "type": "array", "items": { "type": "string", "pattern": "^[a-zA-Z0-9_.-]{1,15}$" } }
   }
 }`,
 	},
@@ -255,7 +254,7 @@ var schemaCatalog = map[string]schemaEntry{
       }
     },
     "allow_lan": { "type": "boolean", "default": true },
-    "lan": { "type": "array", "items": { "type": "string" } },
+    "lan": { "type": "array", "items": { "type": "string" }, "default": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"] },
     "block_lan_dns": { "type": "boolean", "default": true },
     "allow_dhcp": { "type": "boolean", "default": true },
     "allow_awdl": { "type": "boolean", "default": false },

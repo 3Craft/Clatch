@@ -35,24 +35,31 @@ clatch version --json
 # Strict JSON Schemas (Draft 2020-12) for every Clatch config file
 clatch schema --list --json
 clatch schema install-profile
+clatch schema config
 clatch schema policy-source
 clatch schema health
 clatch schema openwrt
+clatch schema macos
 ```
 
-## Offline Verification (macOS / Workstation)
+## Offline Verification & macOS Host Guard
 
 On macOS or any non-Linux workstation, agents can validate configs, render
-nftables rules, explain LPM policy decisions, and generate templates before
-touching a live gateway:
+nftables/PF rules, explain LPM policy decisions, and generate templates offline:
 
 ```sh
 CLATCH_FORMAT=json clatch doctor --profile ./gateway-profile.json --config ./config.json
 CLATCH_FORMAT=json clatch config check ./config.json
 CLATCH_FORMAT=json clatch nft render ./config.json
+CLATCH_FORMAT=json clatch pf render ./macos.json --tun utun1024
 CLATCH_FORMAT=json clatch explain 1.1.1.1 --config ./config.json
 CLATCH_FORMAT=json clatch config check ./openwrt.json
 ```
+
+On macOS hosts running a `platform: "macos"` config, agents can also inspect and
+manage the live PF guard using the same top-level commands (`status`, `guard
+verify`, `explain --live`, `stats`, `health`, `whitelist`, `reload`, `watch`,
+`install plan|apply|confirm|rollback`, `uninstall`).
 
 ## Read-Only Triage Playbook (Linux Gateway)
 
@@ -116,8 +123,11 @@ clatch reload --json
 ### 2. Upgrade & Uninstall
 
 ```sh
-# Safely upgrade /usr/local/sbin/clatch (auto-restores previous binary if verify fails)
-./clatch-linux-amd64 upgrade --json
+# Check latest GitHub Release or safely self-upgrade (auto-restores previous binary if verify fails)
+clatch upgrade --check --json
+clatch upgrade --json
+clatch upgrade --to v0.1.3 --proxy socks5://127.0.0.1:1080 --json
+clatch upgrade --from /tmp/clatch-linux-amd64 --json
 
 # Dry-run uninstall preview first, then confirm explicitly with --yes
 clatch uninstall --json

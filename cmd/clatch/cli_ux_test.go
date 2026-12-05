@@ -262,6 +262,29 @@ func TestExampleDeployFilesAreValid(t *testing.T) {
 		t.Fatalf("deploy/openwrt/openwrt.example.json invalid: %v", err)
 	}
 
+	// Validate deploy/macos/{macos,policy}.example.json.
+	macosPolicyPath, err := filepath.Abs(filepath.Join(root, "macos", "policy.example.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := policy.ReadSource(macosPolicyPath); err != nil {
+		t.Fatalf("deploy/macos/policy.example.json invalid: %v", err)
+	}
+	rawMacOS, err := os.ReadFile(filepath.Join(root, "macos", "macos.example.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var macosDoc map[string]any
+	if err := json.Unmarshal(rawMacOS, &macosDoc); err != nil {
+		t.Fatalf("deploy/macos/macos.example.json invalid JSON: %v", err)
+	}
+	macosDoc["policy"] = macosPolicyPath
+	macosTestPath := filepath.Join(tmp, "macos.json")
+	writeJSONFile(t, macosTestPath, macosDoc)
+	if _, err := policy.ReadMacOSConfig(macosTestPath); err != nil {
+		t.Fatalf("deploy/macos/macos.example.json invalid: %v", err)
+	}
+
 	// Validate deploy/debian/health.example.json via temp dir copy named health.json.
 	rawHealth, err := os.ReadFile(filepath.Join(root, "debian", "health.example.json"))
 	if err != nil {

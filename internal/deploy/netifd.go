@@ -93,6 +93,17 @@ add_protocol clatch_dhcp
 
 // GenerateNetifdDHCPProto builds clatch_dhcp.sh from netifd's installed dhcp.sh.
 func GenerateNetifdDHCPProto(upstreamPath string) ([]byte, error) {
+	return generateNetifdDHCPProtoForConfig(upstreamPath, policy.DefaultConfigPath)
+}
+
+func renderStaticProtoScript(configPath string) string {
+	if configPath == "" || configPath == policy.DefaultConfigPath {
+		return staticProtoScript
+	}
+	return strings.ReplaceAll(staticProtoScript, policy.DefaultConfigPath, shellSingleQuote(configPath))
+}
+
+func generateNetifdDHCPProtoForConfig(upstreamPath, configPath string) ([]byte, error) {
 	raw, err := os.ReadFile(upstreamPath)
 	if err != nil {
 		return nil, err
@@ -110,8 +121,16 @@ func GenerateNetifdDHCPProto(upstreamPath string) ([]byte, error) {
 	if count != 1 {
 		return nil, fmt.Errorf("expected exactly one `add_protocol dhcp` line in %s (found %d)", upstreamPath, count)
 	}
-	result := strings.TrimRight(strings.Join(out, "\n"), "\n") + "\n" + dhcpProtoSuffix
+	suffix := dhcpProtoSuffix
+	if configPath != "" && configPath != policy.DefaultConfigPath {
+		suffix = strings.ReplaceAll(suffix, policy.DefaultConfigPath, shellSingleQuote(configPath))
+	}
+	result := strings.TrimRight(strings.Join(out, "\n"), "\n") + "\n" + suffix
 	return []byte(result), nil
+}
+
+func shellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // NetifdInstallOptions controls netifd protocol handler installation via `clatch install`.
@@ -127,6 +146,7 @@ type NetifdInstallResult struct {
 	Config    string   `json:"config"`
 	ProtoDir  string   `json:"proto_dir"`
 	Files     []string `json:"files"`
+	Warnings  []string `json:"warnings,omitempty"`
 	NextSteps []string `json:"next_steps"`
 }
 
@@ -144,7 +164,7 @@ func InstallNetifd(opts NetifdInstallOptions) (NetifdInstallResult, error) {
 		return NetifdInstallResult{}, err
 	}
 	dhcpSource := filepath.Join(opts.ProtoDir, "dhcp.sh")
-	dhcpBytes, dhcpErr := GenerateNetifdDHCPProto(dhcpSource)
+	dhcpBytes, dhcpErr := generateNetifdDHCPProtoForConfig(dhcpSource, opts.ConfigPath)
 
 	staticTarget := filepath.Join(opts.ProtoDir, "clatch_static.sh")
 	dhcpTarget := filepath.Join(opts.ProtoDir, "clatch_dhcp.sh")
@@ -157,12 +177,14 @@ func InstallNetifd(opts NetifdInstallOptions) (NetifdInstallResult, error) {
 	}
 	if dhcpErr == nil {
 		res.Files = append(res.Files, dhcpTarget)
+	} else {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("skipped clatch_dhcp.sh generation from %s: %v", dhcpSource, dhcpErr))
 	}
 	if !opts.DryRun {
 		if err := os.MkdirAll(opts.ProtoDir, 0755); err != nil {
 			return res, err
 		}
-		if err := system.WriteAtomic(staticTarget, []byte(staticProtoScript), 0755); err != nil {
+		if err := system.WriteAtomic(staticTarget, []byte(renderStaticProtoScript(opts.ConfigPath)), 0755); err != nil {
 			return res, err
 		}
 		if dhcpErr == nil {
@@ -172,9 +194,15 @@ func InstallNetifd(opts NetifdInstallOptions) (NetifdInstallResult, error) {
 		}
 	}
 	for _, u := range cfg.Uplinks {
-		res.NextSteps = append(res.NextSteps,
-			fmt.Sprintf("uci set network.%s.proto='clatch_dhcp' # or clatch_static (device=%s)", u.Network, u.Device),
-		)
+		if dhcpErr == nil {
+			res.NextSteps = append(res.NextSteps,
+				fmt.Sprintf("uci set network.%s.proto='clatch_dhcp' # or clatch_static (device=%s)", u.Network, u.Device),
+			)
+		} else {
+			res.NextSteps = append(res.NextSteps,
+				fmt.Sprintf("uci set network.%s.proto='clatch_static' # device=%s (clatch_dhcp unavailable)", u.Network, u.Device),
+			)
+		}
 	}
 	res.NextSteps = append(res.NextSteps,
 		"uci commit network && /etc/init.d/network reload",

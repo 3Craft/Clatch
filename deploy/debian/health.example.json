@@ -6,6 +6,7 @@
   "proxy_url": "https://ip.fm/myip",
   "dns_probes": [
     {"domain": "www.baidu.com", "type": "A"},
+    {"domain": "www.qq.com", "type": "A"},
     {"domain": "ip.fm", "type": "A"},
     {"domain": "www.google.com", "type": "A"},
     {"domain": "www.google.com", "type": "AAAA"}

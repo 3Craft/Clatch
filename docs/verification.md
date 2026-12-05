@@ -1,9 +1,12 @@
 # Implementation verification
 
-The Go CLI and embedded C/eBPF object cross-compile into static Linux amd64
-and arm64 binaries. The standalone Go tests exercise canonical CIDRs and the
-kernel map ABI parser. An amd64 Linux test exercises SQLite compare-and-swap
-and backup integrity. Linux builds and static analysis cover both architectures.
+The Go CLI and embedded C/eBPF object cross-compile into static Linux
+`amd64`, `arm64`, `armv7`, and `riscv64` binaries, and the CLI also compiles
+natively for macOS (`darwin/arm64` and `darwin/amd64`). The standalone Go tests
+exercise canonical CIDRs, GeoIP decoding, schema/struct parity, firewall
+rendering, health probes, and the kernel map ABI parser. An amd64 Linux test
+exercises SQLite compare-and-swap and backup integrity. CI runs static analysis
+and tests across Linux multi-arch targets and macOS.
 
 | Environment | Exercise | Observed result |
 | --- | --- | --- |

@@ -1,10 +1,11 @@
 # Clatch
 
-Fail-closed egress protection for Linux proxy gateways. `nftables` and a pinned
-TCX eBPF egress program enforce approved direct destinations independently. The
-Linux kernel keeps the TCX link attached across process exits and `nftables`
-reloads, preventing direct traffic leaks if the proxy crashes or firewall rules
-are flushed.
+Fail-closed egress protection for Linux proxy gateways (systemd & OpenWrt) and
+macOS hosts. On Linux, `nftables` and a pinned TCX eBPF egress program enforce
+approved direct destinations independently so the kernel keeps protection
+attached across process exits and `nftables` reloads. On macOS, a dedicated PF
+anchor (`com.clatch.guard`) enforces fail-closed IPv4 egress with automatic
+`utun` tracking and rollback timers.
 
 ```
 LAN clients ─▶ Proxy (TPROXY / TUN) ─▶ nftables guard ─▶ TCX eBPF egress ─▶ WAN
@@ -29,10 +30,12 @@ dependencies retain their upstream licenses.
   `tun.device: clatch-tun`, or native `v2rayA` TPROXY/TUN).
 - **OpenWrt target** (25.12+): `netifd`, `firewall4`, `ip-full`, `tc-tiny`, and
   optionally `kmod-nft-tproxy` for LAN capture.
-- **macOS / non-Linux offline verifier**: `clatch` also builds natively on macOS
-  (`make macos`) for offline config/profile validation, nftables rendering, LPM
-  explanation, schema export, and starter generation; Linux-only runtime commands
-  display a clear platform hint.
+- **macOS host guard & offline verifier**: `clatch` builds natively on macOS
+  (`make macos`) both as a fail-closed PF host guard (`init macos`, `install`,
+  `status`, `guard verify`, `reload`, `watch`, `pf render/launchd/log`, `stats`,
+  `health`, `whitelist`, `uninstall`) and as an offline validator/renderer for
+  Linux and OpenWrt configs (`config check`, `nft render`, `explain`, `schema`,
+  `doctor`). Linux-only TCX/nftables commands display a clear platform hint.
 - **IPv4-only egress**: public IPv6 egress is intentionally disabled.
 
 Run `clatch doctor` on any target host to verify all prerequisites in one pass.
@@ -79,8 +82,11 @@ verify DNS before confirming. To roll back manually (even after confirmation):
 ### Upgrade and Uninstall
 
 ```sh
-# Safely upgrade /usr/local/sbin/clatch (backs up previous binary and verifies guard)
-./clatch-linux-amd64 upgrade
+# Check latest GitHub Release or safely self-upgrade with SHA-256 verification and auto-rollback
+clatch upgrade --check
+clatch upgrade
+clatch upgrade --to v0.1.3 --proxy socks5://127.0.0.1:1080
+clatch upgrade --from /tmp/clatch-linux-amd64
 
 # Preview uninstall actions (dry run), then remove cleanly with --yes
 clatch uninstall
@@ -163,12 +169,16 @@ clatch policy commit /etc/clatch/config.json /root/policy-tx
   - `clatch help --json` (and `clatch help COMMAND --json`) exports the full
     command catalog, flags, defaults, mutating/root/platform metadata, and exit codes.
   - `clatch schema --list` and `clatch schema <NAME>` print Draft 2020-12 JSON
-    Schemas for `install-profile`, `config`, `policy-source`, `health`, and `openwrt`.
-- **Cross-platform offline verifier (macOS)**:
-  - Run `config check`, `nft render`, `explain` (offline), `whitelist show`/dry-run (OpenWrt), `init`, `schema`,
-    `doctor`, `version`, and `help` natively on macOS before
-    deploying to Linux. Linux-only runtime commands exit cleanly with an
-    `UNSUPPORTED_PLATFORM` hint.
+    Schemas for `install-profile`, `config`, `policy-source`, `health`,
+    `openwrt` (alias `routed`), and `macos`.
+  - `clatch completion bash|zsh|fish` generates dynamic shell completion bridges.
+- **Cross-platform support (Linux & macOS)**:
+  - Run `config check`, `nft render`, `pf render/launchd`, `explain` (offline),
+    `whitelist show`/dry-run, `init`, `schema`, `completion`, `upgrade`, `doctor`,
+    `version`, and `help` across platforms.
+  - On macOS, live PF host guard commands run natively when configured with a
+    `macos` config (`clatch init macos`). Linux-only TCX/nftables commands exit
+    cleanly with an `UNSUPPORTED_PLATFORM` hint.
 - **Exit codes**: `0` succeeded (`status` without `--strict` returns `0` even on
   degraded reports; add `--strict` to fail non-healthy states), `1` check or
   operation failed (or unsupported platform), `2` invalid arguments or unknown
@@ -189,7 +199,7 @@ policy.
    `riscv64`) as `/usr/sbin/clatch`, then generate and validate the
    configuration files:
    ```sh
-   clatch init openwrt --lan-device br-lan --lan 192.168.56.0/24 --uplink wan:eth1 --output /etc/clatch/config.json
+   clatch init routed --lan-device br-lan --lan 192.168.56.0/24 --uplink wan:eth1 --output /etc/clatch/config.json
    clatch init policy --networks 198.18.0.1/32,198.18.0.3/32 --output /etc/clatch/policy.json
    clatch config check
    ```
@@ -226,16 +236,46 @@ policy.
    clatch tproxy stop
    ```
 
+## macOS Host Guard (PF)
+
+On macOS, Clatch enforces fail-closed IPv4 egress via a non-invasive PF anchor
+(`com.clatch.guard`, leaving `/etc/pf.conf` untouched) that permits loopback,
+configured LAN/DHCP, approved direct CIDRs (`<clatch_direct4>`), and active
+proxy `utun` interfaces while dropping all other outbound IPv4/IPv6 traffic.
+
+```sh
+# 1. Generate policy.json (optionally importing Mihomo nodes / geoip.dat) and macOS config
+clatch init policy --from-mihomo ~/path/to/clash-verge.yaml --resolve --dns 223.5.5.5 --output /etc/clatch/policy.json
+clatch init macos --policy /etc/clatch/policy.json --output /etc/clatch/config.json
+
+# 2. Preview PF rules, syntax validation, and install plan
+clatch doctor
+clatch install plan
+
+# 3. Apply with automatic rollback watchdog, verify, then confirm
+sudo clatch install apply --trial 600
+sudo clatch guard verify
+clatch health
+sudo clatch install confirm
+
+# 4. Keep dynamic proxy utun / PF anchor aligned (or generate a LaunchDaemon plist)
+sudo clatch watch --sync-mihomo --dns 223.5.5.5
+clatch pf launchd --sync-mihomo --output /Library/LaunchDaemons/com.clatch.guard.plist
+```
+
+See [deploy/macos/macos.example.json](deploy/macos/macos.example.json) and
+[deploy/macos/policy.example.json](deploy/macos/policy.example.json).
+
 ## Build from Source
 
 Go 1.26 or newer builds both static Linux release binaries (`CGO_ENABLED=0`,
-embedded eBPF object) and the macOS offline verifier (`make macos`). Rebuilding
+embedded eBPF object) and native macOS binaries (`make macos`). Rebuilding
 the eBPF object itself requires Clang with a BPF target, Linux UAPI headers, and
 `libbpf` headers.
 
 ```sh
 make -j4          # Linux & OpenWrt binaries (amd64, arm64, armv7, riscv64) with embedded eBPF
-make macos        # Optional local macOS offline verifier binary
+make macos        # Native macOS host guard & offline verifier binary
 make test
 ```
 
@@ -255,6 +295,7 @@ Release artifacts are written to `dist/clatch-linux-amd64`,
 
 - See [docs/verification.md](docs/verification.md) for the tested backends,
   hardware targets, and packet leak verification matrix.
-- Low-level subcommands (`bpf`, `nft render`, `native`, `tproxy`, `managed-tun`)
-  remain available for advanced diagnostics and custom wiring. In `clatch bpf`,
-  passing `-` as the object path selects the embedded eBPF object.
+- Low-level subcommands (`bpf`, `nft render`, `pf`, `native`, `tproxy`,
+  `managed-tun`) remain available for advanced diagnostics and custom wiring.
+  In `clatch bpf`, passing `-` as the object path selects the embedded eBPF
+  object.
