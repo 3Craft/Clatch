@@ -3,17 +3,23 @@
 package system
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
+
+// BootID returns the current Linux kernel boot UUID from /proc/sys/kernel/random/boot_id.
+func BootID() (string, error) {
+	raw, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(raw)), nil
+}
 
 // TimerDeadline reads the next scheduled activation of an existing systemd timer.
 func TimerDeadline(unit string) (*time.Time, error) {
@@ -35,42 +41,6 @@ func TimerDeadline(unit string) (*time.Time, error) {
 		}
 	}
 	return nil, nil
-}
-
-func Command(input string, command string, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	process := exec.CommandContext(ctx, command, args...)
-	if input != "" {
-		process.Stdin = strings.NewReader(input)
-	}
-	out, err := process.CombinedOutput()
-	if err != nil {
-		if ctx.Err() != nil {
-			err = ctx.Err()
-		}
-		return nil, fmt.Errorf("%s %s: %w: %s", command, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
-	}
-	return out, nil
-}
-
-func WithLock(path string, action func() error) error {
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|unix.O_NOFOLLOW, 0600)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	for {
-		err := unix.Flock(int(file.Fd()), unix.LOCK_EX)
-		if errors.Is(err, unix.EINTR) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		break
-	}
-	return action()
 }
 
 func MountBPF() error {

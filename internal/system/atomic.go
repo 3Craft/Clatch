@@ -1,6 +1,7 @@
 package system
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 )
@@ -34,4 +35,14 @@ func WriteAtomic(path string, data []byte, mode os.FileMode) error {
 	}
 	defer parent.Close()
 	return parent.Sync()
+}
+
+// WriteJSONAtomic marshals value as indented JSON with a trailing newline and
+// writes it atomically to path.
+func WriteJSONAtomic(path string, value any, mode os.FileMode) error {
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
+	}
+	return WriteAtomic(path, append(data, '\n'), mode)
 }

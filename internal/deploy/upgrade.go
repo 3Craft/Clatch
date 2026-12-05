@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -364,9 +363,9 @@ func smokeTestCandidateBinary(data []byte) (string, error) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, tmpPath, "version", "--json").CombinedOutput()
+	out, err := system.CommandContext(ctx, "", tmpPath, "version", "--json")
 	if err != nil {
-		return "", fmt.Errorf("exec %s version --json: %w (%s)", tmpPath, err, strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("exec %s version --json: %w", tmpPath, err)
 	}
 	var parsed struct {
 		Version string `json:"version"`

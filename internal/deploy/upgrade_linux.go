@@ -8,24 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"clatch-gateway/internal/gateway"
 	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/system"
 )
-
-func checkUpgradePrivileges(targetPath string) error {
-	if os.Geteuid() == 0 {
-		return nil
-	}
-	// Allow non-root upgrade if the target binary is in a user-writable directory.
-	dir := targetPath[:strings.LastIndex(targetPath, "/")+1]
-	if dir != "" && unix.Access(dir, unix.W_OK) == nil {
-		return nil
-	}
-	return fmt.Errorf("upgrade requires root to replace %s", targetPath)
-}
 
 func withUpgradeLock(action func() error) error {
 	if os.Geteuid() != 0 {
@@ -47,24 +33,11 @@ func isOpenWrtHost() bool {
 	return err == nil
 }
 
-func checkTargetFreeSpace(dir string, requiredBytes uint64) error {
-	var st unix.Statfs_t
-	if err := unix.Statfs(dir, &st); err != nil {
-		return nil
-	}
-	avail := st.Bavail * uint64(st.Bsize)
-	if avail < requiredBytes {
-		return fmt.Errorf("insufficient free space in %s: need %d MiB, available %d MiB",
-			dir, (requiredBytes+1<<20-1)>>20, avail>>20)
-	}
-	return nil
-}
-
 func preUpgradeGuardCheck(opts UpgradeOptions) (cfgPath string, hasGuard bool, err error) {
 	cfgPath, isRouted, exists := resolveUpgradeConfigPath(opts.ConfigPath, opts.ConfigExplicit)
 	if !exists {
 		if opts.ConfigExplicit {
-			return "", false, fmt.Errorf("explicit gateway config not found at %s", opts.ConfigPath)
+			return "", false, fmt.Errorf("explicit gateway config not found at %s: %w", opts.ConfigPath, os.ErrNotExist)
 		}
 		return "", false, nil
 	}
@@ -88,17 +61,4 @@ func preUpgradeGuardCheck(opts UpgradeOptions) (cfgPath string, hasGuard bool, e
 		return cfgPath, true, fmt.Errorf("refusing to upgrade while live guard verification fails: %w", err)
 	}
 	return cfgPath, true, nil
-}
-
-func postUpgradeVerify(targetPath, cfgPath string, hasGuard, skipVerify bool) error {
-	if hasGuard && !skipVerify && os.Geteuid() == 0 {
-		if _, err := system.Command("", targetPath, "guard", "verify", "--config", cfgPath, "--json"); err != nil {
-			return err
-		}
-		return nil
-	}
-	if _, err := system.Command("", targetPath, "version", "--json"); err != nil {
-		return err
-	}
-	return nil
 }
