@@ -19,6 +19,9 @@ func runWhitelist(args []string) (any, error) {
 	if target.Mode == modeRouted {
 		return runRoutedWhitelist(args)
 	}
+	if target.Mode == modeMacOS {
+		return runMacOSWhitelist(args)
+	}
 	req, file, asJSON, err := parseWhitelistArgs(args)
 	if err != nil {
 		return nil, err

@@ -226,6 +226,45 @@ var schemaCatalog = map[string]schemaEntry{
   }
 }`,
 	},
+	"macos": {
+		Name:        "macos",
+		Description: "macOS host fail-closed PF egress guard configuration",
+		DefaultPath: "/etc/clatch/config.json",
+		Schema: `{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://clatch.dev/schemas/macos.v1.json",
+  "title": "Clatch macOS Host PF Guard Config",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "platform", "policy"],
+  "properties": {
+    "schema": { "const": 1 },
+    "platform": { "const": "macos" },
+    "policy": { "type": "string", "pattern": "^/", "description": "Path to schema-1 direct IPv4 CIDR/node policy.json." },
+    "anchor": { "type": "string", "default": "com.clatch.guard", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "state_dir": { "type": "string", "pattern": "^/", "default": "/var/db/clatch" },
+    "main_pf": { "type": "string", "pattern": "^/", "default": "/etc/clatch/pf.conf" },
+    "anchor_file": { "type": "string", "pattern": "^/", "default": "/etc/clatch/pf-guard.conf" },
+    "table_file": { "type": "string", "pattern": "^/", "default": "/etc/clatch/pf-direct4.table" },
+    "tun": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "device": { "type": "string", "pattern": "^utun[0-9]{1,4}$" },
+        "match_cidrs": { "type": "array", "items": { "type": "string" }, "default": ["198.18.0.0/15"] }
+      }
+    },
+    "allow_lan": { "type": "boolean", "default": true },
+    "lan": { "type": "array", "items": { "type": "string" } },
+    "block_lan_dns": { "type": "boolean", "default": true },
+    "allow_dhcp": { "type": "boolean", "default": true },
+    "allow_awdl": { "type": "boolean", "default": false },
+    "public_ipv6": { "const": false },
+    "log_denied": { "type": "boolean", "default": true },
+    "proxy_config": { "type": "string", "pattern": "^/" }
+  }
+}`,
+	},
 }
 
 func runSchema(args []string) (any, error) {

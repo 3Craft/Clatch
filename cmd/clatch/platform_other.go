@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux && !darwin
 
 package main
 
@@ -30,9 +30,12 @@ func runPlatformCommand(args []string) (any, error) {
 		if target.Mode == modeRouted {
 			return runRoutedWhitelist(args[1:])
 		}
+		if target.Mode == modeMacOS {
+			return runMacOSWhitelist(args[1:])
+		}
 		return nil, unsupportedPlatformError(topicFor(args))
 	case "status", "health", "stats", "guard", "install", "uninstall",
-		"reload", "policy", "diagnostic", "bpf", "native", "tproxy", "managed-tun":
+		"reload", "policy", "diagnostic", "bpf", "native", "tproxy", "managed-tun", "watch":
 		return nil, unsupportedPlatformError(topicFor(args))
 	default:
 		return nil, errUsage
@@ -43,6 +46,18 @@ func detectHostNetwork() (string, string, string, string) {
 	return "", "", "", ""
 }
 
+func detectMacOSTUNDevices(_ policy.MacOSConfig) []string {
+	return nil
+}
+
+func detectDefaultMihomoConfig() string {
+	return ""
+}
+
+func detectDefaultGeoIPPath() string {
+	return ""
+}
+
 func explainLiveKernel(_ netip.Addr, _ string) (policy.Verdict, error) {
 	return policy.Verdict{}, unsupportedPlatformError("explain --live")
 }
@@ -51,8 +66,20 @@ func explainRoutedLiveKernel(_ netip.Addr, _ policy.RoutedConfig) (policy.Verdic
 	return policy.Verdict{}, unsupportedPlatformError("explain --live")
 }
 
+func explainMacOSLivePF(_ netip.Addr, _ policy.MacOSConfig) (policy.Verdict, error) {
+	return policy.Verdict{}, unsupportedPlatformError("explain --live")
+}
+
 func applyRoutedLiveReload(_ string) (policy.ReloadResult, error) {
 	return policy.ReloadResult{}, unsupportedPlatformError("whitelist --apply")
+}
+
+func applyMacOSLiveReload(_ string) (policy.ReloadResult, error) {
+	return policy.ReloadResult{}, unsupportedPlatformError("whitelist --apply")
+}
+
+func runPFLog(_ []string) (any, error) {
+	return nil, unsupportedPlatformError("pf log")
 }
 
 func runHostDoctorChecks(report *doctorReport, _ string) {

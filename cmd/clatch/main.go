@@ -131,6 +131,8 @@ func run(args []string) (any, error) {
 		return runConfig(args[1:])
 	case "nft":
 		return runNFT(args[1:])
+	case "pf":
+		return runPF(args[1:])
 	default:
 		return runPlatformCommand(args)
 	}

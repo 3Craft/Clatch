@@ -14,6 +14,7 @@ type targetMode string
 const (
 	modeSingleArm targetMode = "single-arm"
 	modeRouted    targetMode = "routed"
+	modeMacOS     targetMode = "macos"
 )
 
 type resolvedTarget struct {
@@ -46,13 +47,20 @@ func resolveGatewayTarget(configPath string, configExplicit bool, routedPath str
 	return resolvedTarget{Mode: modeSingleArm, Path: policy.DefaultConfigPath}, nil
 }
 
-// detectConfigFileMode inspects a JSON config file to distinguish routed-WAN
-// configs (which declare "uplinks" or "lan_devices") from single-arm configs.
+// detectConfigFileMode inspects a JSON config file to distinguish macOS host
+// configs ("platform": "macos"), routed-WAN configs ("uplinks" or "lan_devices"),
+// and single-arm Linux configs.
 func detectConfigFileMode(path string) targetMode {
 	raw, err := os.ReadFile(path)
 	if err == nil {
 		var fields map[string]json.RawMessage
 		if json.Unmarshal(raw, &fields) == nil {
+			if rawPlatform, ok := fields["platform"]; ok {
+				var platform string
+				if json.Unmarshal(rawPlatform, &platform) == nil && platform == "macos" {
+					return modeMacOS
+				}
+			}
 			_, hasUplinks := fields["uplinks"]
 			_, hasLANDevices := fields["lan_devices"]
 			_, hasIface := fields["interface"]
@@ -67,6 +75,9 @@ func detectConfigFileMode(path string) targetMode {
 	}
 	if filepath.Base(path) == "openwrt.json" {
 		return modeRouted
+	}
+	if filepath.Base(path) == "macos.json" {
+		return modeMacOS
 	}
 	return modeSingleArm
 }

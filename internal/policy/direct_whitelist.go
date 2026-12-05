@@ -30,13 +30,16 @@ type ReloadUplinkResult struct {
 	ProgramID uint32 `json:"program_id,omitempty"`
 }
 
-// ReloadResult summarizes a live routed-WAN policy reload across uplinks and nftables.
+// ReloadResult summarizes a live policy reload across Linux uplinks/nftables or macOS PF.
 type ReloadResult struct {
 	Config         string               `json:"config"`
 	Policy         string               `json:"policy"`
 	DirectNetworks int                  `json:"direct_networks"`
-	NFTApplied     bool                 `json:"nft_applied"`
-	Uplinks        []ReloadUplinkResult `json:"uplinks"`
+	NFTApplied     bool                 `json:"nft_applied,omitempty"`
+	PFApplied      bool                 `json:"pf_applied,omitempty"`
+	Anchor         string               `json:"anchor,omitempty"`
+	TUNDevices     []string             `json:"tun_devices,omitempty"`
+	Uplinks        []ReloadUplinkResult `json:"uplinks,omitempty"`
 }
 
 // DirectWhitelistResult reports the outcome of a direct whitelist inspection or edit.
@@ -102,7 +105,24 @@ func ManageDirectWhitelist(req DirectWhitelistRequest, reloadFn LiveReloadFunc) 
 	if err != nil {
 		return DirectWhitelistResult{}, err
 	}
-	source, err := ReadSource(cfg.Policy)
+	return managePolicyFileWhitelist(req, cfg.Policy, reloadFn)
+}
+
+// ManageMacOSDirectWhitelist previews or atomically applies changes to a macOS host guard's policy.json
+// and invokes reloadFn when Apply is true.
+func ManageMacOSDirectWhitelist(req DirectWhitelistRequest, reloadFn LiveReloadFunc) (DirectWhitelistResult, error) {
+	if req.ConfigPath == "" {
+		req.ConfigPath = DefaultConfigPath
+	}
+	cfg, err := ReadMacOSConfig(req.ConfigPath)
+	if err != nil {
+		return DirectWhitelistResult{}, err
+	}
+	return managePolicyFileWhitelist(req, cfg.Policy, reloadFn)
+}
+
+func managePolicyFileWhitelist(req DirectWhitelistRequest, policyPath string, reloadFn LiveReloadFunc) (DirectWhitelistResult, error) {
+	source, err := ReadSource(policyPath)
 	if err != nil {
 		return DirectWhitelistResult{}, err
 	}
@@ -114,7 +134,7 @@ func ManageDirectWhitelist(req DirectWhitelistRequest, reloadFn LiveReloadFunc) 
 	res := DirectWhitelistResult{
 		Action:        req.Action,
 		Config:        req.ConfigPath,
-		Policy:        cfg.Policy,
+		Policy:        policyPath,
 		TotalNetworks: len(current),
 		HostEntries:   hostEntries(current),
 		Networks:      Strings(current),
@@ -205,12 +225,12 @@ func ManageDirectWhitelist(req DirectWhitelistRequest, reloadFn LiveReloadFunc) 
 		return res, nil
 	}
 
-	oldBytes, err := os.ReadFile(cfg.Policy)
+	oldBytes, err := os.ReadFile(policyPath)
 	if err != nil {
 		return DirectWhitelistResult{}, err
 	}
 	mode := os.FileMode(0600)
-	if info, statErr := os.Stat(cfg.Policy); statErr == nil {
+	if info, statErr := os.Stat(policyPath); statErr == nil {
 		mode = info.Mode().Perm()
 	}
 
@@ -225,15 +245,15 @@ func ManageDirectWhitelist(req DirectWhitelistRequest, reloadFn LiveReloadFunc) 
 	}
 	newBytes = append(newBytes, '\n')
 
-	if err := system.WriteAtomic(cfg.Policy, newBytes, mode); err != nil {
-		return DirectWhitelistResult{}, fmt.Errorf("write policy %s: %w", cfg.Policy, err)
+	if err := system.WriteAtomic(policyPath, newBytes, mode); err != nil {
+		return DirectWhitelistResult{}, fmt.Errorf("write policy %s: %w", policyPath, err)
 	}
 
 	if reloadFn != nil {
 		reloadRes, err := reloadFn(req.ConfigPath)
 		if err != nil {
 			// Restore previous policy.json so disk state stays consistent with kernel state.
-			if rbErr := system.WriteAtomic(cfg.Policy, oldBytes, mode); rbErr != nil {
+			if rbErr := system.WriteAtomic(policyPath, oldBytes, mode); rbErr != nil {
 				return DirectWhitelistResult{}, fmt.Errorf("reload failed (%v); policy rollback also failed: %w", err, rbErr)
 			}
 			return DirectWhitelistResult{}, fmt.Errorf("reload failed (policy.json restored): %w", err)

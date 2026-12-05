@@ -1,0 +1,99 @@
+package firewall
+
+import (
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"clatch-gateway/internal/policy"
+)
+
+func TestRenderMacOSPFAndTable(t *testing.T) {
+	dir := t.TempDir()
+	polPath := filepath.Join(dir, "policy.json")
+	if err := os.WriteFile(polPath, []byte(`{"schema":1,"networks":["198.51.100.10/32","203.0.113.0/24"]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := policy.MacOSConfig{
+		Schema:      1,
+		Platform:    "macos",
+		Policy:      polPath,
+		Anchor:      "com.clatch.guard",
+		AllowLAN:    policy.BoolPtr(true),
+		BlockLANDNS: policy.BoolPtr(true),
+		AllowDHCP:   policy.BoolPtr(true),
+		AllowAWDL:   false,
+		LogDenied:   policy.BoolPtr(true),
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("validate config: %v", err)
+	}
+
+	inlineRules, err := RenderMacOSPF(cfg, []string{"utun1024"}, "")
+	if err != nil {
+		t.Fatalf("RenderMacOSPF inline: %v", err)
+	}
+	for _, want := range []string{
+		`table <clatch_direct4> persist { 198.51.100.10/32, 203.0.113.0/24 }`,
+		`table <clatch_lan4> const { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 }`,
+		`pass quick on lo0 all label "allow_loopback"`,
+		`pass quick on utun1024 all label "allow_tun"`,
+		`block drop out log quick inet proto { tcp udp } to <clatch_lan4> port { 53 853 } label "deny_lan_dns"`,
+		`pass out quick inet to <clatch_direct4> keep state label "allow_direct"`,
+		`block drop out log quick inet6 all label "deny_ipv6"`,
+		`block drop out log quick inet all label "deny_destination"`,
+	} {
+		if !strings.Contains(inlineRules, want) {
+			t.Errorf("inline PF rules missing %q:\n%s", want, inlineRules)
+		}
+	}
+	if strings.Contains(inlineRules, "awdl0") {
+		t.Errorf("expected awdl0 to be excluded when allow_awdl=false:\n%s", inlineRules)
+	}
+
+	fileRules, err := RenderMacOSPF(cfg, nil, "/etc/clatch/pf-direct4.table")
+	if err != nil {
+		t.Fatalf("RenderMacOSPF table file: %v", err)
+	}
+	if !strings.Contains(fileRules, `table <clatch_direct4> persist file "/etc/clatch/pf-direct4.table"`) {
+		t.Errorf("expected table file directive:\n%s", fileRules)
+	}
+	if strings.Contains(fileRules, `label "allow_tun"`) {
+		t.Errorf("expected no allow_tun rule when no TUN is active:\n%s", fileRules)
+	}
+
+	table := RenderPFTable([]netip.Prefix{
+		netip.MustParsePrefix("198.51.100.10/32"),
+		netip.MustParsePrefix("203.0.113.0/24"),
+	})
+	if table != "198.51.100.10/32\n203.0.113.0/24\n" {
+		t.Errorf("unexpected table content: %q", table)
+	}
+
+	mainPF := RenderMacOSMainPF("com.clatch.guard", "/etc/clatch/pf-guard.conf")
+	for _, want := range []string{
+		`anchor "com.apple/*"`,
+		`load anchor "com.apple" from "/etc/pf.anchors/com.apple"`,
+		`anchor "com.clatch.guard"`,
+		`load anchor "com.clatch.guard" from "/etc/clatch/pf-guard.conf"`,
+	} {
+		if !strings.Contains(mainPF, want) {
+			t.Errorf("main PF wrapper missing %q:\n%s", want, mainPF)
+		}
+	}
+
+	plist := RenderMacOSLaunchDaemon("com.clatch.guard", "/usr/local/bin/clatch", "/etc/clatch/config.json", 5*1e9, true, "223.5.5.5")
+	for _, want := range []string{
+		`<string>com.clatch.guard</string>`,
+		`<string>watch</string>`,
+		`<string>--sync-mihomo</string>`,
+		`<string>223.5.5.5</string>`,
+		`<key>KeepAlive</key>`,
+	} {
+		if !strings.Contains(plist, want) {
+			t.Errorf("LaunchDaemon plist missing %q:\n%s", want, plist)
+		}
+	}
+}

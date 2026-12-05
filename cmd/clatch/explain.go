@@ -75,7 +75,43 @@ func runExplain(args []string) (any, error) {
 	}
 
 	var report explainReport
-	if targetCfg.Mode == modeRouted {
+	if targetCfg.Mode == modeMacOS {
+		cfg, err := policy.ReadMacOSConfig(targetCfg.Path)
+		if err != nil {
+			return nil, err
+		}
+		entries := cfg.PolicyEntries()
+		verdict := policy.Explain(addr, entries)
+		verdict.Explanation = strings.ReplaceAll(verdict.Explanation, "nftables and TCX", "PF")
+		report = explainReport{
+			Target:  addr.String(),
+			Mode:    "macos",
+			Config:  targetCfg.Path,
+			Verdict: verdict,
+		}
+		if live {
+			liveVerdict, liveErr := explainMacOSLivePF(addr, cfg)
+			if liveErr != nil {
+				if liveErr == errUnsupportedPlatform || strings.Contains(liveErr.Error(), errUnsupportedPlatform.Error()) {
+					return nil, liveErr
+				}
+				report.LiveChecked = true
+				report.LiveError = liveErr.Error()
+			} else {
+				report.LiveChecked = true
+				report.LiveVerdict = &liveVerdict
+				matches := liveVerdict.Decision == verdict.Decision &&
+					liveVerdict.MatchedPrefix == verdict.MatchedPrefix &&
+					liveVerdict.FlagMask == verdict.FlagMask
+				report.LiveMatches = &matches
+			}
+		}
+		if !verdict.AllowedDirect && addr.Is4() {
+			report.NextSteps = []string{
+				fmt.Sprintf("sudo clatch whitelist add %s/32 --config %s --apply", addr, targetCfg.Path),
+			}
+		}
+	} else if targetCfg.Mode == modeRouted {
 		cfg, err := policy.ReadRoutedConfig(targetCfg.Path)
 		if err != nil {
 			return nil, err
@@ -163,6 +199,9 @@ func runExplain(args []string) (any, error) {
 		res.text = report.text()
 	}
 	if report.LiveError != "" {
+		if report.Mode == "macos" {
+			return res, fmt.Errorf("live PF table check failed: %s", report.LiveError)
+		}
 		return res, fmt.Errorf("live kernel TCX check failed: %s", report.LiveError)
 	}
 	return res, nil

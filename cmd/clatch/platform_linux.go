@@ -65,6 +65,8 @@ func runPlatformCommand(args []string) (any, error) {
 		return runManagedTUN(args[1:])
 	case "native":
 		return runNative(args[1:])
+	case "watch":
+		return nil, unsupportedPlatformError("watch")
 	default:
 		return nil, errUsage
 	}
@@ -174,6 +176,30 @@ func runReload(args []string) (any, error) {
 
 func applyRoutedLiveReload(configPath string) (policy.ReloadResult, error) {
 	return gateway.ReloadRouted(configPath)
+}
+
+func applyMacOSLiveReload(_ string) (policy.ReloadResult, error) {
+	return policy.ReloadResult{}, unsupportedPlatformError("whitelist --apply")
+}
+
+func detectMacOSTUNDevices(_ policy.MacOSConfig) []string {
+	return nil
+}
+
+func detectDefaultMihomoConfig() string {
+	return ""
+}
+
+func detectDefaultGeoIPPath() string {
+	return ""
+}
+
+func explainMacOSLivePF(_ netip.Addr, _ policy.MacOSConfig) (policy.Verdict, error) {
+	return policy.Verdict{}, unsupportedPlatformError("explain --live")
+}
+
+func runPFLog(_ []string) (any, error) {
+	return nil, unsupportedPlatformError("pf log")
 }
 
 func formatRoutedReload(r policy.ReloadResult) string {

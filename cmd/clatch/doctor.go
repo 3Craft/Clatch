@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 
 	"clatch-gateway/internal/policy"
@@ -71,12 +72,26 @@ func runDoctorChecks(configPath string, configExplicit bool, profilePath, openwr
 	var report doctorReport
 	runHostDoctorChecks(&report, profilePath)
 
-	// Gateway configuration validation (auto-detects single-arm or routed-WAN schema)
+	// Gateway / host configuration validation (auto-detects single-arm, routed-WAN, or macOS PF schema)
 	validatedPrimary := false
 	primaryRouted := false
+	primaryMacOS := false
 	if _, err := os.Stat(configPath); err == nil {
 		validatedPrimary = true
-		if detectConfigFileMode(configPath) == modeRouted {
+		switch detectConfigFileMode(configPath) {
+		case modeMacOS:
+			primaryMacOS = true
+			if _, checkErr := policy.ReadMacOSConfig(configPath); checkErr != nil {
+				report.add(doctorCheck{
+					ID:      "config.macos",
+					Status:  "fail",
+					Message: fmt.Sprintf("macOS host config %s failed validation: %v", configPath, checkErr),
+					Hint:    fmt.Sprintf("Run `clatch config check --config %s` for details.", configPath),
+				})
+			} else {
+				report.add(doctorCheck{ID: "config.macos", Status: "pass", Message: fmt.Sprintf("macOS PF host config %s is valid", configPath)})
+			}
+		case modeRouted:
 			primaryRouted = true
 			if _, checkErr := policy.ReadRoutedConfig(configPath); checkErr != nil {
 				report.add(doctorCheck{
@@ -88,7 +103,7 @@ func runDoctorChecks(configPath string, configExplicit bool, profilePath, openwr
 			} else {
 				report.add(doctorCheck{ID: "config.gateway", Status: "pass", Message: fmt.Sprintf("Gateway config %s is valid", configPath)})
 			}
-		} else {
+		default:
 			if _, checkErr := checkConfig(configPath); checkErr != nil {
 				report.add(doctorCheck{
 					ID:      "config.gateway",
@@ -143,6 +158,12 @@ func runDoctorChecks(configPath string, configExplicit bool, profilePath, openwr
 			fmt.Sprintf("clatch install plan %s", profilePath),
 			fmt.Sprintf("clatch install apply %s /root/clatch-install", profilePath),
 		)
+	} else if primaryMacOS {
+		report.NextSteps = append(report.NextSteps,
+			fmt.Sprintf("clatch pf render %s", configPath),
+			fmt.Sprintf("clatch install plan --config %s", configPath),
+			fmt.Sprintf("sudo clatch install apply --config %s --trial 60", configPath),
+		)
 	} else if primaryRouted || checkLegacy != "" {
 		report.NextSteps = append(report.NextSteps,
 			"clatch status",
@@ -155,10 +176,17 @@ func runDoctorChecks(configPath string, configExplicit bool, profilePath, openwr
 			fmt.Sprintf("clatch health --config %s", configPath),
 		)
 	} else {
-		report.NextSteps = append(report.NextSteps,
-			"clatch init profile --backend xray-core --output /root/gateway-profile.json",
-			"clatch schema --list",
-		)
+		if runtime.GOOS == "darwin" {
+			report.NextSteps = append(report.NextSteps,
+				"sudo clatch init macos --output /etc/clatch/config.json",
+				"clatch schema --list",
+			)
+		} else {
+			report.NextSteps = append(report.NextSteps,
+				"clatch init profile --backend xray-core --output /root/gateway-profile.json",
+				"clatch schema --list",
+			)
+		}
 	}
 	return report
 }
