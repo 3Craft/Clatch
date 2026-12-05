@@ -231,7 +231,11 @@ func ReloadRouted(configPath string) (policy.ReloadResult, error) {
 		for _, t := range targets {
 			info, err := verifyRoutedUplink(cfg, t.uplink)
 			if err != nil {
-				return fmt.Errorf("verify uplink %s (%s) after reload: %w", t.uplink.Network, t.uplink.Device, err)
+				if rbErr := rollbackBPF(); rbErr != nil {
+					return fmt.Errorf("verify uplink %s (%s) after reload: %v (eBPF rollback failed: %w)",
+						t.uplink.Network, t.uplink.Device, err, rbErr)
+				}
+				return fmt.Errorf("verify uplink %s (%s) after reload (eBPF policy rolled back): %w", t.uplink.Network, t.uplink.Device, err)
 			}
 			result.Uplinks = append(result.Uplinks, policy.ReloadUplinkResult{
 				Network:   t.uplink.Network,
@@ -440,31 +444,5 @@ func checkRoutedNetwork(uplink policy.Uplink) error {
 			return fmt.Errorf("active kernel flowtable bypasses the guarded routing path")
 		}
 	}
-	device, err := system.Command("", "ip", "-j", "-details", "link", "show", "dev", uplink.Device)
-	if err != nil {
-		return err
-	}
-	var links []struct {
-		Type   string          `json:"link_type"`
-		Master string          `json:"master"`
-		XDP    json.RawMessage `json:"xdp"`
-	}
-	if err := json.Unmarshal(device, &links); err != nil {
-		return err
-	}
-	if len(links) != 1 || links[0].Type != "ether" || links[0].Master != "" || len(links[0].XDP) != 0 {
-		return fmt.Errorf("guarded uplink must use standalone Ethernet without XDP")
-	}
-	queue, err := system.Command("", "tc", "-j", "filter", "show", "dev", uplink.Device, "egress")
-	if err != nil {
-		return err
-	}
-	var filters []json.RawMessage
-	if err := json.Unmarshal(queue, &filters); err != nil {
-		return err
-	}
-	if len(filters) != 0 {
-		return fmt.Errorf("unreviewed TC egress filter on %s", uplink.Device)
-	}
-	return nil
+	return checkInterfaceClean(uplink.Device, true)
 }

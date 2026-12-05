@@ -5,7 +5,6 @@ package deploy
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -86,11 +85,7 @@ func digest(data []byte) string {
 }
 
 func writeJSON(path string, value any) error {
-	data, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-	return system.WriteAtomic(path, append(data, '\n'), 0600)
+	return system.WriteJSONAtomic(path, value, 0600)
 }
 
 func writeFile(path string, state fileState) error {

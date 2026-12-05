@@ -170,8 +170,8 @@ func Uninstall(opts UninstallOptions) (UninstallResult, error) {
 				}
 			}
 		}
-		for _, tbl := range []string{firewall.TableName, "clatch_tproxy", "clatch_mihomo_tun", "clatch_v2raya_tun", "clatch_v2raya_lan_dns"} {
-			_, _ = system.Command("", "nft", "delete", "table", "inet", tbl)
+		for _, tbl := range firewall.AllManagedTableNames() {
+			_ = firewall.DeleteTable(tbl)
 		}
 
 		for _, f := range clatchFiles {

@@ -30,7 +30,7 @@ type Identity struct {
 }
 
 func contextIdentity(name string, index uint32) (Identity, error) {
-	id, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	id, err := system.BootID()
 	if err != nil {
 		return Identity{}, err
 	}
@@ -38,7 +38,7 @@ func contextIdentity(name string, index uint32) (Identity, error) {
 	if err := unix.Stat("/proc/self/ns/net", &ns); err != nil {
 		return Identity{}, err
 	}
-	return Identity{Device: name, Ifindex: index, BootID: strings.TrimSpace(string(id)), NetNS: ns.Ino}, nil
+	return Identity{Device: name, Ifindex: index, BootID: id, NetNS: ns.Ino}, nil
 }
 
 func inspectManaged() (Identity, error) {

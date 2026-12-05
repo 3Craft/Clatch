@@ -16,11 +16,6 @@ import (
 	"clatch-gateway/internal/policy"
 )
 
-type whitelist struct {
-	Countries []string `json:"countryCodes"`
-	Custom    []string `json:"customIps"`
-}
-
 // ReadWhitelist returns the complete SQLite value, including fields owned by v2rayA.
 func ReadWhitelist(config policy.Config) (json.RawMessage, error) {
 	var current json.RawMessage
@@ -29,42 +24,6 @@ func ReadWhitelist(config policy.Config) (json.RawMessage, error) {
 	}
 	_, err := decodeWhitelist(current)
 	return current, err
-}
-
-func decodeWhitelist(raw json.RawMessage) (whitelist, error) {
-	var data whitelist
-	if err := json.Unmarshal(raw, &data); err != nil || data.Countries == nil || data.Custom == nil {
-		return whitelist{}, fmt.Errorf("invalid native whitelist")
-	}
-	countries := make([]string, 0, len(data.Countries))
-	for _, country := range data.Countries {
-		countries = append(countries, strings.ToUpper(country))
-	}
-	slices.Sort(countries)
-	if !slices.Equal(slices.Compact(countries), []string{"CN", "PRIVATE"}) {
-		return whitelist{}, fmt.Errorf("native whitelist requires the CN and PRIVATE GeoIP groups")
-	}
-	return data, nil
-}
-
-func SameWhitelist(a, b json.RawMessage) bool {
-	// Both values have already been validated. Marshal preserves unknown
-	// members, and UseNumber avoids rounding v2rayA-owned numeric values.
-	canonical := func(value json.RawMessage) ([]byte, error) {
-		var decoded map[string]any
-		decoder := json.NewDecoder(bytes.NewReader(value))
-		decoder.UseNumber()
-		if err := decoder.Decode(&decoded); err != nil {
-			return nil, err
-		}
-		return json.Marshal(decoded)
-	}
-	first, err := canonical(a)
-	if err != nil {
-		return false
-	}
-	second, err := canonical(b)
-	return err == nil && bytes.Equal(first, second)
 }
 
 func CheckWhitelist(config policy.Config, approved policy.Approved) error {

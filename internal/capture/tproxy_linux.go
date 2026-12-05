@@ -29,12 +29,12 @@ type mode struct {
 }
 
 var tproxy = mode{
-	table: "clatch_tproxy", priority: "10048", routeDevice: "lo",
+	table: firewall.TPROXYTableName, priority: "10048", routeDevice: "lo",
 	statePath: "/run/clatch-tproxy.json", local: true,
 }
 
 var routedTPROXY = mode{
-	table: "clatch_openwrt_tproxy", priority: tproxy.priority, routeDevice: "lo",
+	table: firewall.RoutedTPROXYTableName, priority: tproxy.priority, routeDevice: "lo",
 	statePath: "/var/run/clatch-openwrt-tproxy.json", local: true,
 }
 
@@ -74,8 +74,8 @@ func StartTPROXY(configPath string, port uint16) (state, error) {
 			return err
 		}
 		owner = state{Config: path, Port: actual}
-		rules := renderTPROXY(policy.Elements(gate.Approved.Prefixes, 32), actual)
-		return tproxy.start(owner, rules, managedTUN)
+		rules := firewall.RenderTPROXY(policy.Elements(gate.Approved.Prefixes, 32), actual)
+		return tproxy.start(owner, rules, managedTUN, routedTPROXY)
 	})
 	return owner, err
 }
@@ -100,13 +100,13 @@ func StartRoutedTPROXY(configPath string, port uint16) error {
 		return err
 	}
 	owner := state{Config: path, Port: port}
-	rules := renderRoutedTPROXY(firewall.QuoteDevices(cfg.LANDevices), cfg.LAN4Elements(), cfg.Direct4Elements(), port)
+	rules := firewall.RenderRoutedTPROXY(firewall.QuoteDevices(cfg.LANDevices), cfg.LAN4Elements(), cfg.Direct4Elements(), port)
 	return gateway.WithRoutedLock(func() error {
 		if err := gateway.VerifyRoutedAll(cfg); err != nil {
 			return err
 		}
 		return gateway.WithLock(func() error {
-			return routedTPROXY.start(owner, rules, managedTUN)
+			return routedTPROXY.start(owner, rules, managedTUN, tproxy)
 		})
 	})
 }
@@ -185,9 +185,11 @@ func (capture mode) readState() (state, bool, error) {
 	return owner, true, nil
 }
 
-func (capture mode) start(owner state, rules string, conflicting mode) error {
-	if err := conflicting.requireIdle(); err != nil {
-		return err
+func (capture mode) start(owner state, rules string, conflicts ...mode) error {
+	for _, conflicting := range conflicts {
+		if err := conflicting.requireIdle(); err != nil {
+			return err
+		}
 	}
 	prior, owned, err := capture.readState()
 	if err != nil {
@@ -200,7 +202,7 @@ func (capture mode) start(owner state, rules string, conflicting mode) error {
 	if owned && prior != owner || !owned && kernel != (reserved{}) {
 		return fmt.Errorf("reserved TPROXY resources already have another owner")
 	}
-	if _, err := system.Command(rules, "nft", "--check", "-f", "-"); err != nil {
+	if err := firewall.CheckRules(rules); err != nil {
 		return err
 	}
 	if !owned {
@@ -303,26 +305,11 @@ func (capture mode) remove(kernel reserved) error {
 
 func (capture mode) inspect() (reserved, error) {
 	var resources reserved
-	tables, err := system.Command("", "nft", "-j", "list", "tables")
+	exists, err := firewall.TableExists("inet", capture.table)
 	if err != nil {
 		return resources, err
 	}
-	var list struct {
-		Objects []struct {
-			Table struct {
-				Name   string `json:"name"`
-				Family string `json:"family"`
-			} `json:"table"`
-		} `json:"nftables"`
-	}
-	if err := json.Unmarshal(tables, &list); err != nil {
-		return resources, err
-	}
-	for _, object := range list.Objects {
-		if object.Table.Name == capture.table && object.Table.Family == "inet" {
-			resources.nft = true
-		}
-	}
+	resources.nft = exists
 	if err := capture.inspectRoutes(&resources); err != nil {
 		return resources, err
 	}
@@ -389,50 +376,4 @@ func (capture mode) inspectRules(resources *reserved) error {
 		resources.rules++
 	}
 	return nil
-}
-
-func renderTPROXY(direct string, port uint16) string {
-	return fmt.Sprintf(`add table inet %[1]s
-delete table inet %[1]s
-table inet %[1]s {
- set direct4 { type ipv4_addr; flags interval; auto-merge; elements = { %[2]s }; }
- chain prerouting {
-  type filter hook prerouting priority mangle; policy accept;
-  meta nfproto != ipv4 return
-  meta mark & 0x80 != 0 return
-  ip daddr 127.0.0.0/8 return
-  ip daddr @direct4 return
-  meta l4proto { tcp, udp } meta mark set 0x40 tproxy ip to 127.0.0.1:%[3]d accept
- }
- chain output {
-  type route hook output priority mangle; policy accept;
-  meta nfproto != ipv4 return
-  meta mark & 0x80 != 0 return
-  ip daddr 127.0.0.0/8 return
-  ip daddr @direct4 return
-  meta l4proto { tcp, udp } meta mark set 0x40
- }
-}
-`, tproxy.table, direct, port)
-}
-
-func renderRoutedTPROXY(lanDevices, lan4, direct4 string, port uint16) string {
-	return fmt.Sprintf(`add table inet %[1]s
-delete table inet %[1]s
-table inet %[1]s {
- set lan { type ifname; elements = { %[2]s }; }
- set lan4 { type ipv4_addr; flags interval; elements = { %[3]s }; }
- set direct4 { type ipv4_addr; flags interval; elements = { %[4]s }; }
- chain prerouting {
-  type filter hook prerouting priority mangle; policy accept;
-  meta nfproto != ipv4 return
-  iifname != @lan return
-  ip saddr != @lan4 return
-  fib daddr type local return
-  ip daddr @lan4 return
-  ip daddr @direct4 return
-  meta l4proto { tcp, udp } tproxy ip to 127.0.0.1:%[5]d meta mark set (meta mark & 0xffffff3f) | 0x40 counter accept
- }
-}
-`, routedTPROXY.table, lanDevices, lan4, direct4, port)
 }

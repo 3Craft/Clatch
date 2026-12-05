@@ -45,11 +45,6 @@ func open(path string) (*Gate, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := os.Lstat(filepath.Join(filepath.Dir(config.ApprovedPolicy), "pending-transaction.json")); err == nil {
-		return nil, fmt.Errorf("recover pending policy transaction before starting")
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
 	approved, err := config.ReadApproved()
 	if err != nil {
 		return nil, err
@@ -268,6 +263,10 @@ func (g *Gate) applyProbeRoutes() error {
 }
 
 func checkFilters(iface string) error {
+	return checkInterfaceClean(iface, false)
+}
+
+func checkInterfaceClean(iface string, requireStandaloneEther bool) error {
 	rawFilters, err := system.Command("", "tc", "-j", "filter", "show", "dev", iface, "egress")
 	if err != nil {
 		return err
@@ -284,15 +283,23 @@ func checkFilters(iface string) error {
 		return err
 	}
 	var links []struct {
-		XDP struct {
+		Type   string `json:"link_type"`
+		Master string `json:"master"`
+		XDP    struct {
 			Attached string `json:"attached"`
 		} `json:"xdp"`
 	}
 	if err := json.Unmarshal(rawLinks, &links); err != nil {
 		return err
 	}
-	if len(links) != 1 || links[0].XDP.Attached != "" && links[0].XDP.Attached != "off" {
-		return fmt.Errorf("interface has an unreviewed XDP program")
+	if len(links) != 1 {
+		return fmt.Errorf("interface %s not found or ambiguous", iface)
+	}
+	if requireStandaloneEther && (links[0].Type != "ether" || links[0].Master != "") {
+		return fmt.Errorf("guarded uplink must use standalone Ethernet without a master bridge/bond")
+	}
+	if links[0].XDP.Attached != "" && links[0].XDP.Attached != "off" {
+		return fmt.Errorf("interface %s has an unreviewed XDP program (%s)", iface, links[0].XDP.Attached)
 	}
 	return nil
 }

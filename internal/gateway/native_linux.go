@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"clatch-gateway/internal/firewall"
@@ -126,16 +125,11 @@ func (g *Gate) journalPath() string {
 }
 
 func putJSON(path string, value any) error {
-	raw, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-	return system.WriteAtomic(path, append(raw, '\n'), 0600)
+	return system.WriteJSONAtomic(path, value, 0600)
 }
 
 func bootID() (string, error) {
-	raw, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
-	return strings.TrimSpace(string(raw)), err
+	return system.BootID()
 }
 
 func (g *Gate) installNativeRules(index uint32) error {

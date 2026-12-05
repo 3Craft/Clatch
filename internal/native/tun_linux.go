@@ -360,7 +360,7 @@ func Inspect(config policy.Config) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	boot, err := system.BootID()
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -371,7 +371,7 @@ func Inspect(config policy.Config) (Snapshot, error) {
 		return Snapshot{}, fmt.Errorf("native manager changed during inspection")
 	}
 	return Snapshot{
-		Device: tunName, Ifindex: index, BootID: strings.TrimSpace(string(boot)), Process: core,
+		Device: tunName, Ifindex: index, BootID: boot, Process: core,
 	}, nil
 }
 
