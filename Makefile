@@ -16,9 +16,9 @@ LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.bui
 all: $(BINARIES)
 
 macos: $(MACOS_BINARY)
-$(MACOS_BINARY): $(BUILD_SOURCES)
+dist/clatch-darwin-%: $(BUILD_SOURCES)
 	mkdir -p dist
-	CGO_ENABLED=0 GOOS=darwin $(GO) build -trimpath -ldflags='$(LDFLAGS)' -o $@ ./cmd/clatch
+	CGO_ENABLED=0 GOOS=darwin GOARCH=$* $(GO) build -trimpath -ldflags='$(LDFLAGS)' -o $@ ./cmd/clatch
 
 bpf: $(BPF_OBJECT)
 $(BPF_OBJECT): bpf/guard.bpf.c bpf/guard.h
@@ -41,4 +41,4 @@ test:
 	$(GO) test ./...
 
 clean:
-	$(RM) $(BINARIES) $(MACOS_BINARY) $(BPF_OBJECT)
+	$(RM) dist/clatch-* dist/SHA256SUMS $(BPF_OBJECT)

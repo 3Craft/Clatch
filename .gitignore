@@ -1,2 +1,3 @@
 /dist/
 /internal/guard/gateway_bpfel.o
+.DS_Store

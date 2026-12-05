@@ -25,11 +25,19 @@ jobs:
       - name: Run unit tests (Linux)
         run: go test -race -v ./...
 
-      - name: Cross-check macOS offline verifier build
+      - name: Cross-check macOS and other platform builds
         run: |
           GOOS=darwin GOARCH=arm64 go vet ./...
+          GOOS=darwin GOARCH=amd64 go vet ./...
           GOOS=darwin GOARCH=arm64 go build -o /dev/null ./cmd/clatch
           GOOS=darwin GOARCH=amd64 go build -o /dev/null ./cmd/clatch
+          GOOS=freebsd GOARCH=amd64 go vet ./...
+          GOOS=freebsd GOARCH=amd64 go build -o /dev/null ./cmd/clatch
+
+      - name: Check OpenWrt shell scripts syntax
+        run: |
+          sh -n deploy/openwrt/clatch_static.sh
+          sh -n deploy/openwrt/generate-dhcp.sh
 
       - name: Install BPF build headers
         run: |
@@ -39,6 +47,20 @@ jobs:
       - name: Build static Linux & OpenWrt binaries (amd64, arm64, armv7, riscv64)
         run: |
           make -j4 VERSION=ci COMMIT="${GITHUB_SHA::7}"
-          ./dist/clatch-linux-amd64 version --json
-          ./dist/clatch-linux-amd64 help --json > /dev/null
-          ./dist/clatch-linux-amd64 schema --list --json > /dev/null
+          ./dist/clatch-linux-amd64 version --json | python3 -m json.tool > /dev/null
+          ./dist/clatch-linux-amd64 help --json | python3 -m json.tool > /dev/null
+          ./dist/clatch-linux-amd64 schema --list --json | python3 -m json.tool > /dev/null
+
+  test-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+
+      - name: Run Go vet & unit tests (macOS)
+        run: |
+          go vet ./...
+          go test -race -v ./...
