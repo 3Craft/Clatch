@@ -6,6 +6,18 @@ import (
 	"testing"
 )
 
+func TestHasUnboundTUNStateRule(t *testing.T) {
+	bound := `pass quick on utun4 all flags S/SA keep state (if-bound) label "allow_tun"`
+	legacy := `pass quick on utun1024 all flags S/SA keep state label "allow_tun"`
+	unrelated := `pass quick on lo0 all flags S/SA keep state label "allow_loopback"`
+	if hasUnboundTUNStateRule([]string{bound, unrelated}) {
+		t.Fatal("interface-bound TUN and unrelated floating rules should pass")
+	}
+	if !hasUnboundTUNStateRule([]string{bound, unrelated, legacy}) {
+		t.Fatal("expected the legacy floating TUN rule to be detected")
+	}
+}
+
 func TestExtractAnchorTUNsAndPrefixEquality(t *testing.T) {
 	rules := []string{
 		`pass quick on utun4 all label "allow_tun"`,

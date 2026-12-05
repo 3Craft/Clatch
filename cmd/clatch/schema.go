@@ -256,6 +256,20 @@ var schemaCatalog = map[string]schemaEntry{
     "allow_lan": { "type": "boolean", "default": true },
     "lan": { "type": "array", "items": { "type": "string" }, "default": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"] },
     "block_lan_dns": { "type": "boolean", "default": true },
+    "dns_upstreams": {
+      "type": "array",
+      "description": "Outbound DNS exceptions for exact IPv4 endpoints. The LAN DNS block takes precedence.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["address", "protocol", "port"],
+        "properties": {
+          "address": { "type": "string", "format": "ipv4" },
+          "protocol": { "enum": ["tcp", "udp"] },
+          "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+        }
+      }
+    },
     "allow_dhcp": { "type": "boolean", "default": true },
     "allow_awdl": { "type": "boolean", "default": false },
     "public_ipv6": { "const": false },

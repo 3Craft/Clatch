@@ -26,25 +26,33 @@ type MacOSTUNConfig struct {
 	MatchCIDRs []string `json:"match_cidrs,omitempty"`
 }
 
+// MacOSDNSUpstream permits a single IPv4 DNS endpoint through the host guard.
+type MacOSDNSUpstream struct {
+	Address  netip.Addr `json:"address"`
+	Protocol string     `json:"protocol"`
+	Port     uint16     `json:"port"`
+}
+
 // MacOSConfig describes a macOS host fail-closed PF egress guard configuration.
 type MacOSConfig struct {
-	Schema      int            `json:"schema"`
-	Platform    string         `json:"platform"`
-	Policy      string         `json:"policy"`
-	Anchor      string         `json:"anchor,omitempty"`
-	StateDir    string         `json:"state_dir,omitempty"`
-	MainPF      string         `json:"main_pf,omitempty"`
-	AnchorFile  string         `json:"anchor_file,omitempty"`
-	TableFile   string         `json:"table_file,omitempty"`
-	TUN         MacOSTUNConfig `json:"tun"`
-	AllowLAN    *bool          `json:"allow_lan,omitempty"`
-	LAN         []string       `json:"lan,omitempty"`
-	BlockLANDNS *bool          `json:"block_lan_dns,omitempty"`
-	AllowDHCP   *bool          `json:"allow_dhcp,omitempty"`
-	AllowAWDL   bool           `json:"allow_awdl,omitempty"`
-	PublicIPv6  bool           `json:"public_ipv6"`
-	LogDenied   *bool          `json:"log_denied,omitempty"`
-	ProxyConfig string         `json:"proxy_config,omitempty"`
+	Schema       int                `json:"schema"`
+	Platform     string             `json:"platform"`
+	Policy       string             `json:"policy"`
+	Anchor       string             `json:"anchor,omitempty"`
+	StateDir     string             `json:"state_dir,omitempty"`
+	MainPF       string             `json:"main_pf,omitempty"`
+	AnchorFile   string             `json:"anchor_file,omitempty"`
+	TableFile    string             `json:"table_file,omitempty"`
+	TUN          MacOSTUNConfig     `json:"tun"`
+	AllowLAN     *bool              `json:"allow_lan,omitempty"`
+	LAN          []string           `json:"lan,omitempty"`
+	BlockLANDNS  *bool              `json:"block_lan_dns,omitempty"`
+	DNSUpstreams []MacOSDNSUpstream `json:"dns_upstreams,omitempty"`
+	AllowDHCP    *bool              `json:"allow_dhcp,omitempty"`
+	AllowAWDL    bool               `json:"allow_awdl,omitempty"`
+	PublicIPv6   bool               `json:"public_ipv6"`
+	LogDenied    *bool              `json:"log_denied,omitempty"`
+	ProxyConfig  string             `json:"proxy_config,omitempty"`
 
 	direct   []netip.Prefix
 	lan      []netip.Prefix
@@ -116,6 +124,17 @@ func (c *MacOSConfig) Validate() error {
 	}
 	if c.ProxyConfig != "" && !filePath(c.ProxyConfig) {
 		return fmt.Errorf("proxy_config must be a canonical absolute path")
+	}
+	for i, upstream := range c.DNSUpstreams {
+		if !upstream.Address.Is4() || !upstream.Address.IsGlobalUnicast() {
+			return fmt.Errorf("dns_upstreams[%d].address must be an IPv4 unicast address", i)
+		}
+		if upstream.Protocol != "tcp" && upstream.Protocol != "udp" {
+			return fmt.Errorf("dns_upstreams[%d].protocol must be tcp or udp", i)
+		}
+		if upstream.Port == 0 {
+			return fmt.Errorf("dns_upstreams[%d].port must be between 1 and 65535", i)
+		}
 	}
 
 	if c.TUN.Device != "" && !darwinTUN.MatchString(c.TUN.Device) {

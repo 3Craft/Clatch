@@ -60,7 +60,7 @@ proxies:
 	stdout.Reset()
 	stderr.Reset()
 	if code := execute([]string{"pf", "render", cfgPath, "--tun", "utun1024"}, &stdout, &stderr); code != 0 ||
-		!strings.Contains(stdout.String(), `pass quick on utun1024 all label "allow_tun"`) ||
+		!strings.Contains(stdout.String(), `pass quick on utun1024 all keep state (if-bound) label "allow_tun"`) ||
 		!strings.Contains(stdout.String(), `block drop out log quick inet all label "deny_destination"`) {
 		t.Fatalf("pf render: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}

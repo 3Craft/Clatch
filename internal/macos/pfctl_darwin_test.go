@@ -3,6 +3,7 @@
 package macos
 
 import (
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -40,6 +41,10 @@ func TestRealPFctlSyntaxValidation(t *testing.T) {
 				AllowLAN:    policy.BoolPtr(tc.allowLAN),
 				BlockLANDNS: policy.BoolPtr(tc.blockDNS),
 				AllowAWDL:   tc.allowAWDL,
+				DNSUpstreams: []policy.MacOSDNSUpstream{
+					{Address: netip.MustParseAddr("192.0.2.53"), Protocol: "tcp", Port: 853},
+					{Address: netip.MustParseAddr("192.0.2.53"), Protocol: "udp", Port: 53},
+				},
 			}
 			if err := cfg.Validate(); err != nil {
 				t.Fatalf("Validate: %v", err)

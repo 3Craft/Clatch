@@ -582,6 +582,9 @@ func Verify(cfgPath string) (VerifyReport, error) {
 		if len(rules) == 0 {
 			report.Issues = append(report.Issues, fmt.Sprintf("anchor %q has no active rules", cfg.Anchor))
 		}
+		if hasUnboundTUNStateRule(rules) {
+			report.Issues = append(report.Issues, "live PF has a TUN pass rule without interface-bound state; run `sudo clatch reload`")
+		}
 		report.AnchorTUNDevices = extractAnchorTUNs(rules)
 	}
 

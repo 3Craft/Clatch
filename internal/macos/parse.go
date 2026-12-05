@@ -7,6 +7,8 @@ import (
 	"strings"
 )
 
+const tunRuleLabel = `label "allow_tun"`
+
 // LabelCounter aggregates PF rule label evaluations, packets, and bytes.
 type LabelCounter struct {
 	Evaluations uint64 `json:"evaluations"`
@@ -42,7 +44,7 @@ func extractAnchorTUNs(rules []string) []string {
 	var tuns []string
 	seen := map[string]bool{}
 	for _, rule := range rules {
-		if !strings.Contains(rule, `label "allow_tun"`) {
+		if !strings.Contains(rule, tunRuleLabel) {
 			continue
 		}
 		fields := strings.Fields(rule)
@@ -58,6 +60,12 @@ func extractAnchorTUNs(rules []string) []string {
 	}
 	slices.Sort(tuns)
 	return nonNilStrings(tuns)
+}
+
+func hasUnboundTUNStateRule(rules []string) bool {
+	return slices.ContainsFunc(rules, func(rule string) bool {
+		return strings.Contains(rule, tunRuleLabel) && !strings.Contains(rule, "keep state (if-bound)")
+	})
 }
 
 func prefixSlicesEqual(a, b []netip.Prefix) bool {

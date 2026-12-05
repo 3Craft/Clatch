@@ -39,7 +39,7 @@ func TestRenderMacOSPFAndTable(t *testing.T) {
 		`table <clatch_direct4> persist { 198.51.100.10/32, 203.0.113.0/24 }`,
 		`table <clatch_lan4> const { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 }`,
 		`pass quick on lo0 all label "allow_loopback"`,
-		`pass quick on utun1024 all label "allow_tun"`,
+		`pass quick on utun1024 all keep state (if-bound) label "allow_tun"`,
 		`block drop out log quick inet proto { tcp udp } to <clatch_lan4> port { 53 853 } label "deny_lan_dns"`,
 		`pass out quick inet to <clatch_direct4> keep state label "allow_direct"`,
 		`block drop out log quick inet6 all label "deny_ipv6"`,
@@ -52,6 +52,14 @@ func TestRenderMacOSPFAndTable(t *testing.T) {
 	if strings.Contains(inlineRules, "awdl0") {
 		t.Errorf("expected awdl0 to be excluded when allow_awdl=false:\n%s", inlineRules)
 	}
+	if strings.Contains(inlineRules, `label "allow_dns_upstream"`) {
+		t.Errorf("unexpected DNS upstream rule with no upstreams:\n%s", inlineRules)
+	}
+
+	cfg.DNSUpstreams = []policy.MacOSDNSUpstream{
+		{Address: netip.MustParseAddr("192.0.2.53"), Protocol: "tcp", Port: 853},
+		{Address: netip.MustParseAddr("192.168.0.53"), Protocol: "udp", Port: 53},
+	}
 
 	fileRules, err := RenderMacOSPF(cfg, nil, "/etc/clatch/pf-direct4.table")
 	if err != nil {
@@ -62,6 +70,18 @@ func TestRenderMacOSPFAndTable(t *testing.T) {
 	}
 	if strings.Contains(fileRules, `label "allow_tun"`) {
 		t.Errorf("expected no allow_tun rule when no TUN is active:\n%s", fileRules)
+	}
+	for _, want := range []string{
+		`pass out quick inet proto tcp to 192.0.2.53 port 853 keep state label "allow_dns_upstream"`,
+		`pass out quick inet proto udp to 192.168.0.53 port 53 keep state label "allow_dns_upstream"`,
+	} {
+		upstreamRule := strings.Index(fileRules, want)
+		if upstreamRule < 0 {
+			t.Errorf("PF rules missing %q:\n%s", want, fileRules)
+		} else if upstreamRule < strings.Index(fileRules, `label "deny_lan_dns"`) ||
+			upstreamRule > strings.Index(fileRules, `label "deny_destination"`) {
+			t.Errorf("DNS rule must follow LAN DNS denial and precede default denial:\n%s", fileRules)
+		}
 	}
 
 	table := RenderPFTable([]netip.Prefix{

@@ -266,6 +266,18 @@ clatch pf launchd --sync-mihomo --output /Library/LaunchDaemons/com.clatch.guard
 See [deploy/macos/macos.example.json](deploy/macos/macos.example.json) and
 [deploy/macos/policy.example.json](deploy/macos/policy.example.json).
 
+Set `dns_upstreams` in the macOS config for resolvers that the host or proxy
+needs to reach directly. Each entry permits one IPv4 address, protocol, and
+destination port. The LAN DNS block takes precedence. The list is empty by
+default. For example, a DNS-over-TLS resolver can use
+`{"address":"1.1.1.1","protocol":"tcp","port":853}`. Run `sudo clatch reload`
+after editing the list.
+
+TUN pass rules bind new PF states to the interface that created them. After
+upgrading an active installation that used floating TUN states, reload Clatch
+before clearing the old floating states. On macOS, `sudo pfctl -i all -F states`
+clears the floating state table entries and can interrupt existing connections.
+
 ## Build from Source
 
 Go 1.26 or newer builds both static Linux release binaries (`CGO_ENABLED=0`,

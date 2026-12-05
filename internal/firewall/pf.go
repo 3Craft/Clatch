@@ -113,9 +113,9 @@ func RenderMacOSPF(cfg policy.MacOSConfig, tunDevices []string, tableFile string
 	// 1. Loopback must remain unrestricted for local proxy listeners, local DNS, and IPC.
 	out.WriteString("pass quick on lo0 all label \"allow_loopback\"\n")
 
-	// 2. Trusted proxy TUN interface(s).
+	// 2. Bind trusted TUN states to their interface so a route change cannot reuse them on a physical uplink.
 	for _, dev := range cleanedTUNs {
-		fmt.Fprintf(&out, "pass quick on %s all label \"allow_tun\"\n", dev)
+		fmt.Fprintf(&out, "pass quick on %s all keep state (if-bound) label \"allow_tun\"\n", dev)
 	}
 
 	// 3. Optional DHCPv4 client traffic so Wi-Fi/Ethernet leases continue working.
@@ -138,6 +138,12 @@ func RenderMacOSPF(cfg policy.MacOSConfig, tunDevices []string, tableFile string
 		}
 		fmt.Fprintf(&out, "pass out quick inet to <%s> keep state label \"allow_lan\"\n", PFLANTable)
 		fmt.Fprintf(&out, "pass in quick inet from <%s> keep state label \"allow_lan\"\n", PFLANTable)
+	}
+
+	// DNS upstreams get an endpoint-specific exception after the LAN DNS block.
+	for _, upstream := range cfg.DNSUpstreams {
+		fmt.Fprintf(&out, "pass out quick inet proto %s to %s port %d keep state label \"allow_dns_upstream\"\n",
+			upstream.Protocol, upstream.Address, upstream.Port)
 	}
 
 	// 6. Approved direct IPv4 destinations (direct CIDRs + proxy server endpoints).

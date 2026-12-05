@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -33,6 +34,9 @@ func TestMacOSConfigValidationAndWhitelist(t *testing.T) {
 	if len(cfg.TUNMatchPrefixes()) != 1 || cfg.TUNMatchPrefixes()[0].String() != "198.18.0.0/15" {
 		t.Fatalf("unexpected default tun match prefixes: %v", cfg.TUNMatchPrefixes())
 	}
+	if len(cfg.DNSUpstreams) != 0 {
+		t.Fatalf("unexpected default DNS upstreams: %v", cfg.DNSUpstreams)
+	}
 
 	// Reject public_ipv6=true
 	badCfg := cfg
@@ -63,6 +67,45 @@ func TestMacOSConfigValidationAndWhitelist(t *testing.T) {
 	}
 	if len(res.AlreadyCovered) != 1 {
 		t.Fatalf("expected 203.0.113.42 to be covered by 203.0.113.0/24, got %v", res.AlreadyCovered)
+	}
+}
+
+func TestReadMacOSDNSUpstreams(t *testing.T) {
+	dir := t.TempDir()
+	policyPath := filepath.Join(dir, "policy.json")
+	if err := os.WriteFile(policyPath, []byte(`{"schema":1,"networks":["203.0.113.0/24"]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(dir, "config.json")
+	for _, tc := range []struct {
+		name  string
+		entry string
+		valid bool
+	}{
+		{"DoT", `{"address":"192.0.2.53","protocol":"tcp","port":853}`, true},
+		{"IPv6", `{"address":"2001:db8::53","protocol":"tcp","port":853}`, false},
+		{"prefix", `{"address":"192.0.2.0/24","protocol":"udp","port":53}`, false},
+		{"multicast", `{"address":"224.0.0.1","protocol":"udp","port":53}`, false},
+		{"protocol", `{"address":"192.0.2.53","protocol":"any","port":53}`, false},
+		{"port zero", `{"address":"192.0.2.53","protocol":"tcp","port":0}`, false},
+		{"port overflow", `{"address":"192.0.2.53","protocol":"tcp","port":65536}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := `{"schema":1,"platform":"macos","policy":"` + policyPath + `","dns_upstreams":[` + tc.entry + `]}`
+			if err := os.WriteFile(configPath, []byte(raw), 0600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := ReadMacOSConfig(configPath)
+			if (err == nil) != tc.valid {
+				t.Fatalf("valid=%t, ReadMacOSConfig error=%v", tc.valid, err)
+			}
+			if tc.valid {
+				want := MacOSDNSUpstream{Address: netip.MustParseAddr("192.0.2.53"), Protocol: "tcp", Port: 853}
+				if !slices.Equal(cfg.DNSUpstreams, []MacOSDNSUpstream{want}) {
+					t.Fatalf("DNS upstreams = %v, want [%v]", cfg.DNSUpstreams, want)
+				}
+			}
+		})
 	}
 }
 
@@ -202,7 +245,7 @@ func TestDecodeGeoIPv4(t *testing.T) {
 	var raw []byte
 	raw = append(raw, encodeGroup("CN",
 		encodeCIDR([]byte{1, 1, 8, 0}, 24),
-		encodeCIDR([]byte{198, 18, 0, 0}, 15), // Fake-IP pool must be excluded
+		encodeCIDR([]byte{198, 18, 0, 0}, 15),                                        // Fake-IP pool must be excluded
 		encodeCIDR([]byte{0x24, 0x0e, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 20), // IPv6 excluded
 	)...)
 	raw = append(raw, encodeGroup("US", encodeCIDR([]byte{8, 8, 8, 0}, 24))...)
