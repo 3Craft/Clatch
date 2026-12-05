@@ -2,6 +2,7 @@ package policy
 
 import (
 	"net/netip"
+	"strings"
 	"testing"
 )
 
@@ -60,5 +61,43 @@ func TestExplainLongestPrefixMatch(t *testing.T) {
 	v := Explain(netip.MustParseAddr("198.51.100.7"), diagOnly)
 	if v.Decision != "allow_diagnostic" || v.AllowedDirect {
 		t.Fatalf("expected allow_diagnostic without direct flag, got %+v", v)
+	}
+}
+
+func TestExplainForMacOSAndConfigValidationInvariants(t *testing.T) {
+	direct, _ := Parse([]string{"198.51.100.0/24"})
+	lan, _ := Parse([]string{"192.168.1.0/24"})
+	entries := BuildDirectAndLANEntries(direct, lan, true)
+
+	denied := ExplainFor(netip.MustParseAddr("1.1.1.1"), entries, ExplainOptions{
+		Enforcement: EnforcementMacOSPF,
+		BlockLANDNS: true,
+	})
+	if denied.Decision != "deny_egress" || !strings.Contains(denied.Explanation, "blocked by PF") || strings.Contains(denied.Explanation, "nftables") {
+		t.Fatalf("unexpected macOS deny explanation: %+v", denied)
+	}
+	lanVerdict := ExplainFor(netip.MustParseAddr("192.168.1.5"), entries, ExplainOptions{
+		Enforcement: EnforcementMacOSPF,
+		BlockLANDNS: true,
+	})
+	if lanVerdict.Decision != "allow_lan" || !strings.Contains(lanVerdict.Explanation, "block_lan_dns") {
+		t.Fatalf("expected macOS LAN explanation to mention block_lan_dns, got: %+v", lanVerdict)
+	}
+
+	if ValidInterface("lo") {
+		t.Fatal("ValidInterface must reject loopback interface lo")
+	}
+	cfg := Config{
+		Interface:      "ens18",
+		DiagnosticUID:  999,
+		NativeTUN:      true,
+		Pins:           "/sys/fs/bpf/test",
+		ApprovedPolicy: "/etc/clatch/approved-policy.json",
+		LAN:            []string{"192.0.2.0/24"},
+		Local:          []string{"192.0.2.10/32"},
+		ProbeRoutes:    []ProbeRoute{{Destination: "0.0.0.0/0", Via: "192.0.2.1"}},
+	}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected Config.Validate to reject unrestricted /0 probe route")
 	}
 }

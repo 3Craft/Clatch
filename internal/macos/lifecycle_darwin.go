@@ -684,7 +684,10 @@ func ExplainLive(addr netip.Addr, cfg policy.MacOSConfig) (policy.Verdict, error
 		return policy.Verdict{}, err
 	}
 	liveEntries := policy.BuildDirectAndLANEntries(livePrefixes, cfg.LANPrefixes(), cfg.AllowLANEnabled())
-	return policy.Explain(addr, liveEntries), nil
+	return policy.ExplainFor(addr, liveEntries, policy.ExplainOptions{
+		Enforcement: policy.EnforcementMacOSPF,
+		BlockLANDNS: cfg.BlockLANDNSEnabled(),
+	}), nil
 }
 
 // Uninstall previews or removes the macOS PF guard, restoring /etc/pf.conf.

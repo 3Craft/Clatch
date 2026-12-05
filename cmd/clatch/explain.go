@@ -81,8 +81,10 @@ func runExplain(args []string) (any, error) {
 			return nil, err
 		}
 		entries := cfg.PolicyEntries()
-		verdict := policy.Explain(addr, entries)
-		verdict.Explanation = strings.ReplaceAll(verdict.Explanation, "nftables and TCX", "PF")
+		verdict := policy.ExplainFor(addr, entries, policy.ExplainOptions{
+			Enforcement: policy.EnforcementMacOSPF,
+			BlockLANDNS: cfg.BlockLANDNSEnabled(),
+		})
 		report = explainReport{
 			Target:  addr.String(),
 			Mode:    "macos",

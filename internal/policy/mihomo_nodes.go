@@ -159,7 +159,7 @@ func ExtractMihomoNodes(path string) (MihomoExtractResult, error) {
 		seenCIDR := map[string]bool{}
 		for _, raw := range tunCandidates {
 			p, err := netip.ParsePrefix(raw)
-			if err != nil || !p.Addr().Is4() {
+			if err != nil || !p.Addr().Is4() || p.Bits() == 0 {
 				continue
 			}
 			masked := p.Masked().String()

@@ -520,7 +520,7 @@ func (m installManifest) emergencyGuard() error {
 	}
 	settings := guard.Settings{DiagnosticUID: m.Config.DiagnosticUID}
 	if _, err := os.Lstat(filepath.Join(m.Config.Pins, "link")); errors.Is(err, os.ErrNotExist) {
-		if _, err := guard.Attach(m.Interface, "-", m.Config.Pins, m.Config.Entries(m.Approval), settings); err != nil {
+		if _, err := guard.Attach(m.Interface, "-", m.Config.Pins, guard.FromRuleSet(m.Config.Entries(m.Approval)), settings); err != nil {
 			return err
 		}
 	} else if err != nil {
@@ -529,7 +529,7 @@ func (m installManifest) emergencyGuard() error {
 	if _, err := guard.Verify(m.Interface, m.Config.Pins); err != nil {
 		return err
 	}
-	if _, err := guard.CheckPolicy(m.Config.Pins, m.Config.Entries(m.Approval), settings); err != nil {
+	if _, err := guard.CheckPolicy(m.Config.Pins, guard.FromRuleSet(m.Config.Entries(m.Approval)), settings); err != nil {
 		return err
 	}
 	rules, err := firewall.RenderGuard(m.Config, m.Approval, 0)

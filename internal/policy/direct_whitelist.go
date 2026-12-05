@@ -1,7 +1,6 @@
 package policy
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/netip"
 	"os"
@@ -166,7 +165,7 @@ func managePolicyFileWhitelist(req DirectWhitelistRequest, policyPath string, re
 		} else {
 			nextRaw = append([]string{}, source.Networks...)
 			for _, p := range inputs {
-				if cover, ok := coveringPrefix(current, p); ok {
+				if cover, ok := CoveringPrefix(current, p); ok {
 					if cover == p {
 						alreadyCovered = append(alreadyCovered, p.String())
 					} else {
@@ -181,7 +180,7 @@ func managePolicyFileWhitelist(req DirectWhitelistRequest, policyPath string, re
 		toRemove := make(map[netip.Prefix]bool, len(inputs))
 		for _, p := range inputs {
 			if !slices.Contains(current, p) {
-				if cover, ok := coveringPrefix(current, p); ok {
+				if cover, ok := CoveringPrefix(current, p); ok {
 					return DirectWhitelistResult{}, fmt.Errorf("no exact policy entry %s (covered by %s)", p, cover)
 				}
 				return DirectWhitelistResult{}, fmt.Errorf("no exact policy entry %s", p)
@@ -205,7 +204,7 @@ func managePolicyFileWhitelist(req DirectWhitelistRequest, policyPath string, re
 	if err != nil {
 		return DirectWhitelistResult{}, err
 	}
-	if Elements(next, 32) == "" {
+	if !HasIPv4(next) {
 		return DirectWhitelistResult{}, fmt.Errorf("policy requires at least one approved IPv4 destination")
 	}
 
@@ -239,13 +238,7 @@ func managePolicyFileWhitelist(req DirectWhitelistRequest, policyPath string, re
 		Networks: Strings(next),
 		Metadata: source.Metadata,
 	}
-	newBytes, err := json.MarshalIndent(updatedSource, "", "  ")
-	if err != nil {
-		return DirectWhitelistResult{}, err
-	}
-	newBytes = append(newBytes, '\n')
-
-	if err := system.WriteAtomic(policyPath, newBytes, mode); err != nil {
+	if err := system.WriteJSONAtomic(policyPath, updatedSource, mode); err != nil {
 		return DirectWhitelistResult{}, fmt.Errorf("write policy %s: %w", policyPath, err)
 	}
 
@@ -274,15 +267,6 @@ func hostEntries(prefixes []netip.Prefix) []string {
 	return out
 }
 
-func coveringPrefix(prefixes []netip.Prefix, target netip.Prefix) (netip.Prefix, bool) {
-	for _, p := range prefixes {
-		if p.Bits() <= target.Bits() && p.Contains(target.Addr()) {
-			return p, true
-		}
-	}
-	return netip.Prefix{}, false
-}
-
 func diffPrefixes(before, after []netip.Prefix) (added, removed []string) {
 	bSet := make(map[netip.Prefix]bool, len(before))
 	for _, p := range before {
@@ -301,11 +285,4 @@ func diffPrefixes(before, after []netip.Prefix) (added, removed []string) {
 		}
 	}
 	return added, removed
-}
-
-func comparePrefix(a, b netip.Prefix) int {
-	if order := a.Addr().Compare(b.Addr()); order != 0 {
-		return order
-	}
-	return a.Bits() - b.Bits()
 }

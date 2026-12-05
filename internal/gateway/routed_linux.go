@@ -82,7 +82,7 @@ func PrepareRouted(path, logical, physical string) (guard.LinkInfo, error) {
 		if err != nil {
 			return err
 		}
-		entries := cfg.PolicyEntries()
+		entries := guard.FromRuleSet(cfg.PolicyEntries())
 		if _, err := os.Lstat(filepath.Join(pins, "link")); errors.Is(err, os.ErrNotExist) {
 			if _, err := guard.AttachWAN(uplink.Device, "-", pins, entries, wanSettings); err != nil {
 				return err
@@ -140,7 +140,7 @@ func ReloadRouted(configPath string) (policy.ReloadResult, error) {
 	if err != nil {
 		return policy.ReloadResult{}, err
 	}
-	entries := cfg.PolicyEntries()
+	entries := guard.FromRuleSet(cfg.PolicyEntries())
 
 	var result policy.ReloadResult
 	err = WithRoutedLock(func() error {
@@ -350,7 +350,7 @@ func verifyRoutedUplink(cfg policy.RoutedConfig, uplink policy.Uplink) (guard.Li
 	if err != nil {
 		return guard.LinkInfo{}, err
 	}
-	entries := cfg.PolicyEntries()
+	entries := guard.FromRuleSet(cfg.PolicyEntries())
 	if _, err := guard.CheckPolicy(pins, entries, wanSettings); err != nil {
 		return guard.LinkInfo{}, err
 	}

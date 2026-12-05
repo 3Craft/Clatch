@@ -26,7 +26,7 @@ func BootABIPath(config policy.Config) string {
 }
 
 func (g *Gate) attachBoot(iface string, settings guard.Settings) error {
-	entries := g.Config.Entries(g.Approved)
+	entries := guard.FromRuleSet(g.Config.Entries(g.Approved))
 	data, err := os.ReadFile(BootABIPath(g.Config))
 	if errors.Is(err, os.ErrNotExist) {
 		_, err = guard.Attach(iface, "-", g.Config.Pins, entries, settings)

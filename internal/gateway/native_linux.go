@@ -156,7 +156,7 @@ func (g *Gate) switchNative(candidate native.Snapshot) error {
 		return err
 	}
 	settings := guard.Settings{DiagnosticUID: g.Config.DiagnosticUID, TrustedTUNIfindex: active.TrustedTUNIfindex}
-	policyEntries := g.Config.Entries(g.Approved)
+	policyEntries := guard.FromRuleSet(g.Config.Entries(g.Approved))
 	if _, err := guard.CheckPolicy(g.Config.Pins, policyEntries, settings); err != nil {
 		return err
 	}

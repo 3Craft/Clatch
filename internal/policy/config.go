@@ -10,8 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-
-	"clatch-gateway/internal/guard"
 )
 
 const (
@@ -76,7 +74,7 @@ func ReadConfig(path string) (Config, error) {
 }
 
 func ValidInterface(name string) bool {
-	return interfaceName.MatchString(name) && name != "." && name != ".."
+	return interfaceName.MatchString(name) && name != "." && name != ".." && name != "lo"
 }
 
 func filePath(path string) bool {
@@ -109,7 +107,7 @@ func (c *Config) Validate() error {
 	if c.LocalPrefixes, err = Parse(c.Local); err != nil {
 		return err
 	}
-	if Elements(c.LANPrefixes, 32) == "" || Elements(c.LocalPrefixes, 32) == "" {
+	if !HasIPv4(c.LANPrefixes) || !HasIPv4(c.LocalPrefixes) {
 		return fmt.Errorf("IPv4 LAN and local addresses are required")
 	}
 	for _, prefix := range c.LocalPrefixes {
@@ -143,6 +141,14 @@ func (c *Config) Validate() error {
 			Match(c.LANPrefixes, destination) || Match(c.LocalPrefixes, source) ||
 			!usableLANHost(c.LANPrefixes, source.Addr()) {
 			return fmt.Errorf("diagnostic pair must use a LAN client and a distinct off-LAN destination")
+		}
+	}
+	for _, route := range c.ProbeRoutes {
+		dest, err := netip.ParsePrefix(route.Destination)
+		via, viaErr := netip.ParseAddr(route.Via)
+		if err != nil || viaErr != nil || !dest.Addr().Is4() || dest.Bits() == 0 || dest.Masked() != dest ||
+			!via.Is4() || !via.IsGlobalUnicast() {
+			return fmt.Errorf("invalid probe route %q via %q", route.Destination, route.Via)
 		}
 	}
 	return nil
@@ -252,7 +258,7 @@ func (c Config) ValidateApproved(approved Approved) (Approved, error) {
 	if err != nil {
 		return Approved{}, err
 	}
-	if Elements(prefixes, 32) == "" || Digest(prefixes) != approved.NetworkSHA256 {
+	if !HasIPv4(prefixes) || Digest(prefixes) != approved.NetworkSHA256 {
 		return Approved{}, fmt.Errorf("approved policy is empty or its digest differs")
 	}
 	if c.Proxy != nil {
@@ -275,38 +281,28 @@ func (c Config) ValidateApproved(approved Approved) (Approved, error) {
 	return approved, nil
 }
 
-func (c Config) Entries(approved Approved) guard.Policy {
-	entries := make(guard.Policy, len(approved.Prefixes)+len(c.LANPrefixes)+len(c.LocalPrefixes)+2)
+func (c Config) Entries(approved Approved) RuleSet {
+	entries := make(RuleSet, len(approved.Prefixes)+len(c.LANPrefixes)+len(c.LocalPrefixes)+2)
 	for _, prefix := range approved.Prefixes {
-		entries[toKey(prefix)] = guard.Direct
+		entries[prefix] = FlagDirect
 	}
 	for _, prefix := range c.LANPrefixes {
-		entries[toKey(prefix)] = guard.Direct | guard.LAN
+		entries[prefix] = FlagDirect | FlagLAN
 	}
 	for _, prefix := range c.LocalPrefixes {
-		entries[toKey(prefix)] = guard.Direct | guard.LAN | guard.Local
+		entries[prefix] = FlagDirect | FlagLAN | FlagLocal
 	}
 	if c.Diagnostic != nil {
 		source, _ := ipv4Host(c.Diagnostic.Source)
 		destination, _ := ipv4Host(c.Diagnostic.Destination)
-		entries[toKey(source)] = guard.Direct | guard.LAN | guard.DiagnosticClient
-		flags := guard.DiagnosticDestination
+		entries[source] = FlagDirect | FlagLAN | FlagDiagnosticClient
+		flags := FlagDiagnosticDestination
 		if Match(approved.Prefixes, destination) {
-			flags |= guard.Direct
+			flags |= FlagDirect
 		}
-		entries[toKey(destination)] = flags
+		entries[destination] = flags
 	}
 	return entries
-}
-
-func toKey(prefix netip.Prefix) guard.Key {
-	family := uint32(6)
-	if prefix.Addr().Is4() {
-		family = 4
-	}
-	key := guard.Key{Family: family, PrefixLen: uint32(prefix.Bits() + 32)}
-	copy(key.Address[:], prefix.Addr().AsSlice())
-	return key
 }
 
 func readJSON(path string, dest any, strict bool) error {

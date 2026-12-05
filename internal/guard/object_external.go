@@ -1,4 +1,4 @@
-//go:build linux && !embedded_bpf
+//go:build !linux || !embedded_bpf
 
 package guard
 

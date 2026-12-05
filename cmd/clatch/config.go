@@ -119,7 +119,7 @@ func formatConfigCheck(path string, result map[string]any, err error) string {
 	}
 	if networks, ok := result["networks"].(int); ok {
 		entries, _ := result["policy_entries"].(int)
-		fmt.Fprintf(&out, "Policy         %d direct networks (%d / 20000 TCX entries)\n", networks, entries)
+		fmt.Fprintf(&out, "Policy         %d direct networks (%d / %d TCX entries)\n", networks, entries, policy.MaxPolicyEntries)
 	}
 	if sha, ok := result["network_sha256"].(string); ok && sha != "" {
 		short := sha
@@ -155,8 +155,8 @@ func checkConfig(path string) (map[string]any, error) {
 	entries := config.Entries(approved)
 	result["network_sha256"], result["networks"] = approved.NetworkSHA256, len(approved.Prefixes)
 	result["policy_entries"] = len(entries)
-	if len(entries) > 20000 {
-		return result, fmt.Errorf("policy plus LAN and diagnostic exceptions exceeds TCX capacity")
+	if len(entries) > policy.MaxPolicyEntries {
+		return result, fmt.Errorf("policy plus LAN and diagnostic exceptions exceeds TCX capacity (%d)", policy.MaxPolicyEntries)
 	}
 	return result, nil
 }

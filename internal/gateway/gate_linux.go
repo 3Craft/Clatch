@@ -210,7 +210,7 @@ func (g *Gate) verifyTCX(settings guard.Settings) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	mapID, err := guard.CheckPolicy(g.Config.Pins, g.Config.Entries(g.Approved), settings)
+	mapID, err := guard.CheckPolicy(g.Config.Pins, guard.FromRuleSet(g.Config.Entries(g.Approved)), settings)
 	if err != nil {
 		return nil, err
 	}

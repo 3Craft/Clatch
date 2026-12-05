@@ -9,7 +9,18 @@ import (
 	"strings"
 )
 
-var fakeIPPool = netip.MustParsePrefix("198.18.0.0/15")
+var (
+	fakeIPPool = netip.MustParsePrefix("198.18.0.0/15")
+	fakeIPBase = netip.AddrFrom4([4]byte{198, 18, 0, 0})
+)
+
+// GeoIPDecodeOptions controls filtering and validation when decoding geoip.dat.
+type GeoIPDecodeOptions struct {
+	IPv4Only        bool
+	StrictCanonical bool
+	ExcludeFakeIP   bool
+	RequireAllCodes bool
+}
 
 type geoProtoField struct {
 	number uint64
@@ -57,19 +68,9 @@ func walkGeoProtoFields(raw []byte, visit func(geoProtoField) error) error {
 	return nil
 }
 
-// ExtractGeoIPv4 decodes a V2Ray/Mihomo protobuf geoip.dat file and returns canonical IPv4 CIDR
-// prefixes for the requested country/group codes (for example ["CN"]). Fake-IP (198.18.0.0/15)
-// and IPv6 entries are excluded.
-func ExtractGeoIPv4(path string, codes []string) ([]netip.Prefix, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	return DecodeGeoIPv4(data, codes)
-}
-
-// DecodeGeoIPv4 parses raw geoip.dat protobuf bytes and extracts IPv4 prefixes for codes.
-func DecodeGeoIPv4(data []byte, codes []string) ([]netip.Prefix, error) {
+// DecodeGeoIPGroups decodes requested country/group codes from raw V2Ray/Mihomo
+// protobuf geoip.dat bytes using a single canonical wire parser.
+func DecodeGeoIPGroups(data []byte, codes []string, opts GeoIPDecodeOptions) (map[string][]netip.Prefix, error) {
 	want := make(map[string]bool, len(codes))
 	for _, c := range codes {
 		upper := strings.ToUpper(strings.TrimSpace(c))
@@ -77,12 +78,7 @@ func DecodeGeoIPv4(data []byte, codes []string) ([]netip.Prefix, error) {
 			want[upper] = true
 		}
 	}
-	if len(want) == 0 {
-		want["CN"] = true
-	}
-
-	found := make(map[string]bool, len(want))
-	var rawPrefixes []netip.Prefix
+	groups := make(map[string][]netip.Prefix, len(want))
 
 	err := walkGeoProtoFields(data, func(group geoProtoField) error {
 		if group.number != 1 {
@@ -100,20 +96,27 @@ func DecodeGeoIPv4(data []byte, codes []string) ([]netip.Prefix, error) {
 		if !want[code] {
 			return nil
 		}
-		if found[code] {
+		if _, duplicate := groups[code]; duplicate {
 			return fmt.Errorf("duplicate GeoIP group %s", code)
 		}
-		found[code] = true
+		groups[code] = nil
 		return walkGeoProtoFields(group.bytes, func(field geoProtoField) error {
 			switch field.number {
 			case 2:
-				prefix, err := decodeGeoIPCIDR(field.bytes)
+				prefix, err := decodeGeoIPCIDR(field.bytes, opts)
 				if err != nil {
 					return err
 				}
-				if prefix.IsValid() && prefix.Addr().Is4() && !fakeIPPool.Overlaps(prefix) {
-					rawPrefixes = append(rawPrefixes, prefix)
+				if !prefix.IsValid() {
+					return nil
 				}
+				if opts.IPv4Only && !prefix.Addr().Is4() {
+					return nil
+				}
+				if opts.ExcludeFakeIP && (prefix.Addr() == fakeIPBase || fakeIPPool.Overlaps(prefix)) {
+					return nil
+				}
+				groups[code] = append(groups[code], prefix)
 			case 3:
 				if field.value != 0 {
 					return fmt.Errorf("inverse GeoIP group %s cannot be imported", code)
@@ -126,28 +129,59 @@ func DecodeGeoIPv4(data []byte, codes []string) ([]netip.Prefix, error) {
 		return nil, err
 	}
 
-	var missing []string
-	for code := range want {
-		if !found[code] {
-			missing = append(missing, code)
+	if opts.RequireAllCodes {
+		var missing []string
+		for code := range want {
+			if _, ok := groups[code]; !ok {
+				missing = append(missing, code)
+			}
+		}
+		if len(missing) > 0 {
+			slices.Sort(missing)
+			return nil, fmt.Errorf("GeoIP group(s) not found in database: %s", strings.Join(missing, ", "))
 		}
 	}
-	if len(missing) > 0 {
-		slices.Sort(missing)
-		return nil, fmt.Errorf("GeoIP group(s) not found in database: %s", strings.Join(missing, ", "))
-	}
-	if len(rawPrefixes) == 0 {
-		return nil, fmt.Errorf("GeoIP extraction produced no IPv4 prefixes")
-	}
+	return groups, nil
+}
 
-	rawStrings := make([]string, len(rawPrefixes))
-	for i, p := range rawPrefixes {
-		rawStrings[i] = p.String()
+// ExtractGeoIPv4 decodes a V2Ray/Mihomo protobuf geoip.dat file and returns canonical IPv4 CIDR
+// prefixes for the requested country/group codes (for example ["CN"]). Fake-IP (198.18.0.0/15)
+// and IPv6 entries are excluded.
+func ExtractGeoIPv4(path string, codes []string) ([]netip.Prefix, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return DecodeGeoIPv4(data, codes)
+}
+
+// DecodeGeoIPv4 parses raw geoip.dat protobuf bytes and extracts IPv4 prefixes for codes.
+func DecodeGeoIPv4(data []byte, codes []string) ([]netip.Prefix, error) {
+	if len(codes) == 0 {
+		codes = []string{"CN"}
+	}
+	groups, err := DecodeGeoIPGroups(data, codes, GeoIPDecodeOptions{
+		IPv4Only:        true,
+		StrictCanonical: false,
+		ExcludeFakeIP:   true,
+		RequireAllCodes: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var rawStrings []string
+	for _, list := range groups {
+		for _, p := range list {
+			rawStrings = append(rawStrings, p.String())
+		}
+	}
+	if len(rawStrings) == 0 {
+		return nil, fmt.Errorf("GeoIP extraction produced no IPv4 prefixes")
 	}
 	return Parse(rawStrings)
 }
 
-func decodeGeoIPCIDR(data []byte) (netip.Prefix, error) {
+func decodeGeoIPCIDR(data []byte, opts GeoIPDecodeOptions) (netip.Prefix, error) {
 	var addr netip.Addr
 	var bits uint64
 	err := walkGeoProtoFields(data, func(field geoProtoField) error {
@@ -166,9 +200,18 @@ func decodeGeoIPCIDR(data []byte) (netip.Prefix, error) {
 	if err != nil {
 		return netip.Prefix{}, err
 	}
+	if opts.ExcludeFakeIP && addr == fakeIPBase {
+		return netip.Prefix{}, nil
+	}
 	if !addr.IsValid() || bits == 0 || bits > uint64(addr.BitLen()) {
 		return netip.Prefix{}, fmt.Errorf("invalid GeoIP prefix length")
 	}
-	prefix := netip.PrefixFrom(addr, int(bits)).Masked()
-	return prefix, nil
+	prefix := netip.PrefixFrom(addr, int(bits))
+	if opts.StrictCanonical {
+		if prefix != prefix.Masked() {
+			return netip.Prefix{}, fmt.Errorf("noncanonical GeoIP prefix")
+		}
+		return prefix, nil
+	}
+	return prefix.Masked(), nil
 }

@@ -10,11 +10,9 @@ import (
 	"strings"
 )
 
-const maxPrefixes = 18999
-
 // Parse canonicalizes CIDRs in the same address order used by legacy snapshots.
 func Parse(values []string) ([]netip.Prefix, error) {
-	if len(values) > maxPrefixes {
+	if len(values) > MaxSourcePrefixes {
 		return nil, fmt.Errorf("too many CIDRs: %d", len(values))
 	}
 	prefixes := make([]netip.Prefix, 0, len(values))
@@ -32,13 +30,15 @@ func Parse(values []string) ([]netip.Prefix, error) {
 	return result, nil
 }
 
+func comparePrefix(a, b netip.Prefix) int {
+	if order := a.Addr().Compare(b.Addr()); order != 0 {
+		return order
+	}
+	return a.Bits() - b.Bits()
+}
+
 func collapse(prefixes []netip.Prefix) []netip.Prefix {
-	slices.SortFunc(prefixes, func(a, b netip.Prefix) int {
-		if order := a.Addr().Compare(b.Addr()); order != 0 {
-			return order
-		}
-		return a.Bits() - b.Bits()
-	})
+	slices.SortFunc(prefixes, comparePrefix)
 	stack := prefixes[:0]
 	for _, prefix := range prefixes {
 		covered := false
@@ -89,9 +89,25 @@ func Digest(prefixes []netip.Prefix) string {
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
-func Match(prefixes []netip.Prefix, target netip.Prefix) bool {
+// CoveringPrefix returns the first prefix in prefixes that covers target.
+func CoveringPrefix(prefixes []netip.Prefix, target netip.Prefix) (netip.Prefix, bool) {
 	for _, prefix := range prefixes {
 		if prefix.Bits() <= target.Bits() && prefix.Contains(target.Addr()) {
+			return prefix, true
+		}
+	}
+	return netip.Prefix{}, false
+}
+
+func Match(prefixes []netip.Prefix, target netip.Prefix) bool {
+	_, ok := CoveringPrefix(prefixes, target)
+	return ok
+}
+
+// HasIPv4 reports whether prefixes contains at least one IPv4 prefix.
+func HasIPv4(prefixes []netip.Prefix) bool {
+	for _, prefix := range prefixes {
+		if prefix.Addr().Is4() {
 			return true
 		}
 	}

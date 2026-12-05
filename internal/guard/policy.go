@@ -7,23 +7,41 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+
+	"clatch-gateway/internal/policy"
 )
 
 const (
-	Direct uint32 = 1 << iota
-	LAN
-	Local
-	DiagnosticClient
-	DiagnosticDestination
+	Direct                uint32 = policy.FlagDirect
+	LAN                   uint32 = policy.FlagLAN
+	Local                 uint32 = policy.FlagLocal
+	DiagnosticClient      uint32 = policy.FlagDiagnosticClient
+	DiagnosticDestination uint32 = policy.FlagDiagnosticDestination
 )
 
-const maxEntries = 20000
+const maxEntries = policy.MaxPolicyEntries
+
+// EmbeddedBPF reports whether the release BPF object is embedded in this binary.
+func EmbeddedBPF() bool {
+	return len(embeddedObject) > 0
+}
 
 // Key matches struct prefix_key in bpf/guard.h. Family is part of the trie prefix.
 type Key struct {
 	PrefixLen uint32
 	Family    uint32
 	Address   [16]byte
+}
+
+// KeyFromPrefix encodes a canonical netip.Prefix into an eBPF LPM trie Key.
+func KeyFromPrefix(prefix netip.Prefix) Key {
+	family := uint32(6)
+	if prefix.Addr().Is4() {
+		family = 4
+	}
+	key := Key{PrefixLen: uint32(32 + prefix.Bits()), Family: family}
+	copy(key.Address[:], prefix.Addr().AsSlice())
+	return key
 }
 
 func (k Key) Prefix() (netip.Prefix, error) {
@@ -52,6 +70,28 @@ func (k Key) Prefix() (netip.Prefix, error) {
 
 type Policy map[Key]uint32
 
+// FromRuleSet converts a platform-agnostic policy.RuleSet into an eBPF Policy map.
+func FromRuleSet(rules policy.RuleSet) Policy {
+	entries := make(Policy, len(rules))
+	for prefix, flags := range rules {
+		entries[KeyFromPrefix(prefix)] = flags
+	}
+	return entries
+}
+
+// ToRuleSet decodes an eBPF Policy map back into a platform-agnostic policy.RuleSet.
+func (p Policy) ToRuleSet() (policy.RuleSet, error) {
+	rules := make(policy.RuleSet, len(p))
+	for key, flags := range p {
+		prefix, err := key.Prefix()
+		if err != nil {
+			return nil, err
+		}
+		rules[prefix] = flags
+	}
+	return rules, nil
+}
+
 func ParsePolicy(input io.Reader) (Policy, error) {
 	entries := make(Policy)
 	scanner := bufio.NewScanner(input)
@@ -70,8 +110,7 @@ func ParsePolicy(input io.Reader) (Policy, error) {
 		if err != nil || flagsErr != nil || strconv.FormatUint(uint64(family), 10) != row[0] {
 			return nil, fmt.Errorf("policy line %d: invalid family, prefix or flags", line)
 		}
-		key := Key{PrefixLen: uint32(32 + prefix.Bits()), Family: family}
-		copy(key.Address[:], prefix.Addr().AsSlice())
+		key := KeyFromPrefix(prefix)
 		if _, duplicate := entries[key]; duplicate {
 			return nil, fmt.Errorf("policy line %d: duplicate prefix %s", line, prefix)
 		}

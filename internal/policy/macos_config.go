@@ -1,16 +1,9 @@
 package policy
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/netip"
-	"os"
-	"path/filepath"
 	"regexp"
-
-	"clatch-gateway/internal/guard"
 )
 
 const (
@@ -71,17 +64,8 @@ func DefaultMacOSTUNMatchCIDRs() []string {
 // ReadMacOSConfig parses and validates a macOS host PF guard configuration JSON file.
 func ReadMacOSConfig(path string) (MacOSConfig, error) {
 	var config MacOSConfig
-	data, err := os.ReadFile(path)
-	if err != nil {
+	if err := readJSON(path, &config, true); err != nil {
 		return config, err
-	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&config); err != nil {
-		return config, err
-	}
-	if decoder.Decode(new(any)) != io.EOF {
-		return config, fmt.Errorf("unexpected data after macOS host config")
 	}
 	if err := config.Validate(); err != nil {
 		return config, err
@@ -130,8 +114,8 @@ func (c *MacOSConfig) Validate() error {
 	if !filePath(c.TableFile) {
 		return fmt.Errorf("table_file must be a canonical absolute path")
 	}
-	if c.ProxyConfig != "" && !filepath.IsAbs(c.ProxyConfig) {
-		return fmt.Errorf("proxy_config must be an absolute path")
+	if c.ProxyConfig != "" && !filePath(c.ProxyConfig) {
+		return fmt.Errorf("proxy_config must be a canonical absolute path")
 	}
 
 	if c.TUN.Device != "" && !darwinTUN.MatchString(c.TUN.Device) {
@@ -145,7 +129,7 @@ func (c *MacOSConfig) Validate() error {
 		if err != nil {
 			return fmt.Errorf("invalid tun.match_cidrs: %w", err)
 		}
-		if Elements(tunPrefixes, 32) == "" {
+		if !HasIPv4(tunPrefixes) {
 			return fmt.Errorf("tun.match_cidrs requires at least one IPv4 prefix")
 		}
 		c.tunMatch = tunPrefixes
@@ -160,7 +144,7 @@ func (c *MacOSConfig) Validate() error {
 		if err != nil {
 			return fmt.Errorf("invalid lan prefixes: %w", err)
 		}
-		if Elements(lanPrefixes, 32) == "" {
+		if !HasIPv4(lanPrefixes) {
 			return fmt.Errorf("allow_lan requires at least one IPv4 prefix")
 		}
 		c.LAN = Strings(lanPrefixes)
@@ -182,7 +166,7 @@ func (c *MacOSConfig) Validate() error {
 	if err != nil {
 		return err
 	}
-	if Elements(c.direct, 32) == "" {
+	if !HasIPv4(c.direct) {
 		return fmt.Errorf("macOS host guard requires at least one approved IPv4 direct destination")
 	}
 	return nil
@@ -229,30 +213,21 @@ func (c MacOSConfig) TUNMatchPrefixes() []netip.Prefix {
 	return out
 }
 
-// PolicyEntries builds the LPM guard policy map used by `clatch explain`.
-func (c MacOSConfig) PolicyEntries() guard.Policy {
+// PolicyEntries builds the LPM policy rule set used by `clatch explain`.
+func (c MacOSConfig) PolicyEntries() RuleSet {
 	return BuildDirectAndLANEntries(c.direct, c.lan, c.AllowLANEnabled())
 }
 
-// BuildDirectAndLANEntries builds an LPM policy map from direct and optional LAN IPv4 prefixes.
-func BuildDirectAndLANEntries(direct, lan []netip.Prefix, allowLAN bool) guard.Policy {
-	entries := make(guard.Policy, len(direct)+len(lan))
+// BuildDirectAndLANEntries builds an LPM policy rule set from direct and optional LAN IPv4 prefixes.
+func BuildDirectAndLANEntries(direct, lan []netip.Prefix, allowLAN bool) RuleSet {
+	entries := make(RuleSet, len(direct)+len(lan))
 	for _, prefix := range direct {
-		entries[toKey(prefix)] |= guard.Direct
+		entries[prefix] |= FlagDirect
 	}
 	if allowLAN {
 		for _, prefix := range lan {
-			entries[toKey(prefix)] |= guard.Direct | guard.LAN
+			entries[prefix] |= FlagDirect | FlagLAN
 		}
-	}
-	return entries
-}
-
-// DirectPolicyEntries builds an LPM policy map containing only direct-table entries (for live PF table comparison).
-func (c MacOSConfig) DirectPolicyEntries() guard.Policy {
-	entries := make(guard.Policy, len(c.direct))
-	for _, prefix := range c.direct {
-		entries[toKey(prefix)] = guard.Direct
 	}
 	return entries
 }

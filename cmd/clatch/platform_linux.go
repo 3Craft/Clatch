@@ -244,15 +244,13 @@ func explainLiveKernel(addr netip.Addr, pins string) (policy.Verdict, error) {
 	if err != nil {
 		return policy.Verdict{}, err
 	}
-	liveEntries := make(guard.Policy, len(active.Entries))
+	liveEntries := make(policy.RuleSet, len(active.Entries))
 	for _, row := range active.Entries {
 		p, pErr := netip.ParsePrefix(row[1].(string))
 		if pErr != nil {
 			continue
 		}
-		key := guard.Key{Family: row[0].(uint32), PrefixLen: uint32(p.Bits() + 32)}
-		copy(key.Address[:], p.Addr().AsSlice())
-		liveEntries[key] = row[2].(uint32)
+		liveEntries[p] = row[2].(uint32)
 	}
 	return policy.Explain(addr, liveEntries), nil
 }

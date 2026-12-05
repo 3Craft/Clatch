@@ -343,7 +343,7 @@ func applyTransaction(gate *Gate, target policy.Approved, shrinking bool) error 
 	if err := putJSON(gate.Config.ApprovedPolicy, target); err != nil {
 		return err
 	}
-	entries := gate.Config.Entries(target)
+	entries := guard.FromRuleSet(gate.Config.Entries(target))
 	if shrinking {
 		if err := guard.UpdatePolicy(gate.Config.Pins, entries); err != nil {
 			return err

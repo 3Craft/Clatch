@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"net/netip"
 	"strings"
-
-	"clatch-gateway/internal/guard"
 )
 
 // Verdict describes how Clatch treats direct egress traffic to an IP address.
@@ -19,30 +17,36 @@ type Verdict struct {
 	Explanation   string   `json:"explanation"`
 }
 
-// FlagNames decodes a guard policy flag bitmask into human-readable names.
+// FlagNames decodes a policy flag bitmask into human-readable names.
 func FlagNames(mask uint32) []string {
 	var names []string
-	if mask&guard.Direct != 0 {
+	if mask&FlagDirect != 0 {
 		names = append(names, "direct")
 	}
-	if mask&guard.LAN != 0 {
+	if mask&FlagLAN != 0 {
 		names = append(names, "lan")
 	}
-	if mask&guard.Local != 0 {
+	if mask&FlagLocal != 0 {
 		names = append(names, "local")
 	}
-	if mask&guard.DiagnosticClient != 0 {
+	if mask&FlagDiagnosticClient != 0 {
 		names = append(names, "diagnostic_client")
 	}
-	if mask&guard.DiagnosticDestination != 0 {
+	if mask&FlagDiagnosticDestination != 0 {
 		names = append(names, "diagnostic_destination")
 	}
 	return names
 }
 
 // Explain evaluates longest-prefix match for addr against entries using the
-// same precedence as the kernel LPM trie.
-func Explain(addr netip.Addr, entries guard.Policy) Verdict {
+// default Linux dual-layer enforcement wording.
+func Explain(addr netip.Addr, entries RuleSet) Verdict {
+	return ExplainFor(addr, entries, ExplainOptions{Enforcement: EnforcementLinuxDualLayer})
+}
+
+// ExplainFor evaluates longest-prefix match for addr against entries using
+// topology-aware enforcement descriptions.
+func ExplainFor(addr netip.Addr, entries RuleSet, opts ExplainOptions) Verdict {
 	addr = addr.Unmap()
 	verdict := Verdict{Address: addr.String()}
 	if !addr.IsValid() {
@@ -58,9 +62,8 @@ func Explain(addr netip.Addr, entries guard.Policy) Verdict {
 	var best netip.Prefix
 	var bestMask uint32
 	matched := false
-	for key, flags := range entries {
-		prefix, err := key.Prefix()
-		if err != nil || !prefix.Addr().Is4() || !prefix.Contains(addr) {
+	for prefix, flags := range entries {
+		if !prefix.IsValid() || !prefix.Addr().Is4() || !prefix.Contains(addr) {
 			continue
 		}
 		if !matched || prefix.Bits() > best.Bits() {
@@ -71,28 +74,36 @@ func Explain(addr netip.Addr, entries guard.Policy) Verdict {
 	}
 	if !matched {
 		verdict.Decision = "deny_egress"
+		layer := "nftables and TCX"
+		if opts.Enforcement == EnforcementMacOSPF {
+			layer = "PF"
+		}
 		verdict.Explanation = fmt.Sprintf(
-			"%s does not match any approved direct CIDR; direct egress is blocked by nftables and TCX (traffic must traverse the proxy).",
-			addr,
+			"%s does not match any approved direct CIDR; direct egress is blocked by %s (traffic must traverse the proxy).",
+			addr, layer,
 		)
 		return verdict
 	}
 	verdict.MatchedPrefix = best.String()
 	verdict.FlagMask = bestMask
 	verdict.Flags = FlagNames(bestMask)
-	verdict.AllowedDirect = bestMask&guard.Direct != 0
+	verdict.AllowedDirect = bestMask&FlagDirect != 0
 
 	switch {
-	case bestMask&guard.Local != 0:
+	case bestMask&FlagLocal != 0:
 		verdict.Decision = "allow_local"
 		verdict.Explanation = fmt.Sprintf("%s matches gateway local host prefix %s; allowed for local/LAN traffic.", addr, best)
-	case bestMask&guard.LAN != 0:
+	case bestMask&FlagLAN != 0:
 		verdict.Decision = "allow_lan"
-		verdict.Explanation = fmt.Sprintf("%s matches protected LAN prefix %s; allowed directly on the LAN.", addr, best)
-	case bestMask&guard.Direct != 0:
+		if opts.Enforcement == EnforcementMacOSPF && opts.BlockLANDNS {
+			verdict.Explanation = fmt.Sprintf("%s matches protected LAN prefix %s; allowed directly on the LAN (TCP/UDP ports 53 and 853 remain blocked by block_lan_dns).", addr, best)
+		} else {
+			verdict.Explanation = fmt.Sprintf("%s matches protected LAN prefix %s; allowed directly on the LAN.", addr, best)
+		}
+	case bestMask&FlagDirect != 0:
 		verdict.Decision = "allow_direct"
 		verdict.Explanation = fmt.Sprintf("%s matches approved direct prefix %s; allowed to egress directly without proxy encapsulation.", addr, best)
-	case bestMask&guard.DiagnosticDestination != 0:
+	case bestMask&FlagDiagnosticDestination != 0:
 		verdict.Decision = "allow_diagnostic"
 		verdict.Explanation = fmt.Sprintf("%s matches diagnostic destination %s; blocked for normal egress and allowed only for restricted diagnostic probes.", addr, best)
 	default:

@@ -22,7 +22,7 @@ func (source *Source) normalize() error {
 	if err != nil {
 		return err
 	}
-	if source.Schema != 1 || Elements(prefixes, 32) == "" {
+	if source.Schema != 1 || !HasIPv4(prefixes) {
 		return fmt.Errorf("standalone source requires a schema-1 IPv4 policy")
 	}
 	source.Networks = Strings(prefixes)
