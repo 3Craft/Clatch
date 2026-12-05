@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"regexp"
 	"strconv"
+
+	"clatch-gateway/internal/system"
 )
 
 const (
@@ -30,13 +32,13 @@ func EnsurePFLogInterface(iface string) error {
 	}
 	existing, err := net.InterfaceByName(iface)
 	if err != nil {
-		if _, cErr := runCommandOutput("", ifconfigPath, iface, "create"); cErr != nil {
+		if _, cErr := system.CommandStdout("", ifconfigPath, iface, "create"); cErr != nil {
 			return fmt.Errorf("create %s: %w", iface, cErr)
 		}
 		existing, _ = net.InterfaceByName(iface)
 	}
 	if existing == nil || existing.Flags&net.FlagUp == 0 {
-		if _, uErr := runCommandOutput("", ifconfigPath, iface, "up"); uErr != nil {
+		if _, uErr := system.CommandStdout("", ifconfigPath, iface, "up"); uErr != nil {
 			return fmt.Errorf("bring up %s: %w", iface, uErr)
 		}
 	}
@@ -47,7 +49,7 @@ func EnsurePFLogInterface(iface string) error {
 // creating and bringing up the pflog interface automatically if needed.
 func StreamPFLog(ctx context.Context, iface string, limit int, stdout, stderr io.Writer) error {
 	if os.Geteuid() != 0 {
-		return fmt.Errorf("root privileges are required to capture %s (re-run with sudo)", iface)
+		return fmt.Errorf("root privileges are required to capture %s (re-run with sudo): %w", iface, os.ErrPermission)
 	}
 	if iface == "" {
 		iface = "pflog0"

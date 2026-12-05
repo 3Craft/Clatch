@@ -1,0 +1,111 @@
+//go:build darwin
+
+package macos
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"clatch-gateway/internal/policy"
+)
+
+func TestStageAndWritePFFilesPreservesLiveFilesOnSyntaxFailure(t *testing.T) {
+	dir := t.TempDir()
+	polPath := filepath.Join(dir, "policy.json")
+	if err := os.WriteFile(polPath, []byte(`{"schema":1,"networks":["198.51.100.0/24"]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(dir, "macos.json")
+	liveTable := filepath.Join(dir, "pf.table.conf")
+	liveAnchor := filepath.Join(dir, "pf.anchor.conf")
+	liveMain := filepath.Join(dir, "pf.main.conf")
+	stateDir := filepath.Join(dir, "state")
+
+	rawCfg := `{
+		"schema": 1,
+		"platform": "macos",
+		"policy": "` + polPath + `",
+		"anchor": "com.clatch.guard",
+		"main_pf": "` + liveMain + `",
+		"anchor_file": "` + liveAnchor + `",
+		"table_file": "` + liveTable + `",
+		"state_dir": "` + stateDir + `"
+	}`
+	if err := os.WriteFile(cfgPath, []byte(rawCfg), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := policy.ReadMacOSConfig(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed pre-existing live files.
+	for path, sentinel := range map[string]string{
+		liveTable:  "EXISTING-TABLE\n",
+		liveAnchor: "EXISTING-ANCHOR\n",
+		liveMain:   "EXISTING-MAIN\n",
+	} {
+		if err := os.WriteFile(path, []byte(sentinel), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Syntax check failure must leave all live PF files completely untouched.
+	syntaxErr := errors.New("synthetic pfctl syntax error")
+	if err := stageAndWritePFFiles(cfg, []string{"utun9"}, true, func(path string) error {
+		if strings.HasSuffix(path, "anchor.conf") {
+			return syntaxErr
+		}
+		return nil
+	}); !errors.Is(err, syntaxErr) {
+		t.Fatalf("expected syntaxErr, got: %v", err)
+	}
+	for path, sentinel := range map[string]string{
+		liveTable:  "EXISTING-TABLE\n",
+		liveAnchor: "EXISTING-ANCHOR\n",
+		liveMain:   "EXISTING-MAIN\n",
+	} {
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != sentinel {
+			t.Fatalf("live file %s was corrupted on syntax failure: got %q, want %q", path, string(got), sentinel)
+		}
+	}
+
+	// Passing real pfctl -nf syntax validation atomically writes all live files referencing final paths.
+	if err := stageAndWritePFFiles(cfg, []string{"utun9"}, true, CheckPFFileSyntax); err != nil {
+		t.Fatalf("stageAndWritePFFiles failed with valid rules: %v", err)
+	}
+	gotAnchor, err := os.ReadFile(liveAnchor)
+	if err != nil || !strings.Contains(string(gotAnchor), liveTable) || !strings.Contains(string(gotAnchor), "utun9") {
+		t.Fatalf("unexpected live anchor content: %q (err=%v)", string(gotAnchor), err)
+	}
+	gotMain, err := os.ReadFile(liveMain)
+	if err != nil || !strings.Contains(string(gotMain), liveAnchor) {
+		t.Fatalf("unexpected live main PF content: %q (err=%v)", string(gotMain), err)
+	}
+}
+
+func TestMacOSRootErrorsWrapPermission(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("test requires non-root execution")
+	}
+	if _, err := InstallApply("/nonexistent.json", 60); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("InstallApply expected os.ErrPermission, got: %v", err)
+	}
+	if _, err := InstallRollback("/nonexistent.json"); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("InstallRollback expected os.ErrPermission, got: %v", err)
+	}
+	if _, err := Reload("/nonexistent.json"); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("Reload expected os.ErrPermission, got: %v", err)
+	}
+	if _, err := Watch(context.Background(), WatchOptions{ConfigPath: "/nonexistent.json", Once: true}); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("Watch expected os.ErrPermission, got: %v", err)
+	}
+	if err := StreamPFLog(context.Background(), "pflog0", 1, nil, nil); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("StreamPFLog expected os.ErrPermission, got: %v", err)
+	}
+}

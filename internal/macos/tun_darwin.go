@@ -3,17 +3,16 @@
 package macos
 
 import (
-	"bytes"
 	"net"
 	"net/netip"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"clatch-gateway/internal/policy"
+	"clatch-gateway/internal/system"
 )
 
 // TUNInterfaceInfo describes an active utun interface on macOS.
@@ -147,7 +146,7 @@ func effectiveUserHome() string {
 
 // DetectPrimaryIPv4Network returns the default IPv4 route interface, host CIDR, gateway, and subnet CIDR.
 func DetectPrimaryIPv4Network() (ifaceName, hostCIDR, gateway, lanCIDR string) {
-	out, err := exec.Command("/sbin/route", "-n", "get", "default").Output()
+	out, err := system.CommandStdout("", "/sbin/route", "-n", "get", "default")
 	if err != nil {
 		return "", "", "", ""
 	}
@@ -184,41 +183,4 @@ func DetectPrimaryIPv4Network() (ifaceName, hostCIDR, gateway, lanCIDR string) {
 		}
 	}
 	return ifaceName, hostCIDR, gateway, lanCIDR
-}
-
-func runCommandOutput(stdin string, name string, args ...string) ([]byte, error) {
-	cmd := exec.Command(name, args...)
-	if stdin != "" {
-		cmd.Stdin = bytes.NewBufferString(stdin)
-	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err := cmd.Run()
-	if err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			msg = strings.TrimSpace(stdout.String())
-		}
-		if msg != "" {
-			return stdout.Bytes(), &commandError{name: name, args: args, msg: msg, err: err}
-		}
-		return stdout.Bytes(), err
-	}
-	return stdout.Bytes(), nil
-}
-
-type commandError struct {
-	name string
-	args []string
-	msg  string
-	err  error
-}
-
-func (e *commandError) Error() string {
-	return e.name + " " + strings.Join(e.args, " ") + ": " + e.msg
-}
-
-func (e *commandError) Unwrap() error {
-	return e.err
 }

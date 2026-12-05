@@ -42,7 +42,7 @@ type WatchEvent struct {
 // auto-reloading the PF anchor/table whenever drift is detected.
 func Watch(ctx context.Context, opts WatchOptions) (WatchEvent, error) {
 	if os.Geteuid() != 0 {
-		return WatchEvent{}, fmt.Errorf("root privileges are required to run `clatch watch` (re-run with sudo)")
+		return WatchEvent{}, fmt.Errorf("root privileges are required to run `clatch watch` (re-run with sudo): %w", os.ErrPermission)
 	}
 	if opts.Interval <= 0 {
 		opts.Interval = 3 * time.Second
@@ -102,10 +102,32 @@ func Watch(ctx context.Context, opts WatchOptions) (WatchEvent, error) {
 		}
 
 		if needPFEnable {
-			if err := os.MkdirAll(cfg.StateDir, 0700); err == nil {
-				tokenPath := filepath.Join(cfg.StateDir, tokenFileName)
-				if tok, eErr := EnablePF(); eErr == nil && tok != "" {
-					_ = system.WriteAtomic(tokenPath, []byte(tok+"\n"), 0600)
+			if mkErr := os.MkdirAll(cfg.StateDir, 0700); mkErr != nil {
+				return WatchEvent{
+					Timestamp: now,
+					Action:    "error",
+					Anchor:    cfg.Anchor,
+					Detail:    fmt.Sprintf("create state dir %s: %v", cfg.StateDir, mkErr),
+				}
+			}
+			tokenPath := filepath.Join(cfg.StateDir, tokenFileName)
+			tok, eErr := EnablePF()
+			if eErr != nil {
+				return WatchEvent{
+					Timestamp: now,
+					Action:    "error",
+					Anchor:    cfg.Anchor,
+					Detail:    fmt.Sprintf("re-enable PF: %v", eErr),
+				}
+			}
+			if tok != "" {
+				if wErr := system.WriteAtomic(tokenPath, []byte(tok+"\n"), 0600); wErr != nil {
+					return WatchEvent{
+						Timestamp: now,
+						Action:    "error",
+						Anchor:    cfg.Anchor,
+						Detail:    fmt.Sprintf("persist PF token %s: %v", tokenPath, wErr),
+					}
 				}
 			}
 		}

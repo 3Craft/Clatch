@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -26,8 +27,82 @@ const (
 	appleSystemPFConf = "/etc/pf.conf"
 	tokenFileName     = "pf.token"
 	pendingFileName   = "pending-install.json"
+	lockFileName      = "macos-pf.lock"
 	defaultTrialSecs  = 600
 )
+
+func withMacOSLock(stateDir string, action func() error) error {
+	if stateDir == "" {
+		stateDir = policy.DefaultMacOSStateDir
+	}
+	return system.WithLock(filepath.Join(stateDir, lockFileName), action)
+}
+
+func stageAndWritePFFiles(cfg policy.MacOSConfig, tuns []string, writeMain bool, checkSyntax func(path string) error) error {
+	if checkSyntax == nil {
+		checkSyntax = CheckPFFileSyntax
+	}
+	stageDir, err := os.MkdirTemp("", "clatch-pf-stage-*")
+	if err != nil {
+		return fmt.Errorf("create PF staging dir: %w", err)
+	}
+	defer os.RemoveAll(stageDir)
+
+	tableContent := firewall.RenderPFTable(cfg.DirectPrefixes())
+	stagedTable := filepath.Join(stageDir, "table.conf")
+	if err := system.WriteAtomic(stagedTable, []byte(tableContent), 0644); err != nil {
+		return fmt.Errorf("write staged PF table: %w", err)
+	}
+
+	stagedAnchorContent, err := firewall.RenderMacOSPF(cfg, tuns, stagedTable)
+	if err != nil {
+		return err
+	}
+	stagedAnchor := filepath.Join(stageDir, "anchor.conf")
+	if err := system.WriteAtomic(stagedAnchor, []byte(stagedAnchorContent), 0644); err != nil {
+		return fmt.Errorf("write staged PF anchor: %w", err)
+	}
+	if err := checkSyntax(stagedAnchor); err != nil {
+		return fmt.Errorf("anchor syntax check failed: %w", err)
+	}
+
+	if writeMain {
+		stagedMainContent := firewall.RenderMacOSMainPF(cfg.Anchor, stagedAnchor)
+		stagedMain := filepath.Join(stageDir, "main.conf")
+		if err := system.WriteAtomic(stagedMain, []byte(stagedMainContent), 0644); err != nil {
+			return fmt.Errorf("write staged main PF wrapper: %w", err)
+		}
+		if err := checkSyntax(stagedMain); err != nil {
+			return fmt.Errorf("main PF syntax check failed: %w", err)
+		}
+	}
+
+	anchorContent, err := firewall.RenderMacOSPF(cfg, tuns, cfg.TableFile)
+	if err != nil {
+		return err
+	}
+	for _, path := range []string{cfg.TableFile, cfg.AnchorFile} {
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			return err
+		}
+	}
+	if err := system.WriteAtomic(cfg.TableFile, []byte(tableContent), 0644); err != nil {
+		return fmt.Errorf("write PF table %s: %w", cfg.TableFile, err)
+	}
+	if err := system.WriteAtomic(cfg.AnchorFile, []byte(anchorContent), 0644); err != nil {
+		return fmt.Errorf("write PF anchor %s: %w", cfg.AnchorFile, err)
+	}
+	if writeMain {
+		if err := os.MkdirAll(filepath.Dir(cfg.MainPF), 0755); err != nil {
+			return err
+		}
+		mainContent := firewall.RenderMacOSMainPF(cfg.Anchor, cfg.AnchorFile)
+		if err := system.WriteAtomic(cfg.MainPF, []byte(mainContent), 0644); err != nil {
+			return fmt.Errorf("write main PF wrapper %s: %w", cfg.MainPF, err)
+		}
+	}
+	return nil
+}
 
 // PendingInstall records an unconfirmed PF apply guarded by a rollback watchdog.
 type PendingInstall struct {
@@ -199,7 +274,7 @@ func InstallPlan(cfgPath string) (PlanReport, error) {
 // InstallApply writes PF files, enables PF with a saved token, loads the anchor, and optionally arms rollback.
 func InstallApply(cfgPath string, trialSeconds int) (ApplyReport, error) {
 	if os.Geteuid() != 0 {
-		return ApplyReport{}, fmt.Errorf("root privileges are required to modify macOS PF rules (re-run with sudo)")
+		return ApplyReport{}, fmt.Errorf("root privileges are required to modify macOS PF rules (re-run with sudo): %w", os.ErrPermission)
 	}
 	cfg, err := policy.ReadMacOSConfig(cfgPath)
 	if err != nil {
@@ -209,100 +284,92 @@ func InstallApply(cfgPath string, trialSeconds int) (ApplyReport, error) {
 		trialSeconds = defaultTrialSecs
 	}
 
-	tuns, err := DetectTUNDevices(cfg)
-	if err != nil {
-		return ApplyReport{}, err
-	}
-
-	if err := os.MkdirAll(cfg.StateDir, 0700); err != nil {
-		return ApplyReport{}, fmt.Errorf("create state dir %s: %w", cfg.StateDir, err)
-	}
-
-	tableContent := firewall.RenderPFTable(cfg.DirectPrefixes())
-	anchorContent, err := firewall.RenderMacOSPF(cfg, tuns, cfg.TableFile)
-	if err != nil {
-		return ApplyReport{}, err
-	}
-	mainContent := firewall.RenderMacOSMainPF(cfg.Anchor, cfg.AnchorFile)
-
-	// Validate syntax against staged files before touching live PF.
-	if err := system.WriteAtomic(cfg.TableFile, []byte(tableContent), 0644); err != nil {
-		return ApplyReport{}, fmt.Errorf("write PF table %s: %w", cfg.TableFile, err)
-	}
-	if err := system.WriteAtomic(cfg.AnchorFile, []byte(anchorContent), 0644); err != nil {
-		return ApplyReport{}, fmt.Errorf("write PF anchor %s: %w", cfg.AnchorFile, err)
-	}
-	if err := system.WriteAtomic(cfg.MainPF, []byte(mainContent), 0644); err != nil {
-		return ApplyReport{}, fmt.Errorf("write main PF wrapper %s: %w", cfg.MainPF, err)
-	}
-	if err := CheckPFFileSyntax(cfg.AnchorFile); err != nil {
-		return ApplyReport{}, fmt.Errorf("anchor syntax check failed: %w", err)
-	}
-	if err := CheckPFFileSyntax(cfg.MainPF); err != nil {
-		return ApplyReport{}, fmt.Errorf("main PF syntax check failed: %w", err)
-	}
-
-	if err := LoadMainPF(cfg.MainPF); err != nil {
-		return ApplyReport{}, fmt.Errorf("load main PF wrapper: %w", err)
-	}
-	if cfg.LogDeniedEnabled() {
-		// Best-effort: bring up pflog0 so denied packets are immediately observable.
-		_ = EnsurePFLogInterface("pflog0")
-	}
-
-	tokenPath := filepath.Join(cfg.StateDir, tokenFileName)
-	token := readTrimmedFile(tokenPath)
-	if token == "" {
-		token, err = EnablePF()
+	var report ApplyReport
+	err = withMacOSLock(cfg.StateDir, func() error {
+		tuns, err := DetectTUNDevices(cfg)
 		if err != nil {
-			_ = FlushAnchor(cfg.Anchor)
-			_ = LoadMainPF(appleSystemPFConf)
-			return ApplyReport{}, fmt.Errorf("enable PF: %w", err)
+			return err
 		}
-		if token != "" {
-			_ = system.WriteAtomic(tokenPath, []byte(token+"\n"), 0600)
-		}
-	}
 
-	report := ApplyReport{
-		Mode:            "macos",
-		GuardMode:       "pf-single-layer",
-		Config:          cfgPath,
-		Policy:          cfg.Policy,
-		Anchor:          cfg.Anchor,
-		DirectNetworks:  len(cfg.DirectPrefixes()),
-		TUNDevices:      nonNilStrings(tuns),
-		PFToken:         token,
-		TrialSeconds:    trialSeconds,
-		RollbackCommand: fmt.Sprintf("sudo clatch install rollback --config %s", cfgPath),
-	}
-
-	if trialSeconds > 0 {
-		// Cancel any older pending watchdog before arming a new one.
-		cancelExistingWatchdog(cfg.StateDir)
-		now := time.Now().UTC()
-		deadline := now.Add(time.Duration(trialSeconds) * time.Second)
-		nonce := randomNonce()
-		pending := PendingInstall{
-			Nonce:        nonce,
-			ConfigPath:   cfgPath,
-			Anchor:       cfg.Anchor,
-			AppliedAt:    now.Format(time.RFC3339),
-			RollbackAt:   deadline.Format(time.RFC3339),
-			TrialSeconds: trialSeconds,
+		if err := os.MkdirAll(cfg.StateDir, 0700); err != nil {
+			return fmt.Errorf("create state dir %s: %w", cfg.StateDir, err)
 		}
-		pid, wErr := startRollbackWatchdog(cfgPath, nonce, trialSeconds)
-		if wErr == nil {
+
+		// Validate syntax against staged temporary files before modifying live PF files.
+		if err := stageAndWritePFFiles(cfg, tuns, true, CheckPFFileSyntax); err != nil {
+			return err
+		}
+
+		if err := LoadMainPF(cfg.MainPF); err != nil {
+			return fmt.Errorf("load main PF wrapper: %w", err)
+		}
+		if cfg.LogDeniedEnabled() {
+			// Best-effort: bring up pflog0 so denied packets are immediately observable.
+			_ = EnsurePFLogInterface("pflog0")
+		}
+
+		tokenPath := filepath.Join(cfg.StateDir, tokenFileName)
+		token := readTrimmedFile(tokenPath)
+		if token == "" {
+			token, err = EnablePF()
+			if err != nil {
+				_ = FlushAnchor(cfg.Anchor)
+				_ = LoadMainPF(appleSystemPFConf)
+				return fmt.Errorf("enable PF: %w", err)
+			}
+			if token != "" {
+				if err := system.WriteAtomic(tokenPath, []byte(token+"\n"), 0600); err != nil {
+					_ = DisablePFToken(token)
+					_ = FlushAnchor(cfg.Anchor)
+					_ = LoadMainPF(appleSystemPFConf)
+					return fmt.Errorf("persist PF token %s: %w", tokenPath, err)
+				}
+			}
+		}
+
+		report = ApplyReport{
+			Mode:            "macos",
+			GuardMode:       "pf-single-layer",
+			Config:          cfgPath,
+			Policy:          cfg.Policy,
+			Anchor:          cfg.Anchor,
+			DirectNetworks:  len(cfg.DirectPrefixes()),
+			TUNDevices:      nonNilStrings(tuns),
+			PFToken:         token,
+			TrialSeconds:    trialSeconds,
+			RollbackCommand: fmt.Sprintf("sudo clatch install rollback --config %s", cfgPath),
+		}
+
+		if trialSeconds > 0 {
+			// Cancel any older pending watchdog before arming a new one.
+			cancelExistingWatchdog(cfg.StateDir)
+			now := time.Now().UTC()
+			deadline := now.Add(time.Duration(trialSeconds) * time.Second)
+			nonce := randomNonce()
+			pending := PendingInstall{
+				Nonce:        nonce,
+				ConfigPath:   cfgPath,
+				Anchor:       cfg.Anchor,
+				AppliedAt:    now.Format(time.RFC3339),
+				RollbackAt:   deadline.Format(time.RFC3339),
+				TrialSeconds: trialSeconds,
+			}
+			pid, wErr := startRollbackWatchdog(cfgPath, nonce, trialSeconds)
+			if wErr != nil {
+				return fmt.Errorf("start rollback watchdog: %w", wErr)
+			}
 			pending.WatchdogPID = pid
 			report.WatchdogPID = pid
+			if err := system.WriteJSONAtomic(filepath.Join(cfg.StateDir, pendingFileName), pending, 0600); err != nil {
+				terminateWatchdogPID(pid)
+				return fmt.Errorf("persist pending install state: %w", err)
+			}
+			report.RollbackAt = pending.RollbackAt
+			report.ConfirmCommand = fmt.Sprintf("sudo clatch install confirm --config %s", cfgPath)
 		}
-		if data, mErr := json.MarshalIndent(pending, "", "  "); mErr == nil {
-			_ = system.WriteAtomic(filepath.Join(cfg.StateDir, pendingFileName), append(data, '\n'), 0600)
-		}
-		report.RollbackAt = pending.RollbackAt
-		report.ConfirmCommand = fmt.Sprintf("sudo clatch install confirm --config %s", cfgPath)
-	}
-	return report, nil
+		return nil
+	})
+	return report, err
 }
 
 // InstallConfirm disarms any active rollback timer and marks the current macOS PF guard as confirmed.
@@ -311,33 +378,39 @@ func InstallConfirm(cfgPath string) (ConfirmReport, error) {
 	if err != nil {
 		return ConfirmReport{}, err
 	}
-	pendingPath := filepath.Join(cfg.StateDir, pendingFileName)
-	pending, ok := readPendingInstall(cfg.StateDir)
-	if !ok {
-		return ConfirmReport{
-			Confirmed: true,
-			Anchor:    cfg.Anchor,
-			Message:   "No pending rollback timer found; guard is already confirmed.",
-		}, nil
-	}
-	if err := os.Remove(pendingPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return ConfirmReport{}, err
-	}
-	if pending.WatchdogPID > 0 {
-		_ = syscall.Kill(pending.WatchdogPID, syscall.SIGTERM)
-	}
-	return ConfirmReport{
-		Confirmed:   true,
-		Anchor:      cfg.Anchor,
-		WatchdogPID: pending.WatchdogPID,
-		Message:     "Rollback timer disarmed; macOS PF guard confirmed.",
-	}, nil
+	var report ConfirmReport
+	err = withMacOSLock(cfg.StateDir, func() error {
+		pendingPath := filepath.Join(cfg.StateDir, pendingFileName)
+		pending, ok := readPendingInstall(cfg.StateDir)
+		if !ok {
+			report = ConfirmReport{
+				Confirmed: true,
+				Anchor:    cfg.Anchor,
+				Message:   "No pending rollback timer found; guard is already confirmed.",
+			}
+			return nil
+		}
+		if err := os.Remove(pendingPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if pending.WatchdogPID > 0 {
+			terminateWatchdogPID(pending.WatchdogPID)
+		}
+		report = ConfirmReport{
+			Confirmed:   true,
+			Anchor:      cfg.Anchor,
+			WatchdogPID: pending.WatchdogPID,
+			Message:     "Rollback timer disarmed; macOS PF guard confirmed.",
+		}
+		return nil
+	})
+	return report, err
 }
 
 // InstallRollback flushes the Clatch PF anchor, restores /etc/pf.conf, and releases the saved PF token.
 func InstallRollback(cfgPath string) (RollbackReport, error) {
 	if os.Geteuid() != 0 {
-		return RollbackReport{}, fmt.Errorf("root privileges are required to roll back macOS PF rules (re-run with sudo)")
+		return RollbackReport{}, fmt.Errorf("root privileges are required to roll back macOS PF rules (re-run with sudo): %w", os.ErrPermission)
 	}
 	anchor := policy.DefaultMacOSAnchor
 	stateDir := policy.DefaultMacOSStateDir
@@ -345,23 +418,39 @@ func InstallRollback(cfgPath string) (RollbackReport, error) {
 		anchor = cfg.Anchor
 		stateDir = cfg.StateDir
 	}
+	var report RollbackReport
+	err := withMacOSLock(stateDir, func() error {
+		var rErr error
+		report, rErr = installRollbackLocked(anchor, stateDir)
+		return rErr
+	})
+	return report, err
+}
 
+func installRollbackLocked(anchor, stateDir string) (RollbackReport, error) {
 	cancelExistingWatchdog(stateDir)
 	_ = os.Remove(filepath.Join(stateDir, pendingFileName))
 
 	report := RollbackReport{
 		Anchor: anchor,
 	}
+	var errs []error
 	if err := FlushAnchor(anchor); err == nil {
 		report.AnchorFlushed = true
+	} else {
+		errs = append(errs, fmt.Errorf("flush anchor %s: %w", anchor, err))
 	}
 	if err := LoadMainPF(appleSystemPFConf); err == nil {
 		report.SystemPFRestore = true
+	} else {
+		errs = append(errs, fmt.Errorf("restore %s: %w", appleSystemPFConf, err))
 	}
 	tokenPath := filepath.Join(stateDir, tokenFileName)
 	if token := readTrimmedFile(tokenPath); token != "" {
 		if err := DisablePFToken(token); err == nil {
 			report.TokenReleased = true
+		} else {
+			errs = append(errs, fmt.Errorf("release PF token: %w", err))
 		}
 		_ = os.Remove(tokenPath)
 	}
@@ -371,7 +460,7 @@ func InstallRollback(cfgPath string) (RollbackReport, error) {
 		return report, nil
 	}
 	report.Message = "Partial rollback completed; inspect `pfctl -s info` and `pfctl -sr`."
-	return report, fmt.Errorf("rollback did not complete cleanly")
+	return report, fmt.Errorf("rollback did not complete cleanly: %w", errors.Join(errs...))
 }
 
 // RunWatchdog sleeps for trialSeconds and rolls back if pending-install.json still holds matching nonce.
@@ -395,65 +484,54 @@ func RunWatchdog(cfgPath, nonce string, trialSeconds int) error {
 // Reload atomically refreshes the PF direct table and updates the anchor if active utun devices changed.
 func Reload(cfgPath string) (policy.ReloadResult, error) {
 	if os.Geteuid() != 0 {
-		return policy.ReloadResult{}, fmt.Errorf("root privileges are required to reload macOS PF guard (re-run with sudo)")
+		return policy.ReloadResult{}, fmt.Errorf("root privileges are required to reload macOS PF guard (re-run with sudo): %w", os.ErrPermission)
 	}
 	cfg, err := policy.ReadMacOSConfig(cfgPath)
 	if err != nil {
 		return policy.ReloadResult{}, err
 	}
-	tuns, err := DetectTUNDevices(cfg)
-	if err != nil {
-		return policy.ReloadResult{}, err
-	}
-
-	tableContent := firewall.RenderPFTable(cfg.DirectPrefixes())
-	if err := system.WriteAtomic(cfg.TableFile, []byte(tableContent), 0644); err != nil {
-		return policy.ReloadResult{}, fmt.Errorf("write PF table %s: %w", cfg.TableFile, err)
-	}
-
-	anchorContent, err := firewall.RenderMacOSPF(cfg, tuns, cfg.TableFile)
-	if err != nil {
-		return policy.ReloadResult{}, err
-	}
-	if err := system.WriteAtomic(cfg.AnchorFile, []byte(anchorContent), 0644); err != nil {
-		return policy.ReloadResult{}, fmt.Errorf("write PF anchor %s: %w", cfg.AnchorFile, err)
-	}
-	if err := CheckPFFileSyntax(cfg.AnchorFile); err != nil {
-		return policy.ReloadResult{}, fmt.Errorf("PF anchor syntax check failed: %w", err)
-	}
-
-	// Ensure main anchor is attached; if not, reload main wrapper too.
-	attached, err := HasMainAnchor(cfg.Anchor)
-	if err != nil {
-		return policy.ReloadResult{}, err
-	}
-	if !attached {
-		mainContent := firewall.RenderMacOSMainPF(cfg.Anchor, cfg.AnchorFile)
-		if err := system.WriteAtomic(cfg.MainPF, []byte(mainContent), 0644); err != nil {
-			return policy.ReloadResult{}, err
+	var res policy.ReloadResult
+	err = withMacOSLock(cfg.StateDir, func() error {
+		tuns, err := DetectTUNDevices(cfg)
+		if err != nil {
+			return err
 		}
-		if err := LoadMainPF(cfg.MainPF); err != nil {
-			return policy.ReloadResult{}, err
-		}
-	} else {
-		if err := LoadAnchor(cfg.Anchor, cfg.AnchorFile); err != nil {
-			return policy.ReloadResult{}, err
-		}
-	}
 
-	// Atomically replace table contents in the live anchor.
-	if err := ReplaceTable(cfg.Anchor, firewall.PFDirectTable, cfg.TableFile); err != nil {
-		return policy.ReloadResult{}, fmt.Errorf("replace PF table <%s>: %w", firewall.PFDirectTable, err)
-	}
+		// Ensure main anchor is attached; if not, reload main wrapper too.
+		attached, err := HasMainAnchor(cfg.Anchor)
+		if err != nil {
+			return err
+		}
+		if err := stageAndWritePFFiles(cfg, tuns, !attached, CheckPFFileSyntax); err != nil {
+			return err
+		}
 
-	return policy.ReloadResult{
-		Config:         cfgPath,
-		Policy:         cfg.Policy,
-		DirectNetworks: len(cfg.DirectPrefixes()),
-		PFApplied:      true,
-		Anchor:         cfg.Anchor,
-		TUNDevices:     nonNilStrings(tuns),
-	}, nil
+		if !attached {
+			if err := LoadMainPF(cfg.MainPF); err != nil {
+				return err
+			}
+		} else {
+			if err := LoadAnchor(cfg.Anchor, cfg.AnchorFile); err != nil {
+				return err
+			}
+		}
+
+		// Atomically replace table contents in the live anchor.
+		if err := ReplaceTable(cfg.Anchor, firewall.PFDirectTable, cfg.TableFile); err != nil {
+			return fmt.Errorf("replace PF table <%s>: %w", firewall.PFDirectTable, err)
+		}
+
+		res = policy.ReloadResult{
+			Config:         cfgPath,
+			Policy:         cfg.Policy,
+			DirectNetworks: len(cfg.DirectPrefixes()),
+			PFApplied:      true,
+			Anchor:         cfg.Anchor,
+			TUNDevices:     nonNilStrings(tuns),
+		}
+		return nil
+	})
+	return res, err
 }
 
 // Verify checks live PF status, anchor attachment, table parity, and TUN alignment.
@@ -633,54 +711,25 @@ func Uninstall(cfgPath string, keepConfig, apply bool) (UninstallReport, error) 
 		return report, nil
 	}
 	if os.Geteuid() != 0 {
-		return UninstallReport{}, fmt.Errorf("root privileges are required to uninstall macOS PF guard (re-run with sudo)")
+		return UninstallReport{}, fmt.Errorf("root privileges are required to uninstall macOS PF guard (re-run with sudo): %w", os.ErrPermission)
 	}
-	_, _ = InstallRollback(cfgPath)
-	for _, p := range []string{cfg.MainPF, cfg.AnchorFile, cfg.TableFile} {
-		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
-			report.Warnings = append(report.Warnings, fmt.Sprintf("remove %s: %v", p, err))
+	err = withMacOSLock(cfg.StateDir, func() error {
+		if _, rbErr := installRollbackLocked(cfg.Anchor, cfg.StateDir); rbErr != nil {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("rollback warning: %v", rbErr))
 		}
-	}
-	if !keepConfig {
-		if err := os.Remove(cfgPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			report.Warnings = append(report.Warnings, fmt.Sprintf("remove %s: %v", cfgPath, err))
-		}
-	}
-	return report, nil
-}
-
-func extractAnchorTUNs(rules []string) []string {
-	var tuns []string
-	seen := map[string]bool{}
-	for _, rule := range rules {
-		if !strings.Contains(rule, `label "allow_tun"`) {
-			continue
-		}
-		fields := strings.Fields(rule)
-		for i := 0; i < len(fields)-1; i++ {
-			if fields[i] == "on" && strings.HasPrefix(fields[i+1], "utun") {
-				dev := strings.TrimSuffix(fields[i+1], ",")
-				if !seen[dev] {
-					seen[dev] = true
-					tuns = append(tuns, dev)
-				}
+		for _, p := range []string{cfg.MainPF, cfg.AnchorFile, cfg.TableFile} {
+			if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+				report.Warnings = append(report.Warnings, fmt.Sprintf("remove %s: %v", p, err))
 			}
 		}
-	}
-	slices.Sort(tuns)
-	return nonNilStrings(tuns)
-}
-
-func prefixSlicesEqual(a, b []netip.Prefix) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].Masked() != b[i].Masked() {
-			return false
+		if !keepConfig {
+			if err := os.Remove(cfgPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+				report.Warnings = append(report.Warnings, fmt.Sprintf("remove %s: %v", cfgPath, err))
+			}
 		}
-	}
-	return true
+		return nil
+	})
+	return report, err
 }
 
 func startRollbackWatchdog(cfgPath, nonce string, trialSeconds int) (int, error) {
@@ -703,8 +752,23 @@ func startRollbackWatchdog(cfgPath, nonce string, trialSeconds int) (int, error)
 
 func cancelExistingWatchdog(stateDir string) {
 	if pending, ok := readPendingInstall(stateDir); ok && pending.WatchdogPID > 0 {
-		_ = syscall.Kill(pending.WatchdogPID, syscall.SIGTERM)
+		terminateWatchdogPID(pending.WatchdogPID)
 	}
+}
+
+func terminateWatchdogPID(pid int) {
+	if pid <= 1 {
+		return
+	}
+	out, err := system.CommandStdout("", "/bin/ps", "-p", strconv.Itoa(pid), "-o", "command=")
+	if err != nil {
+		return
+	}
+	cmdLine := string(out)
+	if !strings.Contains(cmdLine, "install") || !strings.Contains(cmdLine, "_watchdog") {
+		return
+	}
+	_ = syscall.Kill(pid, syscall.SIGTERM)
 }
 
 func readPendingInstall(stateDir string) (PendingInstall, bool) {
@@ -731,11 +795,4 @@ func randomNonce() string {
 	var b [12]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
-}
-
-func nonNilStrings(s []string) []string {
-	if s == nil {
-		return []string{}
-	}
-	return s
 }
