@@ -21,9 +21,10 @@ func TestNativeTUNConntrack(t *testing.T) {
 		}
 	}
 
-	check := nativeTUNCheck{
-		egress: "ens3", tunnel: "tun0", gateway: netip.MustParseAddr("192.168.1.5"),
-		direct: []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")},
+	check := TUNProbeExpectation{
+		Egress: "ens3", Tunnel: "tun0", Gateway: netip.MustParseAddr("192.168.1.5"),
+		TUNIPv4: netip.MustParseAddr("10.0.85.2"), BypassMark: "0x80",
+		Direct: []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")},
 	}
 	local := netip.MustParseAddrPort("10.0.85.2:41000")
 	for _, test := range []struct {

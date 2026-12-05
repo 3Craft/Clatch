@@ -1,5 +1,3 @@
-//go:build linux
-
 package health
 
 import (
@@ -13,25 +11,35 @@ import (
 	"net/netip"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"clatch-gateway/internal/system"
-
 	"golang.org/x/net/dns/dnsmessage"
 )
 
+// TUNProbeExpectation describes backend-agnostic expectations for verifying
+// that probed HTTPS flows traverse the expected TUN device or direct egress.
+type TUNProbeExpectation struct {
+	Egress     string
+	Tunnel     string
+	Gateway    netip.Addr
+	TUNIPv4    netip.Addr
+	BypassMark string
+	Direct     []netip.Prefix
+}
+
 type Request struct {
-	ConfigPath string
-	Resolver   netip.AddrPort
-	DirectURL  string
-	ProxyURL   string
-	Exits      []netip.Addr
-	EmptyAAAA  bool
-	Marks      bool
-	DNSProbes  []DNSProbe
+	ConfigPath   string
+	Resolver     netip.AddrPort
+	UseSystemDNS bool
+	DirectURL    string
+	ProxyURL     string
+	Exits        []netip.Addr
+	EmptyAAAA    bool
+	Marks        bool
+	DNSProbes    []DNSProbe
+	PrepareTUN   func(configPath string) (*TUNProbeExpectation, error)
 }
 
 type dnsCheck struct {
@@ -70,41 +78,44 @@ type Report struct {
 }
 
 func Check(ctx context.Context, request Request) (Report, error) {
+	if request.DirectURL == "" {
+		request.DirectURL = DefaultDirectURL
+	}
+	if request.ProxyURL == "" {
+		request.ProxyURL = DefaultProxyURL
+	}
 	report := Report{Time: time.Now().UTC(), ConfigPath: request.ConfigPath,
 		Resolver: request.Resolver, ExpectedExits: request.Exits}
 	var firstError string
-	var nativeTUN *nativeTUNCheck
-	if request.Marks {
+	var tunExpectation *TUNProbeExpectation
+	if request.Marks && request.PrepareTUN != nil {
 		var err error
-		nativeTUN, err = prepareNativeTUNCheck(request.ConfigPath)
+		tunExpectation, err = request.PrepareTUN(request.ConfigPath)
 		if err != nil {
 			report.ConntrackError = err.Error()
 			firstError = "prepare conntrack check: " + report.ConntrackError
 			request.Marks = false
 		}
 	}
+
 	dnsTargets := request.DNSProbes
 	if len(dnsTargets) == 0 {
-		dnsTargets = []DNSProbe{
-			{Domain: "www.baidu.com", Type: "A"},
-			{Domain: "www.qq.com", Type: "A"},
-			{Domain: "ip.fm", Type: "A"},
-			{Domain: "www.google.com", Type: "A"},
-			{Domain: "www.google.com", Type: "AAAA"},
-		}
+		dnsTargets = DefaultDNSProbes()
 	}
-	for _, probe := range dnsTargets {
-		kind := dnsmessage.TypeA
-		typeName := "A"
-		if strings.EqualFold(probe.Type, "AAAA") {
-			kind = dnsmessage.TypeAAAA
-			typeName = "AAAA"
-		}
-		for _, transport := range []string{"udp", "tcp"} {
-			empty := request.EmptyAAAA && kind == dnsmessage.TypeAAAA
-			report.DNS = append(report.DNS, dnsCheck{
-				Domain: probe.Domain, Kind: uint16(kind), TypeName: typeName, Transport: transport, ExpectedEmpty: empty,
-			})
+	if !request.UseSystemDNS || request.Resolver.IsValid() {
+		for _, probe := range dnsTargets {
+			kind := dnsmessage.TypeA
+			typeName := "A"
+			if strings.EqualFold(probe.Type, "AAAA") {
+				kind = dnsmessage.TypeAAAA
+				typeName = "AAAA"
+			}
+			for _, transport := range []string{"udp", "tcp"} {
+				empty := request.EmptyAAAA && kind == dnsmessage.TypeAAAA
+				report.DNS = append(report.DNS, dnsCheck{
+					Domain: probe.Domain, Kind: uint16(kind), TypeName: typeName, Transport: transport, ExpectedEmpty: empty,
+				})
+			}
 		}
 	}
 	probes := []struct {
@@ -129,14 +140,14 @@ func Check(ctx context.Context, request Request) (Report, error) {
 	}
 	for i, probe := range probes {
 		switch {
-		case !request.Resolver.IsValid():
+		case !request.Resolver.IsValid() && !request.UseSystemDNS:
 			report.HTTP[i] = httpCheck{Role: probe.role, State: "skipped", Error: missingDNS}
-		case probe.role == "proxy" && len(request.Exits) == 0:
+		case probe.role == "proxy" && len(request.Exits) == 0 && !request.UseSystemDNS:
 			report.HTTP[i] = httpCheck{Role: probe.role, State: "skipped",
 				Error: "no expected proxy exit configured; set expected_exits in health.json or pass --expected-exit"}
 		default:
 			group.Go(func() {
-				result, err := inspectHTTP(ctx, request, probe.url, probe.role, probe.mark, nativeTUN)
+				result, err := inspectHTTP(ctx, request, probe.url, probe.role, probe.mark, tunExpectation)
 				result.State, result.Error = checkResult(err)
 				report.HTTP[i] = result
 			})
@@ -167,15 +178,18 @@ func checkResult(err error) (string, string) {
 	return "passed", ""
 }
 
-func inspectHTTP(ctx context.Context, request Request, url, role string, mark uint32, nativeTUN *nativeTUNCheck) (httpCheck, error) {
+func inspectHTTP(ctx context.Context, request Request, targetURL, role string, mark uint32, tunCheck *TUNProbeExpectation) (httpCheck, error) {
 	check := httpCheck{Role: role}
-	dialer := net.Dialer{Resolver: &net.Resolver{
-		PreferGo: true,
-		Dial: func(ctx context.Context, transport, _ string) (net.Conn, error) {
-			var resolverDialer net.Dialer
-			return resolverDialer.DialContext(ctx, transport, request.Resolver.String())
-		},
-	}}
+	var dialer net.Dialer
+	if request.Resolver.IsValid() {
+		dialer.Resolver = &net.Resolver{
+			PreferGo: true,
+			Dial: func(ctx context.Context, transport, _ string) (net.Conn, error) {
+				var resolverDialer net.Dialer
+				return resolverDialer.DialContext(ctx, transport, request.Resolver.String())
+			},
+		}
+	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	defer transport.CloseIdleConnections()
 	transport.Proxy = nil
@@ -189,10 +203,14 @@ func inspectHTTP(ctx context.Context, request Request, url, role string, mark ui
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	var local, remote netip.AddrPort
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
-		local = info.Conn.LocalAddr().(*net.TCPAddr).AddrPort()
-		remote = info.Conn.RemoteAddr().(*net.TCPAddr).AddrPort()
+		if tcpLocal, ok := info.Conn.LocalAddr().(*net.TCPAddr); ok {
+			local = tcpLocal.AddrPort()
+		}
+		if tcpRemote, ok := info.Conn.RemoteAddr().(*net.TCPAddr); ok {
+			remote = tcpRemote.AddrPort()
+		}
 	}})
-	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
 		return check, err
 	}
@@ -213,12 +231,14 @@ func inspectHTTP(ctx context.Context, request Request, url, role string, mark ui
 			return check, err
 		}
 		check.Exit = parseExit(string(body))
-		if !slices.Contains(request.Exits, check.Exit) {
+		if len(request.Exits) > 0 && !slices.Contains(request.Exits, check.Exit) {
 			exitErr = fmt.Errorf("exit address %s is outside the expected list", check.Exit)
+		} else if len(request.Exits) == 0 && !check.Exit.IsValid() {
+			exitErr = fmt.Errorf("proxy probe did not return a valid exit IP")
 		}
 	}
-	if nativeTUN != nil {
-		err = nativeTUN.verify(&check, local, remote)
+	if tunCheck != nil {
+		err = tunCheck.verify(&check, local, remote)
 	} else if request.Marks {
 		check.Marks, err = inspectMarks(local, remote, mark)
 	}
@@ -236,25 +256,4 @@ func parseExit(body string) netip.Addr {
 		return address
 	}
 	return netip.Addr{}
-}
-
-func inspectMarks(local, remote netip.AddrPort, expected uint32, filters ...string) ([]uint32, error) {
-	args := []string{"-L", "-p", "tcp", "-s", local.Addr().Unmap().String(), "-d", remote.Addr().Unmap().String(),
-		"--sport", strconv.Itoa(int(local.Port())), "--dport", strconv.Itoa(int(remote.Port()))}
-	raw, err := system.Command("", "conntrack", append(args, filters...)...)
-	if err != nil {
-		return nil, err
-	}
-	var marks []uint32
-	for field := range strings.FieldsSeq(string(raw)) {
-		if value, ok := strings.CutPrefix(field, "mark="); ok {
-			if mark, err := strconv.ParseUint(value, 10, 32); err == nil {
-				marks = append(marks, uint32(mark))
-			}
-		}
-	}
-	if !slices.Contains(marks, expected) {
-		return marks, fmt.Errorf("expected conntrack mark %d for the probed socket", expected)
-	}
-	return marks, nil
 }

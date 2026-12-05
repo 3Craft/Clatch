@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"clatch-gateway/internal/health"
+	"clatch-gateway/internal/native"
 	"clatch-gateway/internal/policy"
 )
 
@@ -20,8 +21,8 @@ func runHealth(args []string) (any, error) {
 	var request health.Request
 	var options inspectionOptions
 	flags := options.flags("health")
-	flags.StringVar(&request.DirectURL, "direct-url", "https://www.baidu.com/", "direct application probe")
-	flags.StringVar(&request.ProxyURL, "proxy-url", "https://ip.fm/myip", "application probe that returns the proxy exit address")
+	flags.StringVar(&request.DirectURL, "direct-url", health.DefaultDirectURL, "direct application probe")
+	flags.StringVar(&request.ProxyURL, "proxy-url", health.DefaultProxyURL, "application probe that returns the proxy exit address")
 	flags.BoolVar(&request.EmptyAAAA, "expect-empty-aaaa", false, "require a successful empty IPv6 DNS answer")
 	flags.BoolVar(&request.Marks, "conntrack", false, "check the tracked HTTPS flows on this gateway")
 	flags.Func("dns", "IPv4 resolver address or address:port", func(value string) error {
@@ -87,12 +88,56 @@ func runHealth(args []string) (any, error) {
 			request.Resolver = health.LocalResolver(config)
 		}
 	}
+	request.PrepareTUN = prepareNativeTUNExpectation
 	report, err := health.Check(context.Background(), request)
 	res := inspection{value: report}
 	if !options.json {
 		res.text = formatHealthReport(report)
 	}
 	return res, err
+}
+
+func prepareNativeTUNExpectation(path string) (*health.TUNProbeExpectation, error) {
+	if path == "" {
+		path = policy.DefaultConfigPath
+	}
+	config, err := policy.ReadConfig(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil // Connection-mark checks also support hosts without a Clatch profile.
+	}
+	if err != nil || !config.NativeTUN {
+		return nil, err
+	}
+	approved, err := config.ReadApproved()
+	if err != nil {
+		return nil, err
+	}
+	tunnel, err := native.Identity(config)
+	if err != nil {
+		return nil, err
+	}
+	if tunnel.Ifindex == 0 {
+		return nil, fmt.Errorf("native TUN is not bound")
+	}
+	if err := native.VerifyCapture(config, approved); err != nil {
+		return nil, err
+	}
+	expect := health.TUNProbeExpectation{
+		Egress:     config.Interface,
+		Tunnel:     tunnel.Device,
+		TUNIPv4:    netip.MustParseAddr(native.TUNIPv4),
+		BypassMark: native.TUNBypassMark,
+		Direct:     approved.Prefixes,
+	}
+	for _, prefix := range config.LocalPrefixes {
+		if prefix.Addr().Is4() {
+			if expect.Gateway.IsValid() {
+				return nil, fmt.Errorf("native TUN expects one local IPv4 address")
+			}
+			expect.Gateway = prefix.Addr()
+		}
+	}
+	return &expect, nil
 }
 
 func failedHealth(options inspectionOptions, request health.Request, err error) (inspection, error) {

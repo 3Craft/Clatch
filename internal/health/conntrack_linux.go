@@ -4,79 +4,35 @@ package health
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/netip"
-	"os"
+	"slices"
 	"strconv"
+	"strings"
 
-	"clatch-gateway/internal/native"
 	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/system"
 )
 
-type nativeTUNCheck struct {
-	egress  string
-	tunnel  string
-	gateway netip.Addr
-	direct  []netip.Prefix
-}
-
-func prepareNativeTUNCheck(path string) (*nativeTUNCheck, error) {
-	if path == "" {
-		path = policy.DefaultConfigPath
-	}
-	config, err := policy.ReadConfig(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil // The connection-mark check also supports hosts without a Clatch profile.
-	}
-	if err != nil || !config.NativeTUN {
-		return nil, err
-	}
-	approved, err := config.ReadApproved()
-	if err != nil {
-		return nil, err
-	}
-	tunnel, err := native.Identity(config)
-	if err != nil {
-		return nil, err
-	}
-	if tunnel.Ifindex == 0 {
-		return nil, fmt.Errorf("native TUN is not bound")
-	}
-	if err := native.VerifyCapture(config, approved); err != nil {
-		return nil, err
-	}
-	check := nativeTUNCheck{egress: config.Interface, tunnel: tunnel.Device, direct: approved.Prefixes}
-	for _, prefix := range config.LocalPrefixes {
-		if prefix.Addr().Is4() {
-			if check.gateway.IsValid() {
-				return nil, fmt.Errorf("native TUN expects one local IPv4 address")
-			}
-			check.gateway = prefix.Addr()
-		}
-	}
-	return &check, nil
-}
-
-func (t nativeTUNCheck) verify(check *httpCheck, local, remote netip.AddrPort) error {
+func (t TUNProbeExpectation) verify(check *httpCheck, local, remote netip.AddrPort) error {
 	localIP, remoteIP := local.Addr().Unmap(), remote.Addr().Unmap()
 	direct := check.Role == "direct"
-	if policy.Match(t.direct, netip.PrefixFrom(remoteIP, 32)) != direct {
-		return fmt.Errorf("peer %s does not match the %s role in the native TUN policy", remoteIP, check.Role)
+	if policy.Match(t.Direct, netip.PrefixFrom(remoteIP, 32)) != direct {
+		return fmt.Errorf("peer %s does not match the %s role in the TUN policy", remoteIP, check.Role)
 	}
-	tunIP := netip.MustParseAddr(native.TUNIPv4)
-	if localIP != tunIP && !(direct && localIP == t.gateway) {
-		return fmt.Errorf("unexpected native TUN socket source %s for the %s probe", localIP, check.Role)
+	if localIP != t.TUNIPv4 && !(direct && localIP == t.Gateway) {
+		return fmt.Errorf("unexpected TUN socket source %s for the %s probe", localIP, check.Role)
 	}
 	localPort, remotePort := strconv.Itoa(int(local.Port())), strconv.Itoa(int(remote.Port()))
 	routeArgs := []string{"-4", "-j", "route", "get", remoteIP.String(), "from", localIP.String(),
 		"ipproto", "tcp", "sport", localPort, "dport", remotePort}
-	device, reply := t.tunnel, localIP
+	device, reply := t.Tunnel, localIP
 	if direct {
 		// The OUTPUT rule reroutes approved destinations with the packet mark.
-		routeArgs = append(routeArgs, "mark", native.TUNBypassMark)
-		device, reply = t.egress, t.gateway
+		if t.BypassMark != "" {
+			routeArgs = append(routeArgs, "mark", t.BypassMark)
+		}
+		device, reply = t.Egress, t.Gateway
 	}
 	raw, err := system.Command("", "ip", routeArgs...)
 	if err != nil {
@@ -86,10 +42,10 @@ func (t nativeTUNCheck) verify(check *httpCheck, local, remote netip.AddrPort) e
 		Device string `json:"dev"`
 	}
 	if err := json.Unmarshal(raw, &routes); err != nil {
-		return fmt.Errorf("decode native TUN route: %w", err)
+		return fmt.Errorf("decode TUN route: %w", err)
 	}
 	if len(routes) != 1 || routes[0].Device != device {
-		return fmt.Errorf("expected native TUN %s route via %s", check.Role, device)
+		return fmt.Errorf("expected TUN %s route via %s", check.Role, device)
 	}
 
 	// Direct flows can have source NAT. The tunnel flow must keep its source tuple.
@@ -100,8 +56,29 @@ func (t nativeTUNCheck) verify(check *httpCheck, local, remote netip.AddrPort) e
 	}
 	marks, err := inspectMarks(local, remote, 0, filters...)
 	if err != nil {
-		return fmt.Errorf("native TUN conntrack reply to %s: %w", reply, err)
+		return fmt.Errorf("TUN conntrack reply to %s: %w", reply, err)
 	}
 	check.Marks, check.ReplyDestination = marks, reply
 	return nil
+}
+
+func inspectMarks(local, remote netip.AddrPort, expected uint32, filters ...string) ([]uint32, error) {
+	args := []string{"-L", "-p", "tcp", "-s", local.Addr().Unmap().String(), "-d", remote.Addr().Unmap().String(),
+		"--sport", strconv.Itoa(int(local.Port())), "--dport", strconv.Itoa(int(remote.Port()))}
+	raw, err := system.Command("", "conntrack", append(args, filters...)...)
+	if err != nil {
+		return nil, err
+	}
+	var marks []uint32
+	for field := range strings.FieldsSeq(string(raw)) {
+		if value, ok := strings.CutPrefix(field, "mark="); ok {
+			if mark, err := strconv.ParseUint(value, 10, 32); err == nil {
+				marks = append(marks, uint32(mark))
+			}
+		}
+	}
+	if !slices.Contains(marks, expected) {
+		return marks, fmt.Errorf("expected conntrack mark %d for the probed socket", expected)
+	}
+	return marks, nil
 }

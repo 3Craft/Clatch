@@ -14,6 +14,24 @@ import (
 	"clatch-gateway/internal/policy"
 )
 
+const (
+	// DefaultDirectURL is the default direct HTTPS probe URL.
+	DefaultDirectURL = "https://www.baidu.com/"
+	// DefaultProxyURL is the default proxy exit-IP probe URL.
+	DefaultProxyURL = "https://ip.fm/myip"
+)
+
+// DefaultDNSProbes returns the default DNS health probe targets.
+func DefaultDNSProbes() []DNSProbe {
+	return []DNSProbe{
+		{Domain: "www.baidu.com", Type: "A"},
+		{Domain: "www.qq.com", Type: "A"},
+		{Domain: "ip.fm", Type: "A"},
+		{Domain: "www.google.com", Type: "A"},
+		{Domain: "www.google.com", Type: "AAAA"},
+	}
+}
+
 // DNSProbe configures a single domain + record type probe in health.json.
 type DNSProbe struct {
 	Domain string `json:"domain"`
