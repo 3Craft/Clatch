@@ -44,21 +44,9 @@ func runPFRender(args []string) (any, error) {
 		return nil
 	})
 
-	var positional []string
-	var flagArgs []string
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if strings.HasPrefix(arg, "-") {
-			flagArgs = append(flagArgs, arg)
-			if (arg == "--config" || arg == "-config" || arg == "--format" || arg == "-format" ||
-				arg == "--table-file" || arg == "-table-file" || arg == "--tun" || arg == "-tun") && i+1 < len(args) {
-				i++
-				flagArgs = append(flagArgs, args[i])
-			}
-			continue
-		}
-		positional = append(positional, arg)
-	}
+	flagArgs, positional := splitMixedFlags(args, map[string]bool{
+		"config": true, "format": true, "table-file": true, "tun": true,
+	})
 	if err := flags.Parse(flagArgs); err != nil {
 		return nil, usageError("%v", err)
 	}
@@ -132,7 +120,7 @@ func runPFLaunchd(args []string) (any, error) {
 	output := flags.String("output", "", "write generated plist to path (e.g. /Library/LaunchDaemons/com.clatch.guard.plist)")
 	force := flags.Bool("force", false, "overwrite existing output file")
 
-	flagArgs, positionals := splitPFArgs(args, map[string]bool{
+	flagArgs, positionals := splitMixedFlags(args, map[string]bool{
 		"config": true, "format": true, "label": true, "binary": true,
 		"interval": true, "dns": true, "output": true,
 	})
@@ -197,30 +185,4 @@ func runPFLaunchd(args []string) (any, error) {
 		res.text = plist
 	}
 	return res, nil
-}
-
-func splitPFArgs(args []string, valueFlags map[string]bool) (flagArgs, positionals []string) {
-	afterDoubleDash := false
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if afterDoubleDash {
-			positionals = append(positionals, arg)
-			continue
-		}
-		if arg == "--" {
-			afterDoubleDash = true
-			continue
-		}
-		if strings.HasPrefix(arg, "-") && arg != "-" {
-			flagArgs = append(flagArgs, arg)
-			name, _, hasEq := strings.Cut(strings.TrimLeft(arg, "-"), "=")
-			if !hasEq && valueFlags[name] && i+1 < len(args) {
-				i++
-				flagArgs = append(flagArgs, args[i])
-			}
-			continue
-		}
-		positionals = append(positionals, arg)
-	}
-	return flagArgs, positionals
 }

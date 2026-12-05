@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"strings"
@@ -94,7 +95,7 @@ func runExplain(args []string) (any, error) {
 		if live {
 			liveVerdict, liveErr := explainMacOSLivePF(addr, cfg)
 			if liveErr != nil {
-				if liveErr == errUnsupportedPlatform || strings.Contains(liveErr.Error(), errUnsupportedPlatform.Error()) {
+				if errors.Is(liveErr, errUnsupportedPlatform) {
 					return nil, liveErr
 				}
 				report.LiveChecked = true
@@ -129,7 +130,7 @@ func runExplain(args []string) (any, error) {
 		if live {
 			liveVerdict, liveErr := explainRoutedLiveKernel(addr, cfg)
 			if liveErr != nil {
-				if liveErr == errUnsupportedPlatform || strings.Contains(liveErr.Error(), errUnsupportedPlatform.Error()) {
+				if errors.Is(liveErr, errUnsupportedPlatform) {
 					return nil, liveErr
 				}
 				report.LiveChecked = true
@@ -169,7 +170,7 @@ func runExplain(args []string) (any, error) {
 		if live {
 			liveVerdict, liveErr := explainLiveKernel(addr, cfg.Pins)
 			if liveErr != nil {
-				if liveErr == errUnsupportedPlatform || strings.Contains(liveErr.Error(), errUnsupportedPlatform.Error()) {
+				if errors.Is(liveErr, errUnsupportedPlatform) {
 					return nil, liveErr
 				}
 				report.LiveChecked = true

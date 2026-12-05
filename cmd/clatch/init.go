@@ -10,21 +10,10 @@ import (
 	"path/filepath"
 	"strings"
 
+	"clatch-gateway/internal/deploy"
 	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/system"
 )
-
-type initProfileDoc struct {
-	Schema     int           `json:"schema"`
-	Name       string        `json:"name,omitempty"`
-	Interface  string        `json:"interface"`
-	Address    string        `json:"address"`
-	Gateway    string        `json:"gateway"`
-	LAN        []string      `json:"lan"`
-	PublicIPv6 bool          `json:"public_ipv6"`
-	NativeMode string        `json:"native_mode,omitempty"`
-	Proxy      *policy.Proxy `json:"proxy,omitempty"`
-}
 
 func runInit(args []string) (any, error) {
 	if len(args) == 0 {
@@ -106,7 +95,7 @@ func runInitProfile(args []string) (any, error) {
 		*name = fmt.Sprintf("clatch-%s-gateway", *backend)
 	}
 
-	doc := initProfileDoc{
+	doc := deploy.InstallProfile{
 		Schema:     1,
 		Name:       *name,
 		Interface:  *iface,
@@ -231,6 +220,7 @@ func runInitPolicy(args []string) (any, error) {
 		}
 		networks = append(networks, policy.Strings(geoPrefixes)...)
 	}
+	var unresolvedDomains map[string]string
 	if *fromMihomo != "" {
 		extracted, err := policy.ExtractMihomoNodes(*fromMihomo)
 		if err != nil {
@@ -238,8 +228,11 @@ func runInitPolicy(args []string) (any, error) {
 		}
 		networks = append(networks, extracted.ProxyIPv4s...)
 		if *resolveDomains && len(extracted.ProxyDomains) > 0 {
-			resolved, _ := policy.ResolveDomainsIPv4(context.Background(), extracted.ProxyDomains, *dnsServer)
+			resolved, unresolved := policy.ResolveDomainsIPv4(context.Background(), extracted.ProxyDomains, *dnsServer)
 			networks = append(networks, resolved...)
+			if len(unresolved) > 0 {
+				unresolvedDomains = unresolved
+			}
 		}
 	}
 	if len(networks) == 0 {
@@ -259,12 +252,16 @@ func runInitPolicy(args []string) (any, error) {
 	if err != nil {
 		return nil, usageError("invalid --networks: %v", err)
 	}
+	metadata := map[string]any{
+		"note": "Include your approved direct CIDR(s) and every upstream proxy server IP/CIDR.",
+	}
+	if len(unresolvedDomains) > 0 {
+		metadata["unresolved_domains"] = unresolvedDomains
+	}
 	doc := policy.Source{
 		Schema:   1,
 		Networks: policy.Strings(prefixes),
-		Metadata: map[string]any{
-			"note": "Include your approved direct CIDR(s) and every upstream proxy server IP/CIDR.",
-		},
+		Metadata: metadata,
 	}
 	return writeInitOutput("policy-source", doc, *output, *force, options.json, nil)
 }

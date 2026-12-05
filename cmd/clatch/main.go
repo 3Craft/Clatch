@@ -11,7 +11,7 @@ import (
 
 var (
 	errUsage               = errors.New("invalid arguments")
-	errUnsupportedPlatform = errors.New("command requires Linux")
+	errUnsupportedPlatform = errors.New("unsupported on current platform")
 )
 
 func main() {

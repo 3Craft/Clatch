@@ -4,9 +4,9 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"io"
-	"net/http"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -319,7 +319,7 @@ func runMacOSInstall(args []string) (any, error) {
 	case "plan":
 		var options inspectionOptions
 		flags := options.flags("install plan")
-		flagArgs, positional := splitFlagsAndPositionals(rest, map[string]bool{"config": true, "format": true})
+		flagArgs, positional := splitMixedFlags(rest, map[string]bool{"config": true, "format": true})
 		if err := flags.Parse(flagArgs); err != nil {
 			return nil, usageError("%v", err)
 		}
@@ -369,7 +369,7 @@ func runMacOSInstall(args []string) (any, error) {
 		var trial int
 		flags := options.flags("install apply")
 		flags.IntVar(&trial, "trial", 600, "seconds before automatic rollback if unconfirmed (0 disables timer)")
-		flagArgs, positional := splitFlagsAndPositionals(rest, map[string]bool{"config": true, "format": true, "trial": true})
+		flagArgs, positional := splitMixedFlags(rest, map[string]bool{"config": true, "format": true, "trial": true})
 		if err := flags.Parse(flagArgs); err != nil {
 			return nil, usageError("%v", err)
 		}
@@ -574,18 +574,23 @@ func runMacOSStats(args []string) (any, error) {
 }
 
 func runMacOSHealth(args []string) (any, error) {
+	var request health.Request
 	var options inspectionOptions
-	var directURL, proxyURL string
-	var exits []netip.Addr
 	flags := options.flags("health")
-	flags.StringVar(&directURL, "direct-url", "https://www.baidu.com/", "direct HTTPS probe URL")
-	flags.StringVar(&proxyURL, "proxy-url", "https://ip.fm/myip", "proxied exit-IP HTTPS probe URL")
+	flags.StringVar(&request.DirectURL, "direct-url", health.DefaultDirectURL, "direct HTTPS probe URL")
+	flags.StringVar(&request.ProxyURL, "proxy-url", health.DefaultProxyURL, "proxied exit-IP HTTPS probe URL")
+	flags.BoolVar(&request.EmptyAAAA, "expect-empty-aaaa", false, "require a successful empty IPv6 DNS answer")
+	flags.Func("dns", "IPv4 resolver address or address:port", func(value string) error {
+		address, err := health.ParseResolver(value)
+		request.Resolver = address
+		return err
+	})
 	flags.Func("expected-exit", "approved IPv4 proxy exit address (repeatable)", func(v string) error {
 		addr, err := netip.ParseAddr(strings.TrimSpace(v))
 		if err != nil || !addr.Is4() {
 			return fmt.Errorf("invalid IPv4 exit address %q", v)
 		}
-		exits = append(exits, addr)
+		request.Exits = append(request.Exits, addr)
 		return nil
 	})
 	if err := flags.Parse(args); err != nil {
@@ -601,129 +606,38 @@ func runMacOSHealth(args []string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if defaults, dErr := health.ReadDefaults(cfgPath); dErr == nil {
-		if len(exits) == 0 {
-			exits = defaults.ExpectedExits
-		}
-		if directURL == "https://www.baidu.com/" && defaults.DirectURL != "" {
-			directURL = defaults.DirectURL
-		}
-		if proxyURL == "https://ip.fm/myip" && defaults.ProxyURL != "" {
-			proxyURL = defaults.ProxyURL
-		}
+	request.ConfigPath = cfgPath
+	request.UseSystemDNS = true
+	defaults, err := health.ReadDefaults(cfgPath)
+	if err != nil {
+		return failedHealth(options, request, err)
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	client := &http.Client{Timeout: 6 * time.Second}
-
-	type probeResult struct {
-		Name   string `json:"name"`
-		URL    string `json:"url"`
-		Passed bool   `json:"passed"`
-		Detail string `json:"detail"`
+	specified := make(map[string]bool)
+	flags.Visit(func(f *flag.Flag) { specified[f.Name] = true })
+	if !specified["expect-empty-aaaa"] {
+		request.EmptyAAAA = defaults.EmptyAAAA
 	}
-	var probes []probeResult
-	passed := true
-
-	directOK, directDetail := probeHTTP(ctx, client, directURL, nil)
-	probes = append(probes, probeResult{Name: "direct_https", URL: directURL, Passed: directOK, Detail: directDetail})
-	if !directOK {
-		passed = false
+	if !specified["direct-url"] && defaults.DirectURL != "" {
+		request.DirectURL = defaults.DirectURL
 	}
-
-	proxyOK, proxyDetail := probeHTTP(ctx, client, proxyURL, exits)
-	probes = append(probes, probeResult{Name: "proxy_https", URL: proxyURL, Passed: proxyOK, Detail: proxyDetail})
-	if !proxyOK {
-		passed = false
+	if !specified["proxy-url"] && defaults.ProxyURL != "" {
+		request.ProxyURL = defaults.ProxyURL
 	}
-
-	payload := map[string]any{
-		"passed": passed,
-		"mode":   "macos",
-		"config": cfgPath,
-		"probes": probes,
+	if len(defaults.DNSProbes) > 0 {
+		request.DNSProbes = defaults.DNSProbes
 	}
-	var out strings.Builder
-	if passed {
-		fmt.Fprintln(&out, "Clatch health: PASSED")
-	} else {
-		fmt.Fprintln(&out, "Clatch health: FAILED")
+	if len(request.Exits) == 0 {
+		request.Exits = defaults.ExpectedExits
 	}
-	for _, p := range probes {
-		tag := "PASS"
-		if !p.Passed {
-			tag = "FAIL"
-		}
-		fmt.Fprintf(&out, "  [%s] %-14s %s (%s)\n", tag, p.Name, p.URL, p.Detail)
+	if !request.Resolver.IsValid() && defaults.DNS != "" {
+		request.Resolver, _ = health.ParseResolver(defaults.DNS)
 	}
-	res := inspection{value: payload}
+	report, err := health.Check(context.Background(), request)
+	res := inspection{value: report}
 	if !options.json {
-		res.text = out.String()
+		res.text = formatHealthReport(report)
 	}
-	if !passed {
-		return res, fmt.Errorf("one or more health probes failed")
-	}
-	return res, nil
-}
-
-func probeHTTP(ctx context.Context, client *http.Client, targetURL string, expectedExits []netip.Addr) (bool, string) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
-	if err != nil {
-		return false, err.Error()
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return false, err.Error()
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
-	if resp.StatusCode < 200 || resp.StatusCode >= 400 {
-		return false, fmt.Sprintf("HTTP %d", resp.StatusCode)
-	}
-	trimmed := strings.TrimSpace(string(body))
-	if len(expectedExits) > 0 {
-		addr, err := netip.ParseAddr(trimmed)
-		if err != nil {
-			return false, fmt.Sprintf("HTTP %d, non-IP body %q", resp.StatusCode, trimmed)
-		}
-		for _, want := range expectedExits {
-			if want == addr {
-				return true, fmt.Sprintf("HTTP %d, exit=%s", resp.StatusCode, addr)
-			}
-		}
-		return false, fmt.Sprintf("HTTP %d, unexpected exit=%s", resp.StatusCode, addr)
-	}
-	if addr, err := netip.ParseAddr(trimmed); err == nil {
-		return true, fmt.Sprintf("HTTP %d, exit=%s", resp.StatusCode, addr)
-	}
-	return true, fmt.Sprintf("HTTP %d", resp.StatusCode)
-}
-
-func splitFlagsAndPositionals(args []string, valueFlags map[string]bool) (flagArgs, positionals []string) {
-	afterDoubleDash := false
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if afterDoubleDash {
-			positionals = append(positionals, arg)
-			continue
-		}
-		if arg == "--" {
-			afterDoubleDash = true
-			continue
-		}
-		if strings.HasPrefix(arg, "-") && arg != "-" {
-			flagArgs = append(flagArgs, arg)
-			name, _, hasEq := strings.Cut(strings.TrimLeft(arg, "-"), "=")
-			if !hasEq && valueFlags[name] && i+1 < len(args) {
-				i++
-				flagArgs = append(flagArgs, args[i])
-			}
-			continue
-		}
-		positionals = append(positionals, arg)
-	}
-	return flagArgs, positionals
+	return res, err
 }
 
 func formatDeviceList(devs []string) string {

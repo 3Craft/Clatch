@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 
+	"clatch-gateway/internal/health"
 	"clatch-gateway/internal/policy"
 )
 
@@ -33,6 +34,7 @@ type commandSpec struct {
 	Mutating     bool             `json:"mutating"`
 	RequiresRoot bool             `json:"requires_root"`
 	LinuxOnly    bool             `json:"linux_only,omitempty"`
+	Platforms    []string         `json:"platforms,omitempty"`
 	Subcommands  []subcommandSpec `json:"subcommands,omitempty"`
 	Flags        []flagSpec       `json:"flags,omitempty"`
 	Examples     []string         `json:"examples,omitempty"`
@@ -60,9 +62,9 @@ var commandCatalog = []commandSpec{
 		Group:     "inspect",
 		Summary:   "Show local guard, proxy, policy, and deployment status",
 		Usage:     []string{"clatch status [--config CONFIG] [--strict] [--json|--format text|json]"},
-		LinuxOnly: true,
-		Description: "Inspect local gateway state without sending external network probes. " +
-			"Reads " + policy.DefaultConfigPath + " and auto-detects single-arm or routed-WAN mode.",
+		Platforms: []string{"linux", "darwin"},
+		Description: "Inspect local guard state without sending external network probes. " +
+			"Reads " + policy.DefaultConfigPath + " and auto-detects Linux single-arm, routed-WAN, or macOS PF mode.",
 		Flags: []flagSpec{
 			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration file"},
 			{Name: "--strict", Type: "bool", Description: "Exit with code 1 unless gateway state is healthy"},
@@ -80,17 +82,17 @@ var commandCatalog = []commandSpec{
 		Group:     "inspect",
 		Summary:   "Run DNS and HTTPS probes",
 		Usage:     []string{"clatch health [options]"},
-		LinuxOnly: true,
+		Platforms: []string{"linux", "darwin"},
 		Description: "Run UDP/TCP DNS probes and direct/proxied HTTPS probes. " +
 			"Reads defaults from the gateway config and its sibling health.json. Explicit flags override saved values.",
 		Flags: []flagSpec{
 			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration file"},
 			{Name: "--dns", Type: "addr[:port]", Description: "IPv4 resolver address or address:port"},
 			{Name: "--expected-exit", Type: "ipv4", Repeatable: true, Description: "Expected proxy exit IPv4 address"},
-			{Name: "--conntrack", Type: "bool", Description: "Verify tracked HTTPS flows on this gateway"},
+			{Name: "--conntrack", Type: "bool", Description: "Verify tracked HTTPS flows on this gateway (Linux)"},
 			{Name: "--expect-empty-aaaa", Type: "bool", Description: "Require a successful empty AAAA reply"},
-			{Name: "--direct-url", Type: "url", Default: "https://www.baidu.com/", Description: "Direct HTTPS probe URL"},
-			{Name: "--proxy-url", Type: "url", Default: "https://ip.fm/myip", Description: "Exit-IP HTTPS probe URL"},
+			{Name: "--direct-url", Type: "url", Default: health.DefaultDirectURL, Description: "Direct HTTPS probe URL"},
+			{Name: "--proxy-url", Type: "url", Default: health.DefaultProxyURL, Description: "Exit-IP HTTPS probe URL"},
 			{Name: "--json", Type: "bool", Description: "Write structured JSON report (including failed or skipped probes)"},
 			{Name: "--format", Type: "string", Default: "text", Values: []string{"text", "json"}, Description: "Output format: text or json"},
 		},
@@ -143,11 +145,11 @@ var commandCatalog = []commandSpec{
 		Group:        "inspect",
 		Summary:      "Show TCX packet allow/deny counters",
 		Usage:        []string{"clatch stats [--config CONFIG] [--json]"},
-		Description:  "Read per-CPU TCX packet counters (auto-detects Linux or OpenWrt gateway config).",
+		Description:  "Read per-CPU TCX packet counters on Linux or PF label counters on macOS.",
 		RequiresRoot: true,
-		LinuxOnly:    true,
+		Platforms:    []string{"linux", "darwin"},
 		Flags: []flagSpec{
-			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration (auto-detects Linux or OpenWrt)"},
+			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration (auto-detects Linux, routed-WAN, or macOS)"},
 			{Name: "--openwrt", Type: "path", Description: "Explicit OpenWrt configuration path (alias for --config)"},
 			{Name: "--json", Type: "bool", Description: "Write structured JSON counters"},
 			{Name: "--format", Type: "string", Default: "text", Values: []string{"text", "json"}, Description: "Output format: text or json"},
@@ -160,19 +162,19 @@ var commandCatalog = []commandSpec{
 	{
 		Name:      "guard",
 		Group:     "inspect",
-		Summary:   "Verify or enforce nftables and TCX protection",
-		LinuxOnly: true,
+		Summary:   "Verify or enforce nftables/TCX (Linux) or PF (macOS) protection",
+		Platforms: []string{"linux", "darwin"},
 		Usage: []string{
 			"clatch guard verify [CONFIG] [--config CONFIG] [--json]",
 			"clatch guard verify CONFIG LOGICAL DEVICE [--json]",
 			"clatch guard prepare CONFIG LOGICAL DEVICE [--json]",
 			"clatch guard ensure CONFIG IFACE",
 		},
-		Description: "Verify or establish both independent guard layers (nftables and pinned TCX). Auto-detects Linux systemd or OpenWrt configs.",
+		Description: "Verify or establish egress guard layers (nftables+TCX on Linux; PF anchor on macOS). Auto-detects topology from config.",
 		Subcommands: []subcommandSpec{
-			{Name: "verify", Summary: "Verify live nftables and TCX enforcement"},
-			{Name: "prepare", Summary: "Attach guarded WAN protection before bringing up a routed uplink"},
-			{Name: "ensure", Summary: "Apply or restore single-arm guard enforcement on a trusted interface"},
+			{Name: "verify", Summary: "Verify live nftables/TCX (Linux) or PF (macOS) enforcement"},
+			{Name: "prepare", Summary: "Attach guarded WAN protection before bringing up a routed uplink (Linux)"},
+			{Name: "ensure", Summary: "Apply or restore single-arm guard enforcement on a trusted interface (Linux)"},
 		},
 		Flags: []flagSpec{
 			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration file (for verify)"},
@@ -183,11 +185,11 @@ var commandCatalog = []commandSpec{
 	{
 		Name:         "guard verify",
 		Group:        "inspect",
-		Summary:      "Verify nftables and TCX enforcement",
+		Summary:      "Verify nftables/TCX (Linux) or PF (macOS) enforcement",
 		Usage:        []string{"clatch guard verify [CONFIG] [--config CONFIG] [--json]", "clatch guard verify CONFIG LOGICAL DEVICE [--json]"},
-		Description:  "Verify live nftables rules, pinned TCX link(s), approved policy digest, and TUN binding. Auto-detects Linux or OpenWrt configs.",
+		Description:  "Verify live guard rules, policy parity, and proxy TUN binding. Auto-detects Linux single-arm, routed-WAN, or macOS PF configs.",
 		RequiresRoot: true,
-		LinuxOnly:    true,
+		Platforms:    []string{"linux", "darwin"},
 		Flags: []flagSpec{
 			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration file"},
 			{Name: "--json", Type: "bool", Description: "Write structured JSON output"},
@@ -203,6 +205,11 @@ var commandCatalog = []commandSpec{
 		Mutating:     true,
 		RequiresRoot: true,
 		LinuxOnly:    true,
+		Platforms:    []string{"linux"},
+		Flags: []flagSpec{
+			{Name: "--json", Type: "bool", Description: "Write structured JSON output"},
+			{Name: "--format", Type: "string", Default: "text", Values: []string{"text", "json"}, Description: "Output format: text or json"},
+		},
 	},
 	{
 		Name:         "guard ensure",
@@ -269,14 +276,32 @@ var commandCatalog = []commandSpec{
 			{Name: "--gateway", Type: "ipv4", Description: "Upstream IPv4 gateway address"},
 			{Name: "--lan", Type: "cidr", Repeatable: true, Description: "Protected LAN IPv4 prefix (repeatable)"},
 			{Name: "--networks", Type: "cidr", Repeatable: true, Description: "Direct IPv4 CIDR(s), comma-separated or repeatable (policy)"},
-			{Name: "--dns", Type: "addr[:port]", Description: "DNS endpoint for health.json (health)"},
+			{Name: "--policy", Type: "path", Description: "Policy source JSON path (routed, macos)"},
+			{Name: "--from-mihomo", Type: "path", Description: "Extract proxy server IPv4s from a Mihomo/Clash Verge YAML file (policy)"},
+			{Name: "--resolve", Type: "bool", Description: "Resolve proxy server domains to IPv4 A records when --from-mihomo is set (policy)"},
+			{Name: "--geoip", Type: "path", Description: "Extract direct IPv4 CIDRs from a geoip.dat file (policy)"},
+			{Name: "--geoip-code", Type: "string", Repeatable: true, Description: "GeoIP country/group code to extract, default CN (policy)"},
+			{Name: "--dns", Type: "addr[:port]", Description: "DNS endpoint for health.json or --resolve (health, policy)"},
 			{Name: "--expected-exit", Type: "ipv4", Repeatable: true, Description: "Expected proxy exit IPv4 (health)"},
 			{Name: "--conntrack", Type: "bool", Description: "Enable conntrack verification in health.json (health)"},
-			{Name: "--lan-device", Type: "string", Repeatable: true, Description: "OpenWrt LAN bridge/device, default br-lan (openwrt)"},
-			{Name: "--uplink", Type: "net:dev", Repeatable: true, Description: "OpenWrt uplink mapping, e.g. wan:eth1 (openwrt)"},
+			{Name: "--expect-empty-aaaa", Type: "bool", Description: "Require empty AAAA replies in health.json (health)"},
+			{Name: "--direct-url", Type: "url", Description: "Custom direct HTTPS probe URL (health)"},
+			{Name: "--proxy-url", Type: "url", Description: "Custom proxy exit-IP HTTPS probe URL (health)"},
+			{Name: "--lan-device", Type: "string", Repeatable: true, Description: "OpenWrt LAN bridge/device, default br-lan (routed)"},
+			{Name: "--uplink", Type: "net:dev", Repeatable: true, Description: "OpenWrt uplink mapping, e.g. wan:eth1 (routed)"},
+			{Name: "--anchor", Type: "string", Default: policy.DefaultMacOSAnchor, Description: "macOS PF anchor name (macos)"},
+			{Name: "--tun-device", Type: "string", Description: "Explicit macOS proxy utun device (macos)"},
+			{Name: "--tun-cidr", Type: "cidr", Repeatable: true, Description: "IPv4 CIDR(s) used to auto-detect macOS proxy utun (macos)"},
+			{Name: "--proxy-config", Type: "path", Description: "Mihomo/Clash Verge YAML path for auto-sync (macos)"},
+			{Name: "--allow-lan", Type: "bool", Default: "true", Description: "Allow private LAN access on macOS (macos)"},
+			{Name: "--block-lan-dns", Type: "bool", Default: "true", Description: "Block TCP/UDP 53 and 853 to LAN addresses on macOS (macos)"},
+			{Name: "--allow-dhcp", Type: "bool", Default: "true", Description: "Allow DHCPv4 client traffic on macOS (macos)"},
+			{Name: "--allow-awdl", Type: "bool", Description: "Allow Apple AWDL/AirDrop on macOS (macos)"},
+			{Name: "--log-denied", Type: "bool", Default: "true", Description: "Emit pflog records for denied macOS egress (macos)"},
 			{Name: "--output", Type: "path", Description: "Write output to file instead of stdout"},
 			{Name: "--force", Type: "bool", Description: "Overwrite existing file when --output is set"},
 			{Name: "--json", Type: "bool", Description: "Wrap result metadata as JSON (when writing to --output)"},
+			{Name: "--format", Type: "string", Default: "text", Values: []string{"text", "json"}, Description: "Output format: text or json"},
 		},
 		Examples: []string{
 			"clatch init profile --backend xray-core --output /root/gateway-profile.json",
@@ -321,28 +346,31 @@ var commandCatalog = []commandSpec{
 	{
 		Name:      "install",
 		Group:     "manage",
-		Summary:   "Install Clatch on a Linux systemd gateway or OpenWrt router",
-		LinuxOnly: true,
+		Summary:   "Install Clatch on a Linux systemd gateway, OpenWrt router, or macOS host",
+		Platforms: []string{"linux", "darwin"},
 		Usage: []string{
 			"clatch install plan [PROFILE|CONFIG] [--json]",
-			"clatch install apply [PROFILE BACKUP | CONFIG] [--proto-dir DIR] [--json]",
-			"clatch install confirm [BACKUP] [--json]",
-			"clatch install rollback [BACKUP] [--json]",
+			"clatch install apply [PROFILE BACKUP | CONFIG] [--proto-dir DIR] [--trial SECS] [--json]",
+			"clatch install confirm [BACKUP] [--config CONFIG] [--json]",
+			"clatch install rollback [BACKUP] [--config CONFIG] [--json]",
+			"clatch install recover [BACKUP] [--json]",
 		},
-		Description:  "Plan, apply, confirm, or roll back a Clatch installation. On systemd Linux (ifupdown or systemd-networkd) uses a profile and backup directory with rollback timer; on routed-WAN hosts reads /etc/clatch/config.json and installs netifd protocol handlers (clatch_static.sh, clatch_dhcp.sh).",
+		Description:  "Plan, apply, confirm, or roll back a Clatch installation. Supports Linux systemd gateways, routed-WAN OpenWrt routers, and macOS PF hosts (with automatic rollback timer).",
 		Mutating:     true,
 		RequiresRoot: true,
 		Subcommands: []subcommandSpec{
 			{Name: "plan", Summary: "Preview installation files and checks without modifying the system"},
-			{Name: "apply", Summary: "Apply installation (with rollback timer on systemd hosts)"},
-			{Name: "confirm", Summary: "Confirm a staged systemd installation and disarm rollback timer"},
-			{Name: "rollback", Summary: "Roll back an unconfirmed installation using its backup directory"},
+			{Name: "apply", Summary: "Apply installation (with rollback timer on systemd and macOS hosts)"},
+			{Name: "confirm", Summary: "Confirm a staged installation and disarm rollback timer"},
+			{Name: "rollback", Summary: "Roll back an unconfirmed installation"},
+			{Name: "recover", Summary: "Recover an interrupted systemd installation on boot (Linux)"},
 		},
 		Flags: []flagSpec{
 			{Name: "--profile", Type: "path", Description: "Install profile JSON path (Linux systemd)"},
 			{Name: "--backup", Type: "path", Description: "Absolute backup directory path (Linux systemd)"},
-			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Routed gateway configuration path"},
-			{Name: "--proto-dir", Type: "path", Default: "/lib/netifd/proto", Description: "Target netifd proto directory"},
+			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Routed or macOS configuration path"},
+			{Name: "--proto-dir", Type: "path", Default: "/lib/netifd/proto", Description: "Target netifd proto directory (OpenWrt)"},
+			{Name: "--trial", Type: "int", Default: "600", Description: "Auto-rollback trial duration in seconds (macOS install apply)"},
 			{Name: "--json", Type: "bool", Description: "Write structured JSON output"},
 			{Name: "--format", Type: "string", Default: "text", Values: []string{"text", "json"}, Description: "Output format: text or json"},
 		},
@@ -387,12 +415,12 @@ var commandCatalog = []commandSpec{
 	{
 		Name:         "uninstall",
 		Group:        "manage",
-		Summary:      "Preview or cleanly remove a Clatch gateway installation",
+		Summary:      "Preview or cleanly remove a Clatch installation",
 		Usage:        []string{"clatch uninstall [--config CONFIG] [--keep-config] [--yes] [--json]"},
-		Description:  "Without --yes, previews all services, hooks, TCX links, nftables tables, and files that will be removed. Pass --yes to perform removal.",
+		Description:  "Without --yes, previews all services, hooks, TCX links, nftables/PF rules, and files that will be removed. Pass --yes to perform removal.",
 		Mutating:     true,
 		RequiresRoot: true,
-		LinuxOnly:    true,
+		Platforms:    []string{"linux", "darwin"},
 		Flags: []flagSpec{
 			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration file"},
 			{Name: "--keep-config", Type: "bool", Description: "Keep /etc/clatch configuration and policy files"},
@@ -405,7 +433,7 @@ var commandCatalog = []commandSpec{
 		Name:      "whitelist",
 		Group:     "manage",
 		Summary:   "Inspect or change direct whitelist IPs",
-		LinuxOnly: true,
+		Platforms: []string{"linux", "darwin"},
 		Usage: []string{
 			"clatch whitelist show [--all] [options]",
 			"clatch whitelist add CIDR|IP... [--apply] [options]",
@@ -416,14 +444,14 @@ var commandCatalog = []commandSpec{
 			"clatch whitelist restore BACKUP [--apply] [options]",
 			"clatch whitelist recover BACKUP [options]",
 		},
-		Description:  "Preview or atomically apply whitelist changes using /etc/clatch/config.json. Auto-detects routed-WAN mode (updates policy.json and hot-reloads TCX/nftables without dropping links) or native v2rayA mode (SQLite backup and recovery). Flags may appear before or after the subcommand.",
+		Description:  "Preview or atomically apply whitelist changes using /etc/clatch/config.json. Auto-detects routed-WAN, macOS PF, or native v2rayA mode. Flags may appear before or after the subcommand.",
 		Mutating:     true,
 		RequiresRoot: true,
 		Subcommands: []subcommandSpec{
 			{Name: "show", Summary: "Show current direct whitelist entries"},
 			{Name: "add", Summary: "Add IPv4 addresses or CIDRs to direct whitelist"},
 			{Name: "remove", Summary: "Remove exact IPv4 addresses or CIDRs from direct whitelist"},
-			{Name: "import", Summary: "Import whitelist entries from a file or stdin"},
+			{Name: "import", Summary: "Import whitelist entries from a file, stdin, Mihomo YAML, or geoip.dat"},
 			{Name: "refresh", Summary: "Refresh native v2rayA GeoIP/approved policy snapshot"},
 			{Name: "restore", Summary: "Restore native v2rayA whitelist from a backup directory"},
 			{Name: "recover", Summary: "Recover an interrupted native v2rayA whitelist transaction"},
@@ -431,11 +459,15 @@ var commandCatalog = []commandSpec{
 		Flags: []flagSpec{
 			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration file"},
 			{Name: "--apply", Type: "bool", Description: "Commit the previewed change (omit for dry-run preview)"},
-			{Name: "--all", Type: "bool", Description: "List all direct CIDRs instead of only /32 host entries (routed-WAN show)"},
+			{Name: "--all", Type: "bool", Description: "List all direct CIDRs instead of only /32 host entries (routed/macOS show)"},
 			{Name: "--file", Type: "path", Description: "Import whitelist entries from file or - for stdin (import only)"},
+			{Name: "--from-mihomo", Type: "path", Description: "Import proxy server IPv4s from a Mihomo/Clash Verge YAML file (import only)"},
+			{Name: "--resolve", Type: "bool", Description: "Resolve Mihomo proxy server domains to IPv4 A records (with --from-mihomo)"},
+			{Name: "--dns", Type: "addr[:port]", Description: "IPv4 DNS server for domain resolution or readiness check"},
+			{Name: "--geoip", Type: "path", Description: "Explicit GeoIP database path (geoip.dat)"},
+			{Name: "--geoip-code", Type: "string", Repeatable: true, Description: "GeoIP country/group code to import, default CN (import only)"},
 			{Name: "--replace", Type: "bool", Description: "Replace existing entries instead of merging (import only)"},
 			{Name: "--backups", Type: "path", Default: "/root/backups/gateway", Description: "Private backup root directory (native v2rayA)"},
-			{Name: "--geoip", Type: "path", Description: "Explicit GeoIP database path (native v2rayA)"},
 			{Name: "--confdir", Type: "path", Description: "Override v2rayA configuration directory (native v2rayA)"},
 			{Name: "--service", Type: "string", Description: "Override v2rayA systemd service name (native v2rayA)"},
 			{Name: "--dns-server", Type: "addr[:port]", Description: "IPv4 DNS endpoint for readiness check (native v2rayA)"},
@@ -452,12 +484,12 @@ var commandCatalog = []commandSpec{
 	{
 		Name:         "reload",
 		Group:        "manage",
-		Summary:      "Atomically hot-reload live TCX eBPF policy maps and nftables from policy.json",
+		Summary:      "Atomically hot-reload live policy maps/tables from policy.json",
 		Usage:        []string{"clatch reload [CONFIG] [--config CONFIG] [--json]"},
-		Description:  "Hot-reload active routed-WAN TCX eBPF LPM maps and nftables after editing policy.json without detaching uplinks.",
+		Description:  "Hot-reload active routed-WAN TCX eBPF LPM maps and nftables on Linux, or PF anchor/table and utun bindings on macOS.",
 		Mutating:     true,
 		RequiresRoot: true,
-		LinuxOnly:    true,
+		Platforms:    []string{"linux", "darwin"},
 		Flags: []flagSpec{
 			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration path"},
 			{Name: "--json", Type: "bool", Description: "Write structured JSON output"},
@@ -567,6 +599,7 @@ var commandCatalog = []commandSpec{
 		Description:  "Poll macOS PF state and active proxy utun interfaces, automatically re-attaching the anchor or reloading when utun numbering changes, PF is flushed, or Mihomo proxy_config updates.",
 		Mutating:     true,
 		RequiresRoot: true,
+		Platforms:    []string{"darwin"},
 		Flags: []flagSpec{
 			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "macOS host guard configuration file"},
 			{Name: "--interval", Type: "duration", Default: "3s", Description: "Reconciliation interval"},
@@ -696,17 +729,22 @@ func buildHelpManifest(topic string) (any, bool) {
 func renderRootHelp() string {
 	var out strings.Builder
 	out.WriteString("Usage: clatch COMMAND [options]\n\n")
-	if runtime.GOOS != "linux" {
+	switch runtime.GOOS {
+	case "darwin":
+		fmt.Fprintf(&out, "Platform note: running macOS PF host guard & offline verifier on %s/%s.\n", runtime.GOOS, runtime.GOARCH)
+		out.WriteString("Offline commands: doctor, explain, config check, nft render, pf render/launchd, whitelist show/dry-run, init, schema, completion, version, help.\n\n")
+	case "linux":
+	default:
 		fmt.Fprintf(&out, "Platform note: running offline verifier on %s/%s.\n", runtime.GOOS, runtime.GOARCH)
-		out.WriteString("Offline commands: doctor, explain, config check, nft render, whitelist show/dry-run (OpenWrt), init, schema, version, help.\n\n")
+		out.WriteString("Offline commands: doctor, explain, config check, nft render, pf render/launchd, whitelist show/dry-run, init, schema, completion, version, help.\n\n")
 	}
 	out.WriteString("Inspect & diagnose\n")
 	writeGroupHelp(&out, []string{"status", "health", "doctor", "explain", "stats", "guard verify", "config check", "version"})
 	out.WriteString("\nSetup & schemas\n")
 	writeGroupHelp(&out, []string{"init", "schema", "completion"})
-	out.WriteString("\nManage a gateway\n")
-	writeGroupHelp(&out, []string{"install", "upgrade", "uninstall", "whitelist", "reload", "policy", "diagnostic"})
-	out.WriteString("\nAdvanced commands: bpf, nft, native, tproxy, managed-tun.\n")
+	out.WriteString("\nManage a gateway / host guard\n")
+	writeGroupHelp(&out, []string{"install", "upgrade", "uninstall", "whitelist", "reload", "watch", "policy", "diagnostic"})
+	out.WriteString("\nAdvanced commands: bpf, nft, pf, native, tproxy, managed-tun.\n")
 	out.WriteString("Global output options: --json, --format text|json, or CLATCH_FORMAT=json.\n")
 	out.WriteString("Run `clatch COMMAND --help` for details, or `clatch help --json` for a machine-readable catalog.\n")
 	return out.String()

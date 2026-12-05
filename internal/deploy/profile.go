@@ -15,17 +15,17 @@ import (
 // InstallProfile describes the declarative input to `clatch install plan|apply`.
 type InstallProfile struct {
 	Schema      int                `json:"schema"`
-	Name        string             `json:"name"`
-	Description string             `json:"description"`
+	Name        string             `json:"name,omitempty"`
+	Description string             `json:"description,omitempty"`
 	Interface   string             `json:"interface"`
 	Address     string             `json:"address"`
 	Gateway     string             `json:"gateway"`
 	LAN         []string           `json:"lan"`
 	PublicIPv6  bool               `json:"public_ipv6"`
-	Proxy       *policy.Proxy      `json:"proxy"`
-	NativeMode  string             `json:"native_mode"`
-	GeoIP       string             `json:"geoip"`
-	Diagnostic  *policy.Diagnostic `json:"lan_icmp_diagnostic"`
+	Proxy       *policy.Proxy      `json:"proxy,omitempty"`
+	NativeMode  string             `json:"native_mode,omitempty"`
+	GeoIP       string             `json:"geoip,omitempty"`
+	Diagnostic  *policy.Diagnostic `json:"lan_icmp_diagnostic,omitempty"`
 }
 
 // ProfileCheck describes one non-destructive validation result for an install profile.

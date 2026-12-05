@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -164,7 +165,39 @@ func usageError(format string, args ...any) error {
 }
 
 func unsupportedPlatformError(command string) error {
-	return fmt.Errorf("%w: %q is not supported on %s/%s", errUnsupportedPlatform, command, runtime.GOOS, runtime.GOARCH)
+	return fmt.Errorf("command requires Linux: %q is not supported on %s/%s: %w", command, runtime.GOOS, runtime.GOARCH, errUnsupportedPlatform)
+}
+
+func unsupportedMacOSCommandError(command string) error {
+	return fmt.Errorf("command requires macOS: %q is not supported on %s/%s: %w", command, runtime.GOOS, runtime.GOARCH, errUnsupportedPlatform)
+}
+
+// splitMixedFlags separates flags (supporting both --flag value and --flag=value)
+// from positional arguments so callers can accept flags before or after positionals.
+func splitMixedFlags(args []string, valueFlags map[string]bool) (flagArgs, positionals []string) {
+	afterDoubleDash := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if afterDoubleDash {
+			positionals = append(positionals, arg)
+			continue
+		}
+		if arg == "--" {
+			afterDoubleDash = true
+			continue
+		}
+		if strings.HasPrefix(arg, "-") && arg != "-" {
+			flagArgs = append(flagArgs, arg)
+			name, _, hasEq := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+			if !hasEq && valueFlags[name] && i+1 < len(args) {
+				i++
+				flagArgs = append(flagArgs, args[i])
+			}
+			continue
+		}
+		positionals = append(positionals, arg)
+	}
+	return flagArgs, positionals
 }
 
 func checkReport(options inspectionOptions, data map[string]any, text string, err error) (inspection, error) {
@@ -201,10 +234,17 @@ func classifyError(err error, topic string) errorDetail {
 	switch {
 	case errors.Is(err, errUnsupportedPlatform):
 		detail.Code = "UNSUPPORTED_PLATFORM"
-		detail.Hint = fmt.Sprintf(
-			"Available offline on %s/%s: config check, nft render, explain, whitelist show/dry-run (OpenWrt), init, schema, doctor, version, help. Run runtime/kernel commands on Linux.",
-			runtime.GOOS, runtime.GOARCH,
-		)
+		if runtime.GOOS == "darwin" {
+			detail.Hint = fmt.Sprintf(
+				"Available offline on %s/%s: config check, nft render, pf render/launchd, explain, whitelist show/dry-run, init, schema, completion, upgrade, doctor, version, help. Live macOS PF commands require a macOS config (`clatch init macos`); Linux TCX/nftables commands require Linux.",
+				runtime.GOOS, runtime.GOARCH,
+			)
+		} else {
+			detail.Hint = fmt.Sprintf(
+				"Available offline on %s/%s: config check, nft render, pf render/launchd, explain, whitelist show/dry-run, init, schema, completion, upgrade, doctor, version, help. Run Linux TCX/nftables commands on Linux and macOS PF runtime commands on macOS.",
+				runtime.GOOS, runtime.GOARCH,
+			)
+		}
 		detail.NextSteps = []string{"clatch --help", "clatch doctor"}
 	case errors.Is(err, errUsage):
 		detail.Code = "INVALID_ARGUMENTS"
@@ -215,14 +255,21 @@ func classifyError(err error, topic string) errorDetail {
 			detail.Hint = "Run `clatch --help` to see available commands."
 			detail.NextSteps = []string{"clatch --help"}
 		}
-	case errors.Is(err, os.ErrPermission) || strings.Contains(lower, "requires root") || strings.Contains(lower, "permission denied"):
+	case errors.Is(err, os.ErrPermission) ||
+		strings.Contains(lower, "requires root") ||
+		strings.Contains(lower, "root is required") ||
+		strings.Contains(lower, "root privileges are required") ||
+		strings.Contains(lower, "permission denied"):
 		detail.Code = "PERMISSION_DENIED"
 		detail.Hint = "Run this command as root (for example with sudo)."
 	case errors.Is(err, os.ErrNotExist) || strings.Contains(lower, "no such file or directory"):
 		detail.Code = "NOT_FOUND"
 		detail.Hint = "Verify the file path or run `clatch doctor` to inspect local configuration."
 		detail.NextSteps = []string{"clatch doctor"}
-	case strings.Contains(lower, "timeout") || strings.Contains(lower, "deadline exceeded") || strings.Contains(lower, "timed out"):
+	case errors.Is(err, context.DeadlineExceeded) ||
+		strings.Contains(lower, "timeout") ||
+		strings.Contains(lower, "deadline exceeded") ||
+		strings.Contains(lower, "timed out"):
 		detail.Code = "TIMEOUT"
 		detail.Retryable = true
 		detail.Hint = "The operation timed out; check service/network readiness and retry."

@@ -4,7 +4,6 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -66,7 +65,7 @@ func runPlatformCommand(args []string) (any, error) {
 	case "native":
 		return runNative(args[1:])
 	case "watch":
-		return nil, unsupportedPlatformError("watch")
+		return nil, unsupportedMacOSCommandError("watch")
 	default:
 		return nil, errUsage
 	}
@@ -179,7 +178,7 @@ func applyRoutedLiveReload(configPath string) (policy.ReloadResult, error) {
 }
 
 func applyMacOSLiveReload(_ string) (policy.ReloadResult, error) {
-	return policy.ReloadResult{}, unsupportedPlatformError("whitelist --apply")
+	return policy.ReloadResult{}, unsupportedMacOSCommandError("whitelist --apply")
 }
 
 func detectMacOSTUNDevices(_ policy.MacOSConfig) []string {
@@ -195,11 +194,11 @@ func detectDefaultGeoIPPath() string {
 }
 
 func explainMacOSLivePF(_ netip.Addr, _ policy.MacOSConfig) (policy.Verdict, error) {
-	return policy.Verdict{}, unsupportedPlatformError("explain --live")
+	return policy.Verdict{}, unsupportedMacOSCommandError("explain --live")
 }
 
 func runPFLog(_ []string) (any, error) {
-	return nil, unsupportedPlatformError("pf log")
+	return nil, unsupportedMacOSCommandError("pf log")
 }
 
 func formatRoutedReload(r policy.ReloadResult) string {
@@ -330,7 +329,7 @@ func runHostDoctorChecks(report *doctorReport, profilePath string) {
 		})
 	}
 
-	isOpenWrt := osID == "openwrt" || osID == "immortalwrt" || fileExists("/etc/openwrt_release")
+	isOpenWrt := osID == "openwrt" || osID == "immortalwrt" || pathExists("/etc/openwrt_release")
 	if !isOpenWrt {
 		var missingSys []string
 		for _, tool := range []string{"systemctl", "systemd-analyze", "useradd"} {
@@ -353,8 +352,8 @@ func runHostDoctorChecks(report *doctorReport, profilePath string) {
 			})
 		}
 
-		hasPing := fileExists("/usr/bin/ping")
-		hasTrace := fileExists("/usr/bin/traceroute.db") || fileExists("/usr/bin/traceroute")
+		hasPing := pathExists("/usr/bin/ping")
+		hasTrace := pathExists("/usr/bin/traceroute.db") || pathExists("/usr/bin/traceroute")
 		if hasPing && hasTrace {
 			report.add(doctorCheck{ID: "tools.diagnostic", Status: "pass", Message: "Diagnostic utilities present (ping and traceroute)"})
 		} else {
@@ -381,11 +380,6 @@ func runHostDoctorChecks(report *doctorReport, profilePath string) {
 			})
 		}
 	}
-}
-
-func fileExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
 }
 
 func readOSRelease(path string) (id, versionID, pretty string) {
@@ -520,7 +514,7 @@ func runBPF(args []string) (any, error) {
 func arguments(args []string) (guard.Policy, guard.Settings, error) {
 	uid, err := strconv.ParseUint(args[1], 10, 32)
 	if err != nil || args[2] != "0" {
-		return nil, guard.Settings{}, errors.New("invalid UID or IPv6 flag")
+		return nil, guard.Settings{}, usageError("invalid UID or IPv6 flag")
 	}
 	settings := guard.Settings{DiagnosticUID: uint32(uid)}
 	if len(args) == 4 {

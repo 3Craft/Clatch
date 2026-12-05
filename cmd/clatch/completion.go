@@ -22,11 +22,21 @@ type completionItem struct {
 }
 
 func runCompletion(args []string) (any, error) {
-	if len(args) != 1 {
+	var options inspectionOptions
+	flags := options.flags("completion")
+	flagArgs, positional := splitMixedFlags(args, map[string]bool{"format": true})
+	if err := flags.Parse(flagArgs); err != nil {
+		return nil, usageError("%v", err)
+	}
+	if err := options.resolveFormat(flags); err != nil {
+		return nil, err
+	}
+	if len(positional) != 1 {
 		return nil, usageError("`completion` requires a shell name: bash, zsh, or fish")
 	}
+	shellName := strings.ToLower(strings.TrimSpace(positional[0]))
 	var script string
-	switch strings.ToLower(strings.TrimSpace(args[0])) {
+	switch shellName {
 	case "bash":
 		script = bashCompletionScript
 	case "zsh":
@@ -34,12 +44,15 @@ func runCompletion(args []string) (any, error) {
 	case "fish":
 		script = fishCompletionScript
 	default:
-		return nil, usageError("unsupported shell %q (expected bash, zsh, or fish)", args[0])
+		return nil, usageError("unsupported shell %q (expected bash, zsh, or fish)", positional[0])
 	}
-	return inspection{
-		value: map[string]string{"shell": strings.ToLower(strings.TrimSpace(args[0])), "script": script},
-		text:  script,
-	}, nil
+	res := inspection{
+		value: map[string]string{"shell": shellName, "script": script},
+	}
+	if !options.json {
+		res.text = script
+	}
+	return res, nil
 }
 
 func runDynamicComplete(args []string, stdout io.Writer) int {
@@ -300,7 +313,7 @@ func completeCommandArgs(cmdName, subName string, positionals []string, explicit
 			return nil, compDirectiveDefault
 		}
 		return nil, compDirectiveNoFileComp
-	case "config", "nft", "install", "policy", "guard", "tproxy", "managed-tun", "native":
+	case "config", "nft", "pf", "install", "policy", "guard", "tproxy", "managed-tun", "native":
 		return nil, compDirectiveDefault
 	default:
 		return nil, compDirectiveNoFileComp
@@ -333,15 +346,15 @@ func completeWhitelistActions(explicitConfig, prefix string) []completionItem {
 	if !ok {
 		return nil
 	}
-	routedOnly := false
+	directOnly := false
 	if target, err := resolveGatewayTarget(explicitConfig, explicitConfig != "", ""); err == nil {
-		if target.Mode == modeRouted && pathExists(target.Path) {
-			routedOnly = true
+		if (target.Mode == modeRouted || target.Mode == modeMacOS) && pathExists(target.Path) {
+			directOnly = true
 		}
 	}
 	items := make([]completionItem, 0, len(spec.Subcommands))
 	for _, sub := range spec.Subcommands {
-		if routedOnly && (sub.Name == "refresh" || sub.Name == "restore" || sub.Name == "recover") {
+		if directOnly && (sub.Name == "refresh" || sub.Name == "restore" || sub.Name == "recover") {
 			continue
 		}
 		if strings.HasPrefix(sub.Name, prefix) {
@@ -353,11 +366,32 @@ func completeWhitelistActions(explicitConfig, prefix string) []completionItem {
 
 func completeRoutedWhitelistEntries(explicitConfig string, alreadyTyped []string, prefix string) []completionItem {
 	target, err := resolveGatewayTarget(explicitConfig, explicitConfig != "", "")
-	if err != nil || target.Mode != modeRouted {
+	if err != nil {
 		return nil
 	}
-	cfg, err := policy.ReadRoutedConfig(target.Path)
-	if err != nil {
+	var directPrefixes []string
+	switch target.Mode {
+	case modeRouted:
+		cfg, err := policy.ReadRoutedConfig(target.Path)
+		if err != nil {
+			return nil
+		}
+		for _, p := range cfg.DirectPrefixes() {
+			if p.Addr().Is4() && p.Bits() == 32 {
+				directPrefixes = append(directPrefixes, p.String())
+			}
+		}
+	case modeMacOS:
+		cfg, err := policy.ReadMacOSConfig(target.Path)
+		if err != nil {
+			return nil
+		}
+		for _, p := range cfg.DirectPrefixes() {
+			if p.Addr().Is4() && p.Bits() == 32 {
+				directPrefixes = append(directPrefixes, p.String())
+			}
+		}
+	default:
 		return nil
 	}
 	used := make(map[string]bool, len(alreadyTyped))
@@ -367,17 +401,13 @@ func completeRoutedWhitelistEntries(explicitConfig string, alreadyTyped []string
 			used[tok+"/32"] = true
 		}
 	}
-	prefixes := cfg.DirectPrefixes()
-	items := make([]completionItem, 0, 16)
-	for _, p := range prefixes {
-		if !p.Addr().Is4() || p.Bits() != 32 {
+	items := make([]completionItem, 0, len(directPrefixes))
+	for _, s := range directPrefixes {
+		addr, _, _ := strings.Cut(s, "/")
+		if used[s] || used[addr] {
 			continue
 		}
-		s := p.String()
-		if used[s] || used[p.Addr().String()] {
-			continue
-		}
-		if strings.HasPrefix(s, prefix) || strings.HasPrefix(p.Addr().String(), prefix) {
+		if strings.HasPrefix(s, prefix) || strings.HasPrefix(addr, prefix) {
 			items = append(items, completionItem{Value: s, Description: "Current /32 direct whitelist entry"})
 		}
 	}
