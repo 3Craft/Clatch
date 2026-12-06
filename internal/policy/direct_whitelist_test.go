@@ -153,3 +153,35 @@ func TestDirectWhitelistShowAddRemoveAndRollback(t *testing.T) {
 		t.Fatalf("import replace failed: %+v err=%v", imported, err)
 	}
 }
+
+func TestDirectWhitelistConcurrentApplySerializesWrites(t *testing.T) {
+	cfgPath, policyPath := setupRoutedFixture(t, `["10.0.0.0/8"]`)
+	ips := []string{"198.51.100.1", "198.51.100.11", "198.51.100.21", "198.51.100.31"}
+	errCh := make(chan error, len(ips))
+	for _, ip := range ips {
+		go func(target string) {
+			_, err := ManageDirectWhitelist(DirectWhitelistRequest{
+				ConfigPath: cfgPath,
+				Action:     "add",
+				Inputs:     []string{target},
+				Apply:      true,
+			}, nil)
+			errCh <- err
+		}(ip)
+	}
+	for range ips {
+		if err := <-errCh; err != nil {
+			t.Fatalf("concurrent ManageDirectWhitelist apply failed: %v", err)
+		}
+	}
+	src, err := ReadSource(policyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ip := range ips {
+		want := ip + "/32"
+		if !slices.Contains(src.Networks, want) {
+			t.Fatalf("lost concurrent update for %s; networks=%v", want, src.Networks)
+		}
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"slices"
 )
 
 const (
@@ -66,7 +67,7 @@ func DefaultMacOSLAN() []string {
 
 // DefaultMacOSTUNMatchCIDRs returns the standard Mihomo / Clash Verge TUN CIDR range.
 func DefaultMacOSTUNMatchCIDRs() []string {
-	return []string{"198.18.0.0/15"}
+	return []string{FakeIPPool.String()}
 }
 
 // ReadMacOSConfig parses and validates a macOS host PF guard configuration JSON file.
@@ -98,29 +99,22 @@ func (c *MacOSConfig) Validate() error {
 	if !pfAnchorName.MatchString(c.Anchor) {
 		return fmt.Errorf("invalid PF anchor name %q", c.Anchor)
 	}
-	if c.StateDir == "" {
-		c.StateDir = DefaultMacOSStateDir
-	}
-	if !filePath(c.StateDir) {
-		return fmt.Errorf("state_dir must be a canonical absolute path")
-	}
-	if c.MainPF == "" {
-		c.MainPF = DefaultMacOSMainPF
-	}
-	if !filePath(c.MainPF) {
-		return fmt.Errorf("main_pf must be a canonical absolute path")
-	}
-	if c.AnchorFile == "" {
-		c.AnchorFile = DefaultMacOSAnchorFile
-	}
-	if !filePath(c.AnchorFile) {
-		return fmt.Errorf("anchor_file must be a canonical absolute path")
-	}
-	if c.TableFile == "" {
-		c.TableFile = DefaultMacOSTableFile
-	}
-	if !filePath(c.TableFile) {
-		return fmt.Errorf("table_file must be a canonical absolute path")
+	for _, field := range []struct {
+		name string
+		ptr  *string
+		def  string
+	}{
+		{"state_dir", &c.StateDir, DefaultMacOSStateDir},
+		{"main_pf", &c.MainPF, DefaultMacOSMainPF},
+		{"anchor_file", &c.AnchorFile, DefaultMacOSAnchorFile},
+		{"table_file", &c.TableFile, DefaultMacOSTableFile},
+	} {
+		if *field.ptr == "" {
+			*field.ptr = field.def
+		}
+		if !filePath(*field.ptr) {
+			return fmt.Errorf("%s must be a canonical absolute path", field.name)
+		}
 	}
 	if c.ProxyConfig != "" && !filePath(c.ProxyConfig) {
 		return fmt.Errorf("proxy_config must be a canonical absolute path")
@@ -181,10 +175,7 @@ func (c *MacOSConfig) Validate() error {
 	if err != nil {
 		return err
 	}
-	c.direct, err = Parse(source.Networks)
-	if err != nil {
-		return err
-	}
+	c.direct = slices.Clone(source.Prefixes)
 	if !HasIPv4(c.direct) {
 		return fmt.Errorf("macOS host guard requires at least one approved IPv4 direct destination")
 	}
@@ -213,23 +204,17 @@ func (c MacOSConfig) LogDeniedEnabled() bool {
 
 // DirectPrefixes returns the canonical direct IPv4 prefixes loaded from the policy file.
 func (c MacOSConfig) DirectPrefixes() []netip.Prefix {
-	out := make([]netip.Prefix, len(c.direct))
-	copy(out, c.direct)
-	return out
+	return slices.Clone(c.direct)
 }
 
 // LANPrefixes returns the canonical LAN IPv4 prefixes.
 func (c MacOSConfig) LANPrefixes() []netip.Prefix {
-	out := make([]netip.Prefix, len(c.lan))
-	copy(out, c.lan)
-	return out
+	return slices.Clone(c.lan)
 }
 
 // TUNMatchPrefixes returns the canonical IPv4 prefixes used to auto-detect proxy utun interfaces.
 func (c MacOSConfig) TUNMatchPrefixes() []netip.Prefix {
-	out := make([]netip.Prefix, len(c.tunMatch))
-	copy(out, c.tunMatch)
-	return out
+	return slices.Clone(c.tunMatch)
 }
 
 // PolicyEntries builds the LPM policy rule set used by `clatch explain`.

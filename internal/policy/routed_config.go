@@ -94,10 +94,7 @@ func (c *RoutedConfig) Validate() error {
 	if err != nil {
 		return err
 	}
-	c.direct, err = Parse(source.Networks)
-	if err != nil {
-		return err
-	}
+	c.direct = slices.Clone(source.Prefixes)
 	if !HasIPv4(c.direct) {
 		return fmt.Errorf("routed gateway requires approved IPv4 destinations")
 	}
@@ -106,17 +103,13 @@ func (c *RoutedConfig) Validate() error {
 
 // DirectPrefixes returns the canonical direct IPv4 prefixes loaded from the policy file.
 func (c RoutedConfig) DirectPrefixes() []netip.Prefix {
-	out := make([]netip.Prefix, len(c.direct))
-	copy(out, c.direct)
-	return out
+	return slices.Clone(c.direct)
 }
 
 // LANPrefixes returns the canonical protected LAN prefixes.
 func (c RoutedConfig) LANPrefixes() ([]netip.Prefix, error) {
 	if len(c.lan) > 0 {
-		out := make([]netip.Prefix, len(c.lan))
-		copy(out, c.lan)
-		return out, nil
+		return slices.Clone(c.lan), nil
 	}
 	return Parse(c.LAN)
 }
@@ -133,7 +126,11 @@ func (c RoutedConfig) Direct4Elements() string {
 
 // PolicyEntries builds the platform-agnostic policy rule set matching WAN enforcement.
 func (c RoutedConfig) PolicyEntries() RuleSet {
-	return Config{}.Entries(Approved{Prefixes: c.direct})
+	entries := make(RuleSet, len(c.direct))
+	for _, prefix := range c.direct {
+		entries[prefix] = FlagDirect
+	}
+	return entries
 }
 
 // FindUplink resolves a configured uplink by logical network and physical device.

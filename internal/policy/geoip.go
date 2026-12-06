@@ -9,10 +9,8 @@ import (
 	"strings"
 )
 
-var (
-	fakeIPPool = netip.MustParsePrefix("198.18.0.0/15")
-	fakeIPBase = netip.AddrFrom4([4]byte{198, 18, 0, 0})
-)
+// FakeIPPool is the standard Mihomo / Clash Verge Fake-IP IPv4 pool (RFC 2544 benchmark range).
+var FakeIPPool = netip.MustParsePrefix("198.18.0.0/15")
 
 // GeoIPDecodeOptions controls filtering and validation when decoding geoip.dat.
 type GeoIPDecodeOptions struct {
@@ -113,7 +111,7 @@ func DecodeGeoIPGroups(data []byte, codes []string, opts GeoIPDecodeOptions) (ma
 				if opts.IPv4Only && !prefix.Addr().Is4() {
 					return nil
 				}
-				if opts.ExcludeFakeIP && (prefix.Addr() == fakeIPBase || fakeIPPool.Overlaps(prefix)) {
+				if opts.ExcludeFakeIP && FakeIPPool.Overlaps(prefix) {
 					return nil
 				}
 				groups[code] = append(groups[code], prefix)
@@ -169,16 +167,14 @@ func DecodeGeoIPv4(data []byte, codes []string) ([]netip.Prefix, error) {
 	if err != nil {
 		return nil, err
 	}
-	var rawStrings []string
+	var prefixes []netip.Prefix
 	for _, list := range groups {
-		for _, p := range list {
-			rawStrings = append(rawStrings, p.String())
-		}
+		prefixes = append(prefixes, list...)
 	}
-	if len(rawStrings) == 0 {
+	if len(prefixes) == 0 {
 		return nil, fmt.Errorf("GeoIP extraction produced no IPv4 prefixes")
 	}
-	return Parse(rawStrings)
+	return NormalizePrefixes(prefixes)
 }
 
 func decodeGeoIPCIDR(data []byte, opts GeoIPDecodeOptions) (netip.Prefix, error) {
@@ -200,9 +196,6 @@ func decodeGeoIPCIDR(data []byte, opts GeoIPDecodeOptions) (netip.Prefix, error)
 	if err != nil {
 		return netip.Prefix{}, err
 	}
-	if opts.ExcludeFakeIP && addr == fakeIPBase {
-		return netip.Prefix{}, nil
-	}
 	if !addr.IsValid() || bits == 0 || bits > uint64(addr.BitLen()) {
 		return netip.Prefix{}, fmt.Errorf("invalid GeoIP prefix length")
 	}
@@ -211,7 +204,14 @@ func decodeGeoIPCIDR(data []byte, opts GeoIPDecodeOptions) (netip.Prefix, error)
 		if prefix != prefix.Masked() {
 			return netip.Prefix{}, fmt.Errorf("noncanonical GeoIP prefix")
 		}
+		if opts.ExcludeFakeIP && FakeIPPool.Overlaps(prefix) {
+			return netip.Prefix{}, nil
+		}
 		return prefix, nil
 	}
-	return prefix.Masked(), nil
+	masked := prefix.Masked()
+	if opts.ExcludeFakeIP && FakeIPPool.Overlaps(masked) {
+		return netip.Prefix{}, nil
+	}
+	return masked, nil
 }

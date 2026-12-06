@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"reflect"
 	"strings"
 	"time"
@@ -14,7 +15,9 @@ import (
 type Source struct {
 	Schema   int            `json:"schema"`
 	Networks []string       `json:"networks"`
-	Metadata map[string]any `json:"metadata"`
+	Metadata map[string]any `json:"metadata,omitempty"`
+
+	Prefixes []netip.Prefix `json:"-"`
 }
 
 func (source *Source) normalize() error {
@@ -25,6 +28,7 @@ func (source *Source) normalize() error {
 	if source.Schema != 1 || !HasIPv4(prefixes) {
 		return fmt.Errorf("standalone source requires a schema-1 IPv4 policy")
 	}
+	source.Prefixes = prefixes
 	source.Networks = Strings(prefixes)
 	if source.Metadata == nil {
 		source.Metadata = map[string]any{}
@@ -40,9 +44,7 @@ func (c Config) CheckSource(approved Approved) error {
 		return fmt.Errorf("unfinished approval transition needs recovery")
 	}
 	var expected Source
-	decoder := json.NewDecoder(bytes.NewReader(approved.SourcePolicy))
-	decoder.UseNumber()
-	if err := decoder.Decode(&expected); err != nil {
+	if err := DecodeStrictJSON(approved.SourcePolicy, &expected, false); err != nil {
 		return fmt.Errorf("invalid approved standalone source: %w", err)
 	}
 	if err := expected.normalize(); err != nil {
@@ -82,9 +84,13 @@ func (c Config) ApprovalFor(source Source) (Approved, error) {
 		return Approved{}, err
 	}
 	encoded := bytes.TrimSpace(buffer.Bytes())
-	prefixes, err := Parse(source.Networks)
-	if err != nil {
-		return Approved{}, err
+	prefixes := source.Prefixes
+	if len(prefixes) == 0 {
+		var err error
+		prefixes, err = Parse(source.Networks)
+		if err != nil {
+			return Approved{}, err
+		}
 	}
 	var ascii strings.Builder
 	for _, r := range string(encoded) {

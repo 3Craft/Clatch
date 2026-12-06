@@ -81,4 +81,16 @@ func TestDecodeGeoIPGroupsAndIPv4(t *testing.T) {
 	if _, err := DecodeGeoIPGroups(nonCanon, []string{"CN"}, GeoIPDecodeOptions{StrictCanonical: true}); err == nil {
 		t.Fatal("expected StrictCanonical to reject noncanonical prefix 1.0.1.5/24")
 	}
+
+	// Invalid /0 prefix on FakeIP base must still be rejected even when ExcludeFakeIP is enabled.
+	var badCIDR []byte
+	badCIDR = appendProtoBytes(badCIDR, 1, []byte{198, 18, 0, 0})
+	badCIDR = appendProtoVarint(badCIDR, 2, 0)
+	var badGroup []byte
+	badGroup = appendProtoBytes(badGroup, 1, []byte("PRIVATE"))
+	badGroup = appendProtoBytes(badGroup, 2, badCIDR)
+	badPayload := appendProtoBytes(nil, 1, badGroup)
+	if _, err := DecodeGeoIPGroups(badPayload, []string{"PRIVATE"}, GeoIPDecodeOptions{ExcludeFakeIP: true}); err == nil {
+		t.Fatal("expected /0 prefix on 198.18.0.0 to be rejected before ExcludeFakeIP filtering")
+	}
 }

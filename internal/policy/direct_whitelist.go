@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"os"
@@ -121,14 +122,24 @@ func ManageMacOSDirectWhitelist(req DirectWhitelistRequest, reloadFn LiveReloadF
 }
 
 func managePolicyFileWhitelist(req DirectWhitelistRequest, policyPath string, reloadFn LiveReloadFunc) (DirectWhitelistResult, error) {
+	if !req.Apply {
+		return runPolicyFileWhitelist(req, policyPath, nil)
+	}
+	var res DirectWhitelistResult
+	err := system.WithLock(policyPath+".lock", func() error {
+		var opErr error
+		res, opErr = runPolicyFileWhitelist(req, policyPath, reloadFn)
+		return opErr
+	})
+	return res, err
+}
+
+func runPolicyFileWhitelist(req DirectWhitelistRequest, policyPath string, reloadFn LiveReloadFunc) (DirectWhitelistResult, error) {
 	source, err := ReadSource(policyPath)
 	if err != nil {
 		return DirectWhitelistResult{}, err
 	}
-	current, err := Parse(source.Networks)
-	if err != nil {
-		return DirectWhitelistResult{}, err
-	}
+	current := slices.Clone(source.Prefixes)
 
 	res := DirectWhitelistResult{
 		Action:        req.Action,
@@ -152,18 +163,15 @@ func managePolicyFileWhitelist(req DirectWhitelistRequest, policyPath string, re
 		return DirectWhitelistResult{}, fmt.Errorf("no IPv4 addresses or CIDRs supplied")
 	}
 
-	var nextRaw []string
+	var nextPrefixes []netip.Prefix
 	var added, removed, alreadyCovered []string
 
 	switch req.Action {
 	case "add", "import":
 		if req.Action == "import" && req.Replace {
-			nextRaw = make([]string, 0, len(inputs))
-			for _, p := range inputs {
-				nextRaw = append(nextRaw, p.String())
-			}
+			nextPrefixes = slices.Clone(inputs)
 		} else {
-			nextRaw = append([]string{}, source.Networks...)
+			nextPrefixes = slices.Clone(current)
 			for _, p := range inputs {
 				if cover, ok := CoveringPrefix(current, p); ok {
 					if cover == p {
@@ -173,7 +181,7 @@ func managePolicyFileWhitelist(req DirectWhitelistRequest, policyPath string, re
 					}
 					continue
 				}
-				nextRaw = append(nextRaw, p.String())
+				nextPrefixes = append(nextPrefixes, p)
 			}
 		}
 	case "remove":
@@ -187,20 +195,20 @@ func managePolicyFileWhitelist(req DirectWhitelistRequest, policyPath string, re
 			}
 			toRemove[p] = true
 		}
-		nextRaw = make([]string, 0, len(current))
+		nextPrefixes = make([]netip.Prefix, 0, len(current))
 		for _, p := range current {
 			if !toRemove[p] {
-				nextRaw = append(nextRaw, p.String())
+				nextPrefixes = append(nextPrefixes, p)
 			}
 		}
-		if len(nextRaw) == 0 {
+		if len(nextPrefixes) == 0 {
 			return DirectWhitelistResult{}, fmt.Errorf("cannot remove all direct networks from policy")
 		}
 	default:
 		return DirectWhitelistResult{}, fmt.Errorf("unknown whitelist action %q", req.Action)
 	}
 
-	next, err := Parse(nextRaw)
+	next, err := NormalizePrefixes(nextPrefixes)
 	if err != nil {
 		return DirectWhitelistResult{}, err
 	}
@@ -247,7 +255,10 @@ func managePolicyFileWhitelist(req DirectWhitelistRequest, policyPath string, re
 		if err != nil {
 			// Restore previous policy.json so disk state stays consistent with kernel state.
 			if rbErr := system.WriteAtomic(policyPath, oldBytes, mode); rbErr != nil {
-				return DirectWhitelistResult{}, fmt.Errorf("reload failed (%v); policy rollback also failed: %w", err, rbErr)
+				return DirectWhitelistResult{}, errors.Join(
+					fmt.Errorf("reload failed: %w", err),
+					fmt.Errorf("policy rollback failed: %w", rbErr),
+				)
 			}
 			return DirectWhitelistResult{}, fmt.Errorf("reload failed (policy.json restored): %w", err)
 		}

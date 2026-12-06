@@ -23,7 +23,23 @@ func Parse(values []string) ([]netip.Prefix, error) {
 		}
 		prefixes = append(prefixes, prefix)
 	}
-	result := collapse(prefixes)
+	return NormalizePrefixes(prefixes)
+}
+
+// NormalizePrefixes validates, sorts, and collapses parsed prefixes into canonical form,
+// rejecting /0 whole-family allowances and sets exceeding MaxSourcePrefixes after collapse.
+func NormalizePrefixes(prefixes []netip.Prefix) ([]netip.Prefix, error) {
+	cloned := make([]netip.Prefix, 0, len(prefixes))
+	for _, prefix := range prefixes {
+		if !prefix.IsValid() || prefix != prefix.Masked() || prefix.Bits() == 0 {
+			return nil, fmt.Errorf("invalid or unrestricted CIDR %q", prefix.String())
+		}
+		cloned = append(cloned, prefix)
+	}
+	result := collapse(cloned)
+	if len(result) > MaxSourcePrefixes {
+		return nil, fmt.Errorf("too many CIDRs: %d", len(result))
+	}
 	if len(result) > 0 && (result[0].Bits() == 0 || result[len(result)-1].Bits() == 0) {
 		return nil, fmt.Errorf("CIDR set would allow a whole address family")
 	}

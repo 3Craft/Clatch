@@ -55,22 +55,49 @@ func ExplainFor(addr netip.Addr, entries RuleSet, opts ExplainOptions) Verdict {
 		return verdict
 	}
 	if addr.Is6() {
-		verdict.Decision = "deny_ipv6"
-		verdict.Explanation = "Public IPv6 egress is disabled by Clatch policy; direct IPv6 traffic is dropped."
-		return verdict
+		if opts.Enforcement == EnforcementMacOSPF {
+			verdict.Decision = "deny_ipv6"
+			verdict.Explanation = "Public IPv6 egress is disabled by Clatch PF policy; direct IPv6 traffic is dropped."
+			return verdict
+		}
+		// Match bpf/guard.bpf.c: when public_ipv6 is disabled, only ULA (fc00::/7)
+		// and link-local (fe80::/10) destinations can match approved IPv6 LPM entries.
+		if !addr.IsPrivate() && !addr.IsLinkLocalUnicast() {
+			verdict.Decision = "deny_ipv6"
+			verdict.Explanation = "Public IPv6 egress is disabled by Clatch policy; direct IPv6 traffic is dropped."
+			return verdict
+		}
+		best, bestMask, matched := matchLongestPrefix(addr, entries, func(p netip.Prefix, _ uint32) bool {
+			return p.Addr().Is6()
+		})
+		if !matched {
+			verdict.Decision = "deny_ipv6"
+			verdict.Explanation = fmt.Sprintf("%s is local IPv6 (ULA/link-local) but does not match any approved IPv6 prefix; direct IPv6 traffic is dropped.", addr)
+			return verdict
+		}
+		return buildMatchedVerdict(addr, best, bestMask, opts)
 	}
-	var best netip.Prefix
-	var bestMask uint32
-	matched := false
-	for prefix, flags := range entries {
-		if !prefix.IsValid() || !prefix.Addr().Is4() || !prefix.Contains(addr) {
-			continue
+
+	var (
+		best     netip.Prefix
+		bestMask uint32
+		matched  bool
+	)
+	if opts.Enforcement == EnforcementMacOSPF {
+		// PF evaluates <clatch_lan4> quick rules (including block_lan_dns) before
+		// <clatch_direct4>, regardless of prefix length inside the direct table.
+		best, bestMask, matched = matchLongestPrefix(addr, entries, func(p netip.Prefix, flags uint32) bool {
+			return p.Addr().Is4() && flags&FlagLAN != 0
+		})
+		if !matched {
+			best, bestMask, matched = matchLongestPrefix(addr, entries, func(p netip.Prefix, _ uint32) bool {
+				return p.Addr().Is4()
+			})
 		}
-		if !matched || prefix.Bits() > best.Bits() {
-			best = prefix
-			bestMask = flags
-			matched = true
-		}
+	} else {
+		best, bestMask, matched = matchLongestPrefix(addr, entries, func(p netip.Prefix, _ uint32) bool {
+			return p.Addr().Is4()
+		})
 	}
 	if !matched {
 		verdict.Decision = "deny_egress"
@@ -84,10 +111,34 @@ func ExplainFor(addr netip.Addr, entries RuleSet, opts ExplainOptions) Verdict {
 		)
 		return verdict
 	}
-	verdict.MatchedPrefix = best.String()
-	verdict.FlagMask = bestMask
-	verdict.Flags = FlagNames(bestMask)
-	verdict.AllowedDirect = bestMask&FlagDirect != 0
+	return buildMatchedVerdict(addr, best, bestMask, opts)
+}
+
+func matchLongestPrefix(addr netip.Addr, entries RuleSet, accept func(netip.Prefix, uint32) bool) (netip.Prefix, uint32, bool) {
+	var best netip.Prefix
+	var bestMask uint32
+	matched := false
+	for prefix, flags := range entries {
+		if !prefix.IsValid() || !accept(prefix, flags) || !prefix.Contains(addr) {
+			continue
+		}
+		if !matched || prefix.Bits() > best.Bits() {
+			best = prefix
+			bestMask = flags
+			matched = true
+		}
+	}
+	return best, bestMask, matched
+}
+
+func buildMatchedVerdict(addr netip.Addr, best netip.Prefix, bestMask uint32, opts ExplainOptions) Verdict {
+	verdict := Verdict{
+		Address:       addr.String(),
+		MatchedPrefix: best.String(),
+		FlagMask:      bestMask,
+		Flags:         FlagNames(bestMask),
+		AllowedDirect: bestMask&FlagDirect != 0,
+	}
 
 	switch {
 	case bestMask&FlagLocal != 0:

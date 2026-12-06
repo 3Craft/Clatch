@@ -62,6 +62,7 @@ func ExtractMihomoNodes(path string) (MihomoExtractResult, error) {
 	}
 
 	seenIP := map[netip.Addr]bool{}
+	var proxyPrefixes []netip.Prefix
 	seenDomain := map[string]bool{}
 	collectServer := func(raw string) {
 		host := strings.TrimSpace(raw)
@@ -70,9 +71,9 @@ func ExtractMihomoNodes(path string) (MihomoExtractResult, error) {
 		}
 		if addr, err := netip.ParseAddr(host); err == nil {
 			addr = addr.Unmap()
-			if addr.Is4() && !seenIP[addr] && !fakeIPPool.Contains(addr) {
+			if addr.Is4() && !seenIP[addr] && !FakeIPPool.Contains(addr) {
 				seenIP[addr] = true
-				res.ProxyIPv4s = append(res.ProxyIPv4s, netip.PrefixFrom(addr, 32).String())
+				proxyPrefixes = append(proxyPrefixes, netip.PrefixFrom(addr, 32))
 			}
 			return
 		}
@@ -117,20 +118,21 @@ func ExtractMihomoNodes(path string) (MihomoExtractResult, error) {
 	}
 
 	slices.Sort(res.ProviderFiles)
-	slices.Sort(res.ProxyIPv4s)
+	slices.SortFunc(proxyPrefixes, comparePrefix)
+	res.ProxyIPv4s = Strings(proxyPrefixes)
 	slices.Sort(res.ProxyDomains)
 
 	// Extract plain IPv4 DNS nameservers (helpful as fallback resolvers to bypass Fake-IP).
 	seenNS := map[string]bool{}
 	for _, rawNS := range append(doc.DNS.DefaultNS, doc.DNS.Nameserver...) {
 		ns := strings.TrimSpace(rawNS)
-		if addr, err := netip.ParseAddr(ns); err == nil && addr.Is4() && !fakeIPPool.Contains(addr) {
+		if addr, err := netip.ParseAddr(ns); err == nil && addr.Is4() && !FakeIPPool.Contains(addr) {
 			ep := netip.AddrPortFrom(addr, 53).String()
 			if !seenNS[ep] {
 				seenNS[ep] = true
 				res.Nameservers = append(res.Nameservers, ep)
 			}
-		} else if ap, err := netip.ParseAddrPort(ns); err == nil && ap.Addr().Is4() && !fakeIPPool.Contains(ap.Addr()) {
+		} else if ap, err := netip.ParseAddrPort(ns); err == nil && ap.Addr().Is4() && !FakeIPPool.Contains(ap.Addr()) {
 			ep := ap.String()
 			if !seenNS[ep] {
 				seenNS[ep] = true
@@ -156,19 +158,17 @@ func ExtractMihomoNodes(path string) (MihomoExtractResult, error) {
 		tunCandidates = append(tunCandidates, trimmed)
 	}
 	if len(tunCandidates) > 0 {
-		seenCIDR := map[string]bool{}
+		var tunPrefixes []netip.Prefix
 		for _, raw := range tunCandidates {
 			p, err := netip.ParsePrefix(raw)
 			if err != nil || !p.Addr().Is4() || p.Bits() == 0 {
 				continue
 			}
-			masked := p.Masked().String()
-			if !seenCIDR[masked] {
-				seenCIDR[masked] = true
-				res.TUNMatchCIDRs = append(res.TUNMatchCIDRs, masked)
-			}
+			tunPrefixes = append(tunPrefixes, p.Masked())
 		}
-		slices.Sort(res.TUNMatchCIDRs)
+		slices.SortFunc(tunPrefixes, comparePrefix)
+		tunPrefixes = slices.Compact(tunPrefixes)
+		res.TUNMatchCIDRs = Strings(tunPrefixes)
 	}
 	return res, nil
 }
@@ -211,7 +211,7 @@ func ResolveDomainsIPv4(ctx context.Context, domains []string, dnsServer string)
 			if !addr.Is4() {
 				continue
 			}
-			if fakeIPPool.Contains(addr) {
+			if FakeIPPool.Contains(addr) {
 				sawFakeIP = true
 				continue
 			}
@@ -226,7 +226,7 @@ func ResolveDomainsIPv4(ctx context.Context, domains []string, dnsServer string)
 		}
 		if !foundReal {
 			if sawFakeIP {
-				unresolved[domain] = "resolved to Fake-IP (198.18.0.0/15); pass --dns 223.5.5.5 to query real A records"
+				unresolved[domain] = fmt.Sprintf("resolved to Fake-IP (%s); pass --dns 223.5.5.5 to query real A records", FakeIPPool)
 			} else {
 				unresolved[domain] = "no usable IPv4 A records found"
 			}

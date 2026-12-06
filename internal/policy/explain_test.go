@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"encoding/json"
 	"net/netip"
 	"strings"
 	"testing"
@@ -99,5 +100,105 @@ func TestExplainForMacOSAndConfigValidationInvariants(t *testing.T) {
 	}
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("expected Config.Validate to reject unrestricted /0 probe route")
+	}
+}
+
+func TestExplainMacOSLANPrecedenceAndLinuxLocalIPv6(t *testing.T) {
+	// On macOS PF, <clatch_lan4> (including block_lan_dns) is evaluated before <clatch_direct4>,
+	// even when policy.json contains a more-specific /32 inside LAN.
+	direct, err := Parse([]string{"192.168.1.50/32", "198.51.100.0/24"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lan, err := Parse([]string{"192.168.1.0/24"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := BuildDirectAndLANEntries(direct, lan, true)
+	v := ExplainFor(netip.MustParseAddr("192.168.1.50"), entries, ExplainOptions{
+		Enforcement: EnforcementMacOSPF,
+		BlockLANDNS: true,
+	})
+	if v.Decision != "allow_lan" || v.MatchedPrefix != "192.168.1.0/24" || !strings.Contains(v.Explanation, "block_lan_dns") {
+		t.Fatalf("macOS LAN precedence mismatch: %+v", v)
+	}
+
+	// On Linux dual-layer, ULA (fc00::/7) and link-local (fe80::/10) match approved IPv6 LPM entries.
+	linuxEntries := RuleSet{
+		netip.MustParsePrefix("fc00::/7"): FlagDirect | FlagLAN,
+	}
+	ula := Explain(netip.MustParseAddr("fd12:3456::1"), linuxEntries)
+	if ula.Decision != "allow_lan" || !ula.AllowedDirect || ula.MatchedPrefix != "fc00::/7" {
+		t.Fatalf("Linux ULA should match approved IPv6 LAN entry, got: %+v", ula)
+	}
+	unmatchedLL := Explain(netip.MustParseAddr("fe80::1"), linuxEntries)
+	if unmatchedLL.Decision != "deny_ipv6" || unmatchedLL.AllowedDirect {
+		t.Fatalf("unapproved link-local IPv6 should be denied, got: %+v", unmatchedLL)
+	}
+	macULA := ExplainFor(netip.MustParseAddr("fd12:3456::1"), linuxEntries, ExplainOptions{
+		Enforcement: EnforcementMacOSPF,
+	})
+	if macULA.Decision != "deny_ipv6" || macULA.AllowedDirect {
+		t.Fatalf("macOS PF must deny IPv6 regardless of IPv6 entries, got: %+v", macULA)
+	}
+}
+
+func TestConfigAndSourceOmitEmptyAndPrimitives(t *testing.T) {
+	cfg := Config{
+		Interface:      "eth0",
+		DiagnosticUID:  999,
+		Pins:           "/sys/fs/bpf/clatch",
+		ApprovedPolicy: "/etc/clatch/approved-policy.json",
+		LAN:            []string{"192.168.1.0/24"},
+		Local:          []string{"192.168.1.1/32"},
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	rawCfg, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{`"rules_file"`, `"proxy"`, `"lan_icmp_diagnostic"`, `"probe_routes"`} {
+		if strings.Contains(string(rawCfg), forbidden) {
+			t.Fatalf("Config JSON should omit empty field %s: %s", forbidden, string(rawCfg))
+		}
+	}
+	rawSrc, err := json.Marshal(Source{Schema: 1, Networks: []string{"1.1.1.0/24"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawSrc), `"metadata"`) {
+		t.Fatalf("Source JSON should omit nil metadata: %s", string(rawSrc))
+	}
+	var decoded map[string]any
+	if err := DecodeStrictJSON([]byte(`{"schema":1,"networks":["1.1.1.0/24"]}`), &decoded, true); err != nil {
+		t.Fatalf("DecodeStrictJSON valid failed: %v", err)
+	}
+	if err := DecodeStrictJSON([]byte(`{"a":1}{"b":2}`), &decoded, true); err == nil {
+		t.Fatal("DecodeStrictJSON must reject trailing JSON data")
+	}
+
+	// Verify NormalizePrefixes collapses adjacent prefixes and rejects /0 coverage.
+	collapsed, err := NormalizePrefixes([]netip.Prefix{
+		netip.MustParsePrefix("10.0.0.0/25"),
+		netip.MustParsePrefix("10.0.0.128/25"),
+	})
+	if err != nil || len(collapsed) != 1 || collapsed[0].String() != "10.0.0.0/24" {
+		t.Fatalf("unexpected NormalizePrefixes result: %v err=%v", collapsed, err)
+	}
+	if _, err := NormalizePrefixes([]netip.Prefix{
+		netip.MustParsePrefix("0.0.0.0/1"),
+		netip.MustParsePrefix("128.0.0.0/1"),
+	}); err == nil {
+		t.Fatal("NormalizePrefixes must reject whole-family /0 collapse")
+	}
+
+	lan := []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24")}
+	if UsableSubnetHost(lan, netip.MustParseAddr("192.168.1.0")) || UsableSubnetHost(lan, netip.MustParseAddr("192.168.1.255")) {
+		t.Fatal("UsableSubnetHost must reject network and broadcast addresses")
+	}
+	if !UsableSubnetHost(lan, netip.MustParseAddr("192.168.1.10")) {
+		t.Fatal("UsableSubnetHost must accept host address")
 	}
 }

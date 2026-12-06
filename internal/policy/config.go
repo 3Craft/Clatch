@@ -50,15 +50,14 @@ type Config struct {
 	NativeTUN      bool         `json:"native_tun"`
 	Pins           string       `json:"pins"`
 	ApprovedPolicy string       `json:"policy"`
-	RulesFile      string       `json:"rules_file"`
-	Libexec        string       `json:"libexec"`
-	NativeConfDir  string       `json:"native_confdir"`
-	NativeService  string       `json:"native_service"`
+	RulesFile      string       `json:"rules_file,omitempty"`
+	NativeConfDir  string       `json:"native_confdir,omitempty"`
+	NativeService  string       `json:"native_service,omitempty"`
 	LAN            []string     `json:"lan"`
 	Local          []string     `json:"local"`
-	Diagnostic     *Diagnostic  `json:"lan_icmp_diagnostic"`
-	Proxy          *Proxy       `json:"proxy"`
-	ProbeRoutes    []ProbeRoute `json:"probe_routes"`
+	Diagnostic     *Diagnostic  `json:"lan_icmp_diagnostic,omitempty"`
+	Proxy          *Proxy       `json:"proxy,omitempty"`
+	ProbeRoutes    []ProbeRoute `json:"probe_routes,omitempty"`
 
 	LANPrefixes   []netip.Prefix `json:"-"`
 	LocalPrefixes []netip.Prefix `json:"-"`
@@ -77,8 +76,13 @@ func ValidInterface(name string) bool {
 	return interfaceName.MatchString(name) && name != "." && name != ".." && name != "lo"
 }
 
-func filePath(path string) bool {
+// CanonicalFilePath reports whether path is an absolute, already-clean non-root file path.
+func CanonicalFilePath(path string) bool {
 	return filepath.IsAbs(path) && filepath.Clean(path) == path && path != "/"
+}
+
+func filePath(path string) bool {
+	return CanonicalFilePath(path)
 }
 
 func (c *Config) Validate() error {
@@ -139,7 +143,7 @@ func (c *Config) Validate() error {
 		destination, destErr := ipv4Host(c.Diagnostic.Destination)
 		if sourceErr != nil || destErr != nil || !Match(c.LANPrefixes, source) ||
 			Match(c.LANPrefixes, destination) || Match(c.LocalPrefixes, source) ||
-			!usableLANHost(c.LANPrefixes, source.Addr()) {
+			!UsableSubnetHost(c.LANPrefixes, source.Addr()) {
 			return fmt.Errorf("diagnostic pair must use a LAN client and a distinct off-LAN destination")
 		}
 	}
@@ -163,7 +167,9 @@ func ipv4Host(value string) (netip.Prefix, error) {
 	return prefix, nil
 }
 
-func usableLANHost(prefixes []netip.Prefix, addr netip.Addr) bool {
+// UsableSubnetHost reports whether addr is a usable host address inside at least one
+// prefix (excluding network and broadcast addresses for IPv4 prefixes shorter than /31).
+func UsableSubnetHost(prefixes []netip.Prefix, addr netip.Addr) bool {
 	for _, prefix := range prefixes {
 		if prefix.Contains(addr) {
 			if prefix.Bits() >= 31 {
@@ -305,21 +311,35 @@ func (c Config) Entries(approved Approved) RuleSet {
 	return entries
 }
 
-func readJSON(path string, dest any, strict bool) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
+// DecodeStrictJSON decodes a single JSON document using UseNumber, optional
+// DisallowUnknownFields, and rejects trailing non-whitespace data.
+func DecodeStrictJSON(data []byte, dest any, strict bool) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
 	if strict {
 		decoder.DisallowUnknownFields()
 	}
 	if err := decoder.Decode(dest); err != nil {
-		return fmt.Errorf("%s: %w", path, err)
+		return err
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
-		return fmt.Errorf("%s: trailing JSON data", path)
+		return fmt.Errorf("trailing JSON data")
 	}
 	return nil
+}
+
+// ReadJSONFile reads and decodes a single JSON document from path.
+func ReadJSONFile(path string, dest any, strict bool) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if err := DecodeStrictJSON(data, dest, strict); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return nil
+}
+
+func readJSON(path string, dest any, strict bool) error {
+	return ReadJSONFile(path, dest, strict)
 }
