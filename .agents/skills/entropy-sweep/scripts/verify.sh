@@ -63,10 +63,15 @@ if [ "$QUICK" -eq 0 ]; then
 fi
 
 if [ "$QUICK" -eq 0 ]; then
-  step "3. Darwin cross-check vet & build"
+  step "3. Cross-platform vet & build (Darwin, FreeBSD, Windows)"
   GOOS=darwin GOARCH=arm64 go vet ./...
+  GOOS=darwin GOARCH=amd64 go vet ./...
   GOOS=darwin GOARCH=arm64 go build -o /dev/null ./cmd/clatch
   GOOS=darwin GOARCH=amd64 go build -o /dev/null ./cmd/clatch
+  GOOS=freebsd GOARCH=amd64 go vet ./...
+  GOOS=freebsd GOARCH=amd64 go build -o /dev/null ./cmd/clatch
+  GOOS=windows GOARCH=amd64 go vet ./...
+  GOOS=windows GOARCH=amd64 go build -o /dev/null ./cmd/clatch
 
   step "4. Linux cross-build check"
   BPF_OBJ="internal/guard/gateway_bpfel.o"

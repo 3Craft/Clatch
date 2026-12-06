@@ -13,7 +13,16 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version-file: go.mod
+
+      - name: Check Go formatting
+        run: |
+          unformatted="$(gofmt -l cmd internal)"
+          if [ -n "$unformatted" ]; then
+            echo "Unformatted Go files:"
+            echo "$unformatted"
+            exit 1
+          fi
 
       - name: Run Go vet (Linux multi-arch)
         run: |
@@ -25,7 +34,7 @@ jobs:
       - name: Run unit tests (Linux)
         run: go test -race -v ./...
 
-      - name: Cross-check macOS and other platform builds
+      - name: Cross-check macOS, FreeBSD, and non-Unix builds
         run: |
           GOOS=darwin GOARCH=arm64 go vet ./...
           GOOS=darwin GOARCH=amd64 go vet ./...
@@ -33,6 +42,8 @@ jobs:
           GOOS=darwin GOARCH=amd64 go build -o /dev/null ./cmd/clatch
           GOOS=freebsd GOARCH=amd64 go vet ./...
           GOOS=freebsd GOARCH=amd64 go build -o /dev/null ./cmd/clatch
+          GOOS=windows GOARCH=amd64 go vet ./...
+          GOOS=windows GOARCH=amd64 go build -o /dev/null ./cmd/clatch
 
       - name: Check OpenWrt shell scripts syntax
         run: |
@@ -44,10 +55,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang libbpf-dev linux-libc-dev
 
-      - name: Build static Linux & OpenWrt binaries (amd64, arm64, armv7, riscv64)
+      - name: Build static Linux/OpenWrt & macOS binaries and verify embedded_bpf
         run: |
-          make -j4 VERSION=ci COMMIT="${GITHUB_SHA::7}"
-          ./dist/clatch-linux-amd64 version --json | python3 -m json.tool > /dev/null
+          make -j4 release-binaries VERSION=ci COMMIT="${GITHUB_SHA::7}"
+          go vet -tags embedded_bpf ./...
+          go test -race -tags embedded_bpf ./internal/guard/...
+          ./dist/clatch-linux-amd64 version --json | python3 -c 'import json, sys; d = json.load(sys.stdin); assert d.get("embedded_bpf") is True, d'
           ./dist/clatch-linux-amd64 help --json | python3 -m json.tool > /dev/null
           ./dist/clatch-linux-amd64 schema --list --json | python3 -m json.tool > /dev/null
 
@@ -58,9 +71,14 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.26"
+          go-version-file: go.mod
 
-      - name: Run Go vet & unit tests (macOS)
+      - name: Run Go vet, unit tests, and macOS binary smoke checks
         run: |
           go vet ./...
           go test -race -v ./...
+          make macos-all VERSION=ci COMMIT="${GITHUB_SHA::7}"
+          BIN="./dist/clatch-darwin-$(go env GOARCH)"
+          "$BIN" version --json | python3 -m json.tool > /dev/null
+          "$BIN" help --json | python3 -m json.tool > /dev/null
+          "$BIN" schema --list --json | python3 -m json.tool > /dev/null
