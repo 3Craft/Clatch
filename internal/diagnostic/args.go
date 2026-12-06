@@ -3,17 +3,18 @@ package diagnostic
 import (
 	"fmt"
 	"os"
-	"regexp"
 	"strings"
+
+	"clatch-gateway/internal/policy"
 )
 
-var physicalInterface = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,14}$`)
+var statPath = os.Stat
 
 func diagnosticArgs(kind, iface string, args []string) ([]string, string, error) {
 	families := "AF_INET AF_INET6 AF_UNIX"
 	switch kind {
 	case "ping":
-		if !physicalInterface.MatchString(iface) || iface == "lo" {
+		if !policy.ValidInterface(iface) {
 			return nil, "", fmt.Errorf("invalid physical interface for IPv4 ping")
 		}
 		for _, arg := range args {
@@ -27,7 +28,7 @@ func diagnosticArgs(kind, iface string, args []string) ([]string, string, error)
 		return append([]string{"/usr/bin/ping", "-4", "-I", iface}, args...), families + " AF_NETLINK", nil
 	case "traceroute":
 		bin := "/usr/bin/traceroute.db"
-		if _, err := os.Stat(bin); err != nil {
+		if _, err := statPath(bin); err != nil {
 			bin = "/usr/bin/traceroute"
 		}
 		command := []string{bin}

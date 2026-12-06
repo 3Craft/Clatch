@@ -86,10 +86,12 @@ func inspectCoreConfig(backend *policy.Proxy) (uint16, error) {
 	if !protocols["tcp"] || !protocols["udp"] {
 		return 0, fmt.Errorf("core requires transparent TCP and UDP inbounds")
 	}
-	if backend.Kind == "xray-core" {
+	// Both xray-core and v2ray-core require sockopt.mark=128 on network outbounds
+	// so outbound proxy connections bypass TPROXY interception without looping.
+	if backend.Kind == "xray-core" || backend.Kind == "v2ray-core" {
 		for _, outbound := range config.Outbounds {
 			if outbound.Protocol != "blackhole" && outbound.Protocol != "loopback" && outbound.Stream.Socket.Mark != 128 {
-				return 0, fmt.Errorf("Xray network outbounds must set sockopt.mark=128")
+				return 0, fmt.Errorf("%s network outbounds must set sockopt.mark=128", backend.Kind)
 			}
 		}
 	}

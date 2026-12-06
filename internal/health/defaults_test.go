@@ -2,9 +2,11 @@ package health
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -49,6 +51,12 @@ func TestReadDefaultsCustomProbes(t *testing.T) {
 	})
 	if err == nil || len(report.DNS) != 4 {
 		t.Fatalf("expected 4 DNS checks (2 probes x udp/tcp), got %d (err=%v)", len(report.DNS), err)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Check must preserve underlying context.Canceled error chain, got: %v", err)
+	}
+	if domains := ProbeADomainsForConfig(cfgPath, []string{"fallback.test."}); !slices.Equal(domains, []string{"example.org."}) {
+		t.Fatalf("ProbeADomainsForConfig = %v, want [example.org.]", domains)
 	}
 	if report.DNS[0].TypeName != "A" || report.DNS[2].TypeName != "AAAA" {
 		t.Fatalf("missing human-readable type_name in DNS checks: %+v", report.DNS)

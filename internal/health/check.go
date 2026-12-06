@@ -86,14 +86,14 @@ func Check(ctx context.Context, request Request) (Report, error) {
 	}
 	report := Report{Time: time.Now().UTC(), ConfigPath: request.ConfigPath,
 		Resolver: request.Resolver, ExpectedExits: request.Exits}
-	var firstError string
+	var firstErr error
 	var tunExpectation *TUNProbeExpectation
 	if request.Marks && request.PrepareTUN != nil {
 		var err error
 		tunExpectation, err = request.PrepareTUN(request.ConfigPath)
 		if err != nil {
 			report.ConntrackError = err.Error()
-			firstError = "prepare conntrack check: " + report.ConntrackError
+			firstErr = fmt.Errorf("prepare conntrack check: %w", err)
 			request.Marks = false
 		}
 	}
@@ -125,48 +125,67 @@ func Check(ctx context.Context, request Request) (Report, error) {
 	}{{request.DirectURL, "direct", 0}, {request.ProxyURL, "proxy", 64}}
 	report.HTTP = make([]httpCheck, len(probes))
 	const missingDNS = "no DNS endpoint configured; set dns in health.json or pass --dns"
+	dnsErrs := make([]error, len(report.DNS))
+	httpErrs := make([]error, len(report.HTTP))
 	var group sync.WaitGroup
 	for i := range report.DNS {
 		check := &report.DNS[i]
 		if !request.Resolver.IsValid() {
 			check.State, check.Error = "skipped", missingDNS
+			dnsErrs[i] = errors.New(missingDNS)
 			continue
 		}
+		idx := i
 		group.Go(func() {
 			answers, err := DNS(ctx, request.Resolver, check.Transport+"4", check.Domain, dnsmessage.Type(check.Kind), check.ExpectedEmpty)
 			check.Answers = answers
 			check.State, check.Error = checkResult(err)
+			dnsErrs[idx] = err
 		})
 	}
 	for i, probe := range probes {
 		switch {
 		case !request.Resolver.IsValid() && !request.UseSystemDNS:
 			report.HTTP[i] = httpCheck{Role: probe.role, State: "skipped", Error: missingDNS}
+			httpErrs[i] = errors.New(missingDNS)
 		case probe.role == "proxy" && len(request.Exits) == 0 && !request.UseSystemDNS:
-			report.HTTP[i] = httpCheck{Role: probe.role, State: "skipped",
-				Error: "no expected proxy exit configured; set expected_exits in health.json or pass --expected-exit"}
+			const missingExit = "no expected proxy exit configured; set expected_exits in health.json or pass --expected-exit"
+			report.HTTP[i] = httpCheck{Role: probe.role, State: "skipped", Error: missingExit}
+			httpErrs[i] = errors.New(missingExit)
 		default:
+			idx := i
+			p := probe
 			group.Go(func() {
-				result, err := inspectHTTP(ctx, request, probe.url, probe.role, probe.mark, tunExpectation)
+				result, err := inspectHTTP(ctx, request, p.url, p.role, p.mark, tunExpectation)
 				result.State, result.Error = checkResult(err)
-				report.HTTP[i] = result
+				report.HTTP[idx] = result
+				httpErrs[idx] = err
 			})
 		}
 	}
 	group.Wait()
-	for _, check := range report.DNS {
-		if firstError == "" && check.Error != "" {
-			firstError = fmt.Sprintf("DNS %s %s over %s: %s", check.Domain, dnsmessage.Type(check.Kind), check.Transport, check.Error)
+	for i, check := range report.DNS {
+		if firstErr == nil && check.Error != "" {
+			if dnsErrs[i] != nil {
+				firstErr = fmt.Errorf("DNS %s %s over %s: %w", check.Domain, dnsmessage.Type(check.Kind), check.Transport, dnsErrs[i])
+			} else {
+				firstErr = fmt.Errorf("DNS %s %s over %s: %s", check.Domain, dnsmessage.Type(check.Kind), check.Transport, check.Error)
+			}
 		}
 	}
-	for _, check := range report.HTTP {
-		if firstError == "" && check.Error != "" {
-			firstError = fmt.Sprintf("%s application probe: %s", check.Role, check.Error)
+	for i, check := range report.HTTP {
+		if firstErr == nil && check.Error != "" {
+			if httpErrs[i] != nil {
+				firstErr = fmt.Errorf("%s application probe: %w", check.Role, httpErrs[i])
+			} else {
+				firstErr = fmt.Errorf("%s application probe: %s", check.Role, check.Error)
+			}
 		}
 	}
-	report.Error, report.Passed = firstError, firstError == ""
-	if !report.Passed {
-		return report, errors.New(firstError)
+	report.Passed = firstErr == nil
+	if firstErr != nil {
+		report.Error = firstErr.Error()
+		return report, firstErr
 	}
 	return report, nil
 }

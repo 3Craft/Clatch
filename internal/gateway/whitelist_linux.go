@@ -6,12 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"clatch-gateway/internal/health"
 	"clatch-gateway/internal/native"
 	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/system"
@@ -81,16 +81,9 @@ func checkWhitelistOptions(config policy.Config, request *WhitelistRequest) erro
 		request.DNS = nativeDNS
 		return nil
 	}
-	endpoint, err := netip.ParseAddrPort(request.DNS)
+	endpoint, err := health.ParseResolver(request.DNS)
 	if err != nil {
-		address, addrErr := netip.ParseAddr(request.DNS)
-		if addrErr != nil {
-			return fmt.Errorf("whitelist DNS server must be an IPv4 address or address:port")
-		}
-		endpoint = netip.AddrPortFrom(address, 53)
-	}
-	if !endpoint.Addr().Is4() || endpoint.Port() == 0 {
-		return fmt.Errorf("whitelist DNS server must be an IPv4 address or address:port")
+		return fmt.Errorf("whitelist DNS server must be an IPv4 address or address:port: %w", err)
 	}
 	request.DNS = endpoint.String()
 	return nil
@@ -289,7 +282,8 @@ func finishNativeUpdate(config, dir, dns string) error {
 				return fmt.Errorf("native policy stage is missing")
 			}
 			if dns != nativeDNS {
-				if err := verifyDNSAt(gate.Config.NativeService, dns, []string{"www.baidu.com.", "ip.fm."}); err != nil {
+				domains := health.ProbeADomainsForConfig(config, []string{"www.baidu.com.", "ip.fm."})
+				if err := verifyDNSAt(gate.Config.NativeService, dns, domains); err != nil {
 					return err
 				}
 			}

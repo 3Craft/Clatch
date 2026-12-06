@@ -5,6 +5,7 @@ package diagnostic
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"clatch-gateway/internal/policy"
+	"clatch-gateway/internal/system"
 )
 
 func Run(kind, configPath string, args []string) (int, error) {
@@ -64,7 +66,8 @@ func Run(kind, configPath string, args []string) (int, error) {
 	go func() { result <- command.Wait() }()
 	select {
 	case err := <-result:
-		if exited, ok := err.(*exec.ExitError); ok {
+		var exited *exec.ExitError
+		if errors.As(err, &exited) {
 			status := exited.Sys().(syscall.WaitStatus)
 			if status.Signaled() {
 				return 128 + int(status.Signal()), nil
@@ -83,5 +86,5 @@ func Run(kind, configPath string, args []string) (int, error) {
 func stop(unit string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	_ = exec.CommandContext(ctx, "/usr/bin/systemctl", "stop", unit).Run()
+	_, _ = system.CommandContext(ctx, "", "/usr/bin/systemctl", "stop", unit)
 }

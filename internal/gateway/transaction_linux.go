@@ -297,10 +297,8 @@ func finishPolicy(path, directory, action string) (string, error) {
 			if err := native.VerifyCapture(config, capture); err != nil {
 				return "", err
 			}
-			if err := verifyDNSAt(config.NativeService, nativeDNS, []string{"www.baidu.com.", "ip.fm."}); err != nil {
-				return "", err
-			}
-		} else if err := verifyDNS(config.Proxy); err != nil {
+		}
+		if err := checkBackendDNSForPath(config, path); err != nil {
 			return "", err
 		}
 	}
@@ -361,15 +359,17 @@ func applyTransaction(gate *Gate, target policy.Approved, shrinking bool) error 
 const nativeDNS = "127.2.0.17:53"
 
 func CheckBackendDNS(config policy.Config) error {
-	if config.IsNative() {
-		return verifyDNSAt(config.NativeService, nativeDNS, []string{"www.baidu.com.", "ip.fm."})
-	}
-	return verifyDNS(config.Proxy)
+	return checkBackendDNSForPath(config, policy.DefaultConfigPath)
 }
 
-func verifyDNS(proxy *policy.Proxy) error {
-	address := net.JoinHostPort(proxy.DNSAddress, strconv.Itoa(int(proxy.DNSPort)))
-	return verifyDNSAt(proxy.Service, address, []string{"www.baidu.com."})
+func checkBackendDNSForPath(config policy.Config, configPath string) error {
+	if config.IsNative() {
+		domains := health.ProbeADomainsForConfig(configPath, []string{"www.baidu.com.", "ip.fm."})
+		return verifyDNSAt(config.NativeService, nativeDNS, domains)
+	}
+	address := net.JoinHostPort(config.Proxy.DNSAddress, strconv.Itoa(int(config.Proxy.DNSPort)))
+	domains := health.ProbeADomainsForConfig(configPath, []string{"www.baidu.com."})
+	return verifyDNSAt(config.Proxy.Service, address, domains)
 }
 
 func verifyDNSAt(service, address string, names []string) error {
@@ -484,9 +484,9 @@ func recoverPolicy(config policy.Config, path string) error {
 func requireInactive(service string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, "systemctl", "is-active", "--quiet", service)
-	exit, stopped := command.Run().(*exec.ExitError)
-	if !stopped || exit.ExitCode() != 3 {
+	_, err := system.CommandContext(ctx, "", "systemctl", "is-active", "--quiet", service)
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 3 {
 		return fmt.Errorf("policy recovery requires a stopped proxy service")
 	}
 	return nil

@@ -59,6 +59,12 @@ func TestCommandValuesAndInspectCoreConfig(t *testing.T) {
 	if _, err := inspectCoreConfig(&policy.Proxy{Kind: "xray-core", Config: missingMark}); err == nil {
 		t.Fatal("expected Xray without sockopt.mark=128 to fail")
 	}
+	if _, err := inspectCoreConfig(&policy.Proxy{Kind: "v2ray-core", Config: missingMark}); err == nil {
+		t.Fatal("expected v2ray-core without sockopt.mark=128 to fail")
+	}
+	if port, err := inspectCoreConfig(&policy.Proxy{Kind: "v2ray-core", Config: validXray}); err != nil || port != 12345 {
+		t.Fatalf("inspectCoreConfig valid v2ray-core failed: port=%d err=%v", port, err)
+	}
 }
 
 func TestReadMihomoValidation(t *testing.T) {

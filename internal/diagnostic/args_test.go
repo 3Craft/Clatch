@@ -43,4 +43,8 @@ func TestDiagnosticArgsPingAndTraceroute(t *testing.T) {
 	if _, _, err := diagnosticArgs("mtr", "ens18", nil); err == nil {
 		t.Fatal("expected unknown diagnostic kind to fail")
 	}
+	// VLAN subinterface with dot must be accepted consistently with policy.ValidInterface.
+	if cmd, _, err := diagnosticArgs("ping", "eth0.100", []string{"1.1.1.1"}); err != nil || !slices.Contains(cmd, "eth0.100") {
+		t.Fatalf("expected VLAN interface eth0.100 to be accepted, cmd=%v err=%v", cmd, err)
+	}
 }

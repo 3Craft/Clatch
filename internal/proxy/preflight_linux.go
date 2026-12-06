@@ -28,7 +28,7 @@ func Preflight(config policy.Config, test bool) (uint16, error) {
 	}
 	command, err := system.Command("", "systemctl", "show", "--property=ExecStart", "--value", backend.Service)
 	if err != nil {
-		return 0, fmt.Errorf("could not read the configured proxy command")
+		return 0, fmt.Errorf("could not read the configured proxy command: %w", err)
 	}
 	commands := execStart.FindAllStringSubmatch(string(command), -1)
 	if len(commands) != 1 || commands[0][1] != backend.Binary {
@@ -67,7 +67,7 @@ func preflightMihomo(config policy.Config, args []string, test bool) (uint16, er
 			args = append(args, "-d", directory)
 		}
 		if _, err := system.Command("", config.Proxy.Binary, args...); err != nil {
-			return 0, fmt.Errorf("mihomo configuration test failed; inspect the proxy configuration locally")
+			return 0, fmt.Errorf("mihomo configuration test failed; inspect the proxy configuration locally: %w", err)
 		}
 	}
 	return data.TPROXYPort, nil
@@ -104,7 +104,7 @@ func preflightCore(backend *policy.Proxy, args []string, test bool) (uint16, err
 		testArgs = []string{"run", "-test", "-config", backend.Config}
 	}
 	if _, err := system.Command("", backend.Binary, testArgs...); err != nil {
-		return 0, fmt.Errorf("standalone core configuration test failed; inspect the proxy configuration locally")
+		return 0, fmt.Errorf("standalone core configuration test failed; inspect the proxy configuration locally: %w", err)
 	}
 	return port, nil
 }
@@ -113,7 +113,7 @@ func validateXrayEnvironment(service string) error {
 	for _, property := range []string{"Environment", "EnvironmentFiles", "PassEnvironment"} {
 		value, err := system.Command("", "systemctl", "show", "--property="+property, "--value", service)
 		if err != nil {
-			return fmt.Errorf("could not verify the Xray service environment")
+			return fmt.Errorf("could not verify the Xray service environment: %w", err)
 		}
 		text := strings.ToLower(strings.TrimSpace(string(value)))
 		if property != "Environment" && text != "" || strings.Contains(text, "xray_location_confdir=") ||

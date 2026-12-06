@@ -1,10 +1,8 @@
 package health
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/netip"
 	"net/url"
 	"os"
@@ -51,21 +49,11 @@ type Defaults struct {
 func ReadDefaults(config string) (Defaults, error) {
 	var defaults Defaults
 	path := filepath.Join(filepath.Dir(config), "health.json")
-	file, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return defaults, nil
-	}
-	if err != nil {
+	if err := policy.ReadJSONFile(path, &defaults, true); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return defaults, nil
+		}
 		return defaults, err
-	}
-	defer file.Close()
-	decoder := json.NewDecoder(file)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&defaults); err != nil {
-		return defaults, fmt.Errorf("%s: %w", path, err)
-	}
-	if decoder.Decode(new(any)) != io.EOF {
-		return defaults, fmt.Errorf("%s: unexpected trailing JSON", path)
 	}
 	for _, address := range defaults.ExpectedExits {
 		if !address.Is4() {
@@ -113,6 +101,29 @@ func ParseResolver(value string) (netip.AddrPort, error) {
 		return netip.AddrPort{}, fmt.Errorf("health requires an IPv4 DNS endpoint")
 	}
 	return address, nil
+}
+
+// ProbeADomainsForConfig returns the IPv4 (A record) DNS probe FQDNs configured in
+// health.json alongside configPath, falling back to fallback when none are configured.
+func ProbeADomainsForConfig(configPath string, fallback []string) []string {
+	if configPath != "" {
+		if defaults, err := ReadDefaults(configPath); err == nil && len(defaults.DNSProbes) > 0 {
+			var domains []string
+			for _, p := range defaults.DNSProbes {
+				if strings.EqualFold(p.Type, "A") && p.Domain != "" {
+					fqdn := p.Domain
+					if !strings.HasSuffix(fqdn, ".") {
+						fqdn += "."
+					}
+					domains = append(domains, fqdn)
+				}
+			}
+			if len(domains) > 0 {
+				return domains
+			}
+		}
+	}
+	return fallback
 }
 
 func LocalResolver(config policy.Config) netip.AddrPort {
