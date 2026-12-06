@@ -17,13 +17,13 @@ import (
 
 // MihomoExtractResult contains non-secret networking metadata extracted from a Mihomo / Clash Verge YAML config.
 type MihomoExtractResult struct {
-	ConfigPath     string   `json:"config_path"`
-	ProxyCount     int      `json:"proxy_count"`
-	ProviderFiles  []string `json:"provider_files,omitempty"`
-	ProxyIPv4s     []string `json:"proxy_ipv4s"`
-	ProxyDomains   []string `json:"proxy_domains"`
-	TUNMatchCIDRs  []string `json:"tun_match_cidrs,omitempty"`
-	Nameservers    []string `json:"nameservers,omitempty"`
+	ConfigPath    string   `json:"config_path"`
+	ProxyCount    int      `json:"proxy_count"`
+	ProviderFiles []string `json:"provider_files,omitempty"`
+	ProxyIPv4s    []string `json:"proxy_ipv4s"`
+	ProxyDomains  []string `json:"proxy_domains"`
+	TUNMatchCIDRs []string `json:"tun_match_cidrs,omitempty"`
+	Nameservers   []string `json:"nameservers,omitempty"`
 }
 
 // ExtractMihomoNodes parses a Mihomo / Clash Verge YAML file (and any local proxy-provider YAML files)

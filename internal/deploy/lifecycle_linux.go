@@ -36,16 +36,16 @@ type UninstallResult struct {
 }
 
 type uninstallPlan struct {
-	cfg             policy.Config
-	cfgErr          error
-	serviceUnit     string
-	dropIns         []string
-	rollbackTimers  []string
-	clatchFiles     []string
-	configFiles     []string
-	hasIfupPreUp    bool
-	hasV2RayAHook   bool
-	actions         []string
+	cfg            policy.Config
+	cfgErr         error
+	serviceUnit    string
+	dropIns        []string
+	rollbackTimers []string
+	clatchFiles    []string
+	configFiles    []string
+	hasIfupPreUp   bool
+	hasV2RayAHook  bool
+	actions        []string
 }
 
 func scanUninstallPlan(opts UninstallOptions) uninstallPlan {

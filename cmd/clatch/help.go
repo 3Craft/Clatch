@@ -574,9 +574,9 @@ var commandCatalog = []commandSpec{
 		},
 	},
 	{
-		Name:        "pf",
-		Group:       "advanced",
-		Summary:     "Render macOS PF rules, LaunchDaemon plist, or stream pflog0 denied packets",
+		Name:    "pf",
+		Group:   "advanced",
+		Summary: "Render macOS PF rules, LaunchDaemon plist, or stream pflog0 denied packets",
 		Usage: []string{
 			"clatch pf render [CONFIG] [--tun utunN] [--table-file PATH] [--main] [--json]",
 			"clatch pf launchd [CONFIG] [--binary PATH] [--interval 3s] [--sync-mihomo] [--dns IP] [--output FILE]",
