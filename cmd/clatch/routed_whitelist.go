@@ -25,10 +25,10 @@ func runDirectPolicyWhitelist(args []string, mode targetMode) (any, error) {
 	req := parsed.req
 	if req.Apply {
 		if mode == modeRouted && runtime.GOOS != "linux" {
-			return nil, unsupportedPlatformError("whitelist --apply")
+			return nil, unsupportedPlatformFor("whitelist --apply", "Linux")
 		}
 		if mode == modeMacOS && runtime.GOOS != "darwin" {
-			return nil, unsupportedPlatformError("whitelist --apply")
+			return nil, unsupportedPlatformFor("whitelist --apply", "macOS")
 		}
 	}
 	var mihomoMeta *policy.MihomoExtractResult

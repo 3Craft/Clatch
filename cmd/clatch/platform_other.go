@@ -12,11 +12,11 @@ import (
 	"clatch-gateway/internal/policy"
 )
 
-func tryRunDiagnostic(args []string, _ io.Writer) (int, bool) {
+func tryRunDiagnostic(_ []string, _, _ io.Writer) (int, bool) {
 	return 0, false
 }
 
-func runPlatformCommand(args []string) (any, error) {
+func runPlatformCommand(args []string, _, _ io.Writer) (any, error) {
 	if len(args) == 0 {
 		return nil, errUsage
 	}
@@ -34,8 +34,10 @@ func runPlatformCommand(args []string) (any, error) {
 			return runMacOSWhitelist(args[1:])
 		}
 		return nil, unsupportedPlatformError(topicFor(args))
+	case "watch":
+		return nil, unsupportedPlatformFor("watch", "macOS")
 	case "status", "health", "stats", "guard", "install", "uninstall",
-		"reload", "policy", "diagnostic", "bpf", "native", "tproxy", "managed-tun", "watch":
+		"reload", "policy", "diagnostic", "bpf", "native", "tproxy", "managed-tun":
 		return nil, unsupportedPlatformError(topicFor(args))
 	default:
 		return nil, errUsage
@@ -67,19 +69,19 @@ func explainRoutedLiveKernel(_ netip.Addr, _ policy.RoutedConfig) (policy.Verdic
 }
 
 func explainMacOSLivePF(_ netip.Addr, _ policy.MacOSConfig) (policy.Verdict, error) {
-	return policy.Verdict{}, unsupportedPlatformError("explain --live")
+	return policy.Verdict{}, unsupportedPlatformFor("explain --live", "macOS")
 }
 
 func applyRoutedLiveReload(_ string) (policy.ReloadResult, error) {
-	return policy.ReloadResult{}, unsupportedPlatformError("whitelist --apply")
+	return policy.ReloadResult{}, unsupportedPlatformFor("whitelist --apply", "Linux")
 }
 
 func applyMacOSLiveReload(_ string) (policy.ReloadResult, error) {
-	return policy.ReloadResult{}, unsupportedPlatformError("whitelist --apply")
+	return policy.ReloadResult{}, unsupportedPlatformFor("whitelist --apply", "macOS")
 }
 
-func runPFLog(_ []string) (any, error) {
-	return nil, unsupportedPlatformError("pf log")
+func runPFLog(_ []string, _, _ io.Writer) (any, error) {
+	return nil, unsupportedPlatformFor("pf log", "macOS")
 }
 
 func runHostDoctorChecks(report *doctorReport, _ string) {

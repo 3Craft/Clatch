@@ -64,11 +64,11 @@ func detectConfigFileMode(path string) targetMode {
 			_, hasUplinks := fields["uplinks"]
 			_, hasLANDevices := fields["lan_devices"]
 			_, hasIface := fields["interface"]
-			_, hasApproved := fields["approved_policy"]
-			if (hasUplinks || hasLANDevices) && !hasIface && !hasApproved {
+			_, hasPolicy := fields["policy"]
+			if (hasUplinks || hasLANDevices) && !hasIface {
 				return modeRouted
 			}
-			if hasIface || hasApproved {
+			if hasIface || hasPolicy {
 				return modeSingleArm
 			}
 		}

@@ -19,7 +19,7 @@ func main() {
 }
 
 func execute(args []string, stdout, stderr io.Writer) int {
-	if code, handled := tryRunDiagnostic(args, stderr); handled {
+	if code, handled := tryRunDiagnostic(args, stdout, stderr); handled {
 		return code
 	}
 	if len(args) >= 1 && args[0] == "__complete" {
@@ -47,7 +47,7 @@ func execute(args []string, stdout, stderr io.Writer) int {
 		writeError(stdout, stderr, topic, err, jsonRequested, false)
 		return 2
 	}
-	result, err := run(args)
+	result, err := run(args, stdout, stderr)
 	wroteStdout := false
 	switch output := result.(type) {
 	case inspection:
@@ -105,9 +105,9 @@ func writeError(stdout, stderr io.Writer, topic string, err error, jsonRequested
 	}
 }
 
-func run(args []string) (any, error) {
+func run(args []string, stdout, stderr io.Writer) (any, error) {
 	if filepath.Base(os.Args[0]) == "guardctl" {
-		return runPlatformCommand(append([]string{"bpf"}, args...))
+		return runPlatformCommand(append([]string{"bpf"}, args...), stdout, stderr)
 	}
 	if len(args) == 0 {
 		return nil, errUsage
@@ -132,8 +132,8 @@ func run(args []string) (any, error) {
 	case "nft":
 		return runNFT(args[1:])
 	case "pf":
-		return runPF(args[1:])
+		return runPF(args[1:], stdout, stderr)
 	default:
-		return runPlatformCommand(args)
+		return runPlatformCommand(args, stdout, stderr)
 	}
 }

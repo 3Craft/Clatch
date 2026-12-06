@@ -47,9 +47,13 @@ func defaultJSONOutput() bool {
 }
 
 // wantJSON inspects raw CLI arguments (before "--") plus CLATCH_FORMAT to
-// determine whether structured JSON output was requested.
+// determine whether structured JSON output was requested. When conflicting
+// --json and --format flags are passed together, JSON output is chosen
+// deterministically regardless of argument order.
 func wantJSON(args []string) bool {
 	jsonMode := defaultJSONOutput()
+	explicitJSON := false
+	explicitText := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
@@ -58,25 +62,34 @@ func wantJSON(args []string) bool {
 		switch {
 		case arg == "--json" || arg == "-json" || arg == "--json=true" || arg == "-json=true":
 			jsonMode = true
+			explicitJSON = true
 		case arg == "--json=false" || arg == "-json=false":
 			jsonMode = false
+			explicitText = true
 		case arg == "--format" || arg == "-format":
 			if i+1 < len(args) {
 				i++
 				if strings.EqualFold(args[i], "json") {
 					jsonMode = true
+					explicitJSON = true
 				} else if strings.EqualFold(args[i], "text") {
 					jsonMode = false
+					explicitText = true
 				}
 			}
 		case strings.HasPrefix(arg, "--format=") || strings.HasPrefix(arg, "-format="):
 			_, val, _ := strings.Cut(arg, "=")
 			if strings.EqualFold(val, "json") {
 				jsonMode = true
+				explicitJSON = true
 			} else if strings.EqualFold(val, "text") {
 				jsonMode = false
+				explicitText = true
 			}
 		}
+	}
+	if explicitJSON && explicitText {
+		return true
 	}
 	return jsonMode
 }
@@ -164,12 +177,12 @@ func usageError(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", errUsage, fmt.Sprintf(format, args...))
 }
 
-func unsupportedPlatformError(command string) error {
-	return fmt.Errorf("command requires Linux: %q is not supported on %s/%s: %w", command, runtime.GOOS, runtime.GOARCH, errUnsupportedPlatform)
+func unsupportedPlatformFor(command, requiredOS string) error {
+	return fmt.Errorf("command requires %s: %q is not supported on %s/%s: %w", requiredOS, command, runtime.GOOS, runtime.GOARCH, errUnsupportedPlatform)
 }
 
-func unsupportedMacOSCommandError(command string) error {
-	return fmt.Errorf("command requires macOS: %q is not supported on %s/%s: %w", command, runtime.GOOS, runtime.GOARCH, errUnsupportedPlatform)
+func unsupportedPlatformError(command string) error {
+	return unsupportedPlatformFor(command, "Linux")
 }
 
 // splitMixedFlags separates flags (supporting both --flag value and --flag=value)

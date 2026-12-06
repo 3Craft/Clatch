@@ -23,11 +23,11 @@ import (
 	"clatch-gateway/internal/policy"
 )
 
-func tryRunDiagnostic(_ []string, _ io.Writer) (int, bool) {
+func tryRunDiagnostic(_ []string, _, _ io.Writer) (int, bool) {
 	return 0, false
 }
 
-func runPlatformCommand(args []string) (any, error) {
+func runPlatformCommand(args []string, stdout, _ io.Writer) (any, error) {
 	if len(args) == 0 {
 		return nil, errUsage
 	}
@@ -47,7 +47,7 @@ func runPlatformCommand(args []string) (any, error) {
 	case "health":
 		return runMacOSHealth(args[1:])
 	case "watch":
-		return runMacOSWatch(args[1:])
+		return runMacOSWatch(args[1:], stdout)
 	case "whitelist":
 		cfgPath, explicit := extractConfigFlag(args[1:])
 		target, err := resolveGatewayTarget(cfgPath, explicit, "")
@@ -63,6 +63,8 @@ func runPlatformCommand(args []string) (any, error) {
 		return nil, unsupportedPlatformError(topicFor(args))
 	case "policy", "diagnostic", "bpf", "native", "tproxy", "managed-tun":
 		return nil, unsupportedPlatformError(topicFor(args))
+	case "recover":
+		return nil, unsupportedPlatformFor("install recover", "Linux")
 	default:
 		return nil, errUsage
 	}
@@ -264,7 +266,13 @@ func runMacOSStatus(args []string) (any, error) {
 }
 
 func runMacOSGuard(args []string) (any, error) {
-	if len(args) == 0 || args[0] != "verify" {
+	if len(args) == 0 {
+		return nil, errUsage
+	}
+	if args[0] == "prepare" || args[0] == "ensure" {
+		return nil, unsupportedPlatformFor("guard "+args[0], "Linux")
+	}
+	if args[0] != "verify" {
 		return nil, errUsage
 	}
 	options, err := readOptions("guard verify", args[1:], true)
@@ -463,6 +471,8 @@ func runMacOSInstall(args []string) (any, error) {
 		}
 		return nil, macos.RunWatchdog(options.config, nonce, trial)
 
+	case "recover":
+		return nil, unsupportedPlatformFor("install recover", "Linux")
 	default:
 		return nil, errUsage
 	}
@@ -647,7 +657,7 @@ func formatDeviceList(devs []string) string {
 	return strings.Join(devs, ", ")
 }
 
-func runMacOSWatch(args []string) (any, error) {
+func runMacOSWatch(args []string, stdout io.Writer) (any, error) {
 	var options inspectionOptions
 	var interval time.Duration
 	var once, syncMihomo bool
@@ -673,6 +683,10 @@ func runMacOSWatch(args []string) (any, error) {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	outWriter := stdout
+	if outWriter == nil {
+		outWriter = os.Stdout
+	}
 	ev, err := macos.Watch(ctx, macos.WatchOptions{
 		ConfigPath: cfgPath,
 		Interval:   interval,
@@ -680,7 +694,7 @@ func runMacOSWatch(args []string) (any, error) {
 		SyncMihomo: syncMihomo,
 		DNSServer:  dnsServer,
 		JSON:       options.json,
-		Out:        os.Stdout,
+		Out:        outWriter,
 	})
 	if err != nil {
 		return nil, err
@@ -699,7 +713,7 @@ func runMacOSWatch(args []string) (any, error) {
 	return res, nil
 }
 
-func runPFLog(args []string) (any, error) {
+func runPFLog(args []string, stdout, stderr io.Writer) (any, error) {
 	var options inspectionOptions
 	var iface string
 	var limit int
@@ -715,7 +729,16 @@ func runPFLog(args []string) (any, error) {
 	if err := options.resolveFormat(flags); err != nil {
 		return nil, err
 	}
+	if options.json {
+		return nil, usageError("pf log streams raw tcpdump output and does not support JSON mode")
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	return nil, macos.StreamPFLog(ctx, iface, limit, os.Stdout, os.Stderr)
+	if stdout == nil {
+		stdout = os.Stdout
+	}
+	if stderr == nil {
+		stderr = os.Stderr
+	}
+	return nil, macos.StreamPFLog(ctx, iface, limit, stdout, stderr)
 }

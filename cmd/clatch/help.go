@@ -822,16 +822,41 @@ func commandHelp(topic string) string {
 	return renderCommandHelp(spec)
 }
 
+var catalogValueFlags = func() map[string]bool {
+	flags := map[string]bool{
+		"config": true,
+		"format": true,
+		"nonce":  true,
+		"trial":  true,
+	}
+	for _, spec := range commandCatalog {
+		for _, f := range spec.Flags {
+			if f.Type != "" && f.Type != "bool" {
+				name := strings.TrimLeft(f.Name, "-")
+				if name != "" {
+					flags[name] = true
+				}
+			}
+		}
+	}
+	return flags
+}()
+
 func topicFor(args []string) string {
 	if filepath.Base(os.Args[0]) == "guardctl" {
 		return "bpf"
 	}
 	var words []string
-	for _, arg := range args {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		if arg == "--" {
 			break
 		}
 		if strings.HasPrefix(arg, "-") {
+			name, _, hasEq := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+			if !hasEq && catalogValueFlags[name] && i+1 < len(args) {
+				i++
+			}
 			continue
 		}
 		words = append(words, arg)

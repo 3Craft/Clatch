@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -26,7 +28,7 @@ func TestClassifyErrorAllCodes(t *testing.T) {
 		{"timeout_sentinel", fmt.Errorf("probe: %w", context.DeadlineExceeded), "TIMEOUT", true},
 		{"usage", usageError("bad flag"), "INVALID_ARGUMENTS", false},
 		{"unsupported_linux", unsupportedPlatformError("bpf"), "UNSUPPORTED_PLATFORM", false},
-		{"unsupported_macos", unsupportedMacOSCommandError("watch"), "UNSUPPORTED_PLATFORM", false},
+		{"unsupported_macos", unsupportedPlatformFor("watch", "macOS"), "UNSUPPORTED_PLATFORM", false},
 		{"schema_unknown_field", errors.New(`json: unknown field "bogus"`), "INVALID_CONFIG_SCHEMA", false},
 	}
 	for _, tc := range cases {
@@ -102,5 +104,79 @@ func TestHelpAndCompletionContractAlignment(t *testing.T) {
 	var comp map[string]string
 	if err := json.Unmarshal(stdout.Bytes(), &comp); err != nil || comp["shell"] != "bash" || comp["script"] == "" {
 		t.Fatalf("unexpected completion JSON: %q (err=%v)", stdout.String(), err)
+	}
+}
+
+func TestHelpFormatFlagTopicAndPlatformContracts(t *testing.T) {
+	// `clatch help --format json` must resolve root manifest rather than treating "json" as a command.
+	var stdout, stderr bytes.Buffer
+	if code := execute([]string{"help", "--format", "json"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("help --format json returned exit %d, stderr=%q", code, stderr.String())
+	}
+	var manifest map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &manifest); err != nil || manifest["commands"] == nil {
+		t.Fatalf("invalid help --format json output: %q (err=%v)", stdout.String(), err)
+	}
+
+	// Leading valued flags must not pollute topicFor().
+	if got := topicFor([]string{"--config", "/tmp/c.json", "status", "--help"}); got != "status" {
+		t.Fatalf("topicFor with leading --config = %q, want status", got)
+	}
+	if got := topicFor([]string{"--format", "json", "guard", "verify"}); got != "guard verify" {
+		t.Fatalf("topicFor with leading --format = %q, want guard verify", got)
+	}
+
+	// Conflicting --json and --format=text must emit JSON error deterministically in either order.
+	for _, args := range [][]string{
+		{"version", "--json", "--format=text"},
+		{"version", "--format=text", "--json"},
+	} {
+		stdout.Reset()
+		stderr.Reset()
+		code := execute(args, &stdout, &stderr)
+		if code != 2 {
+			t.Fatalf("%v returned exit %d, want 2", args, code)
+		}
+		var env jsonErrorEnvelope
+		if err := json.Unmarshal(stdout.Bytes(), &env); err != nil || env.Detail.Code != "INVALID_ARGUMENTS" {
+			t.Fatalf("%v did not emit JSON error envelope: stdout=%q err=%v", args, stdout.String(), err)
+		}
+	}
+
+	// detectConfigFileMode must recognize single-arm config via "policy" key.
+	dir := t.TempDir()
+	singlePath := filepath.Join(dir, "custom.json")
+	if err := os.WriteFile(singlePath, []byte(`{"policy":"/etc/clatch/approved-policy.json"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if mode := detectConfigFileMode(singlePath); mode != modeSingleArm {
+		t.Fatalf("detectConfigFileMode(policy-only) = %v, want modeSingleArm", mode)
+	}
+
+	// Platform-specific unsupported subcommand contracts on macOS.
+	if runtime.GOOS == "darwin" {
+		for _, args := range [][]string{
+			{"guard", "prepare", "--json"},
+			{"guard", "ensure", "--json"},
+			{"install", "recover", "--json"},
+		} {
+			stdout.Reset()
+			stderr.Reset()
+			code := execute(args, &stdout, &stderr)
+			if code != 1 {
+				t.Fatalf("darwin %v returned exit %d, want 1 (UNSUPPORTED_PLATFORM)", args, code)
+			}
+			var env jsonErrorEnvelope
+			if err := json.Unmarshal(stdout.Bytes(), &env); err != nil || env.Detail.Code != "UNSUPPORTED_PLATFORM" || !strings.Contains(env.Error, "requires Linux") {
+				t.Fatalf("darwin %v unexpected envelope: stdout=%q err=%v", args, stdout.String(), err)
+			}
+		}
+
+		// pf log must explicitly reject JSON mode with exit 2.
+		stdout.Reset()
+		stderr.Reset()
+		if code := execute([]string{"pf", "log", "--json"}, &stdout, &stderr); code != 2 {
+			t.Fatalf("pf log --json returned exit %d, want 2", code)
+		}
 	}
 }

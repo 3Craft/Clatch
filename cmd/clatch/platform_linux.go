@@ -21,19 +21,19 @@ import (
 	"clatch-gateway/internal/system"
 )
 
-func tryRunDiagnostic(args []string, stderr io.Writer) (int, bool) {
+func tryRunDiagnostic(args []string, stdout, stderr io.Writer) (int, bool) {
 	if len(args) >= 3 && args[0] == "diagnostic" &&
 		(args[1] == "ping" || args[1] == "traceroute") && args[2] != "--help" && args[2] != "-h" {
 		code, err := diagnostic.Run(args[1], args[2], args[3:])
 		if err != nil {
-			fmt.Fprintf(stderr, "clatch: %v\n", err)
+			writeError(stdout, stderr, "diagnostic", err, wantJSON(args), false)
 		}
 		return code, true
 	}
 	return 0, false
 }
 
-func runPlatformCommand(args []string) (any, error) {
+func runPlatformCommand(args []string, _, _ io.Writer) (any, error) {
 	if len(args) == 0 {
 		return nil, errUsage
 	}
@@ -65,7 +65,7 @@ func runPlatformCommand(args []string) (any, error) {
 	case "native":
 		return runNative(args[1:])
 	case "watch":
-		return nil, unsupportedMacOSCommandError("watch")
+		return nil, unsupportedPlatformFor("watch", "macOS")
 	default:
 		return nil, errUsage
 	}
@@ -178,7 +178,7 @@ func applyRoutedLiveReload(configPath string) (policy.ReloadResult, error) {
 }
 
 func applyMacOSLiveReload(_ string) (policy.ReloadResult, error) {
-	return policy.ReloadResult{}, unsupportedMacOSCommandError("whitelist --apply")
+	return policy.ReloadResult{}, unsupportedPlatformFor("whitelist --apply", "macOS")
 }
 
 func detectMacOSTUNDevices(_ policy.MacOSConfig) []string {
@@ -194,11 +194,11 @@ func detectDefaultGeoIPPath() string {
 }
 
 func explainMacOSLivePF(_ netip.Addr, _ policy.MacOSConfig) (policy.Verdict, error) {
-	return policy.Verdict{}, unsupportedMacOSCommandError("explain --live")
+	return policy.Verdict{}, unsupportedPlatformFor("explain --live", "macOS")
 }
 
-func runPFLog(_ []string) (any, error) {
-	return nil, unsupportedMacOSCommandError("pf log")
+func runPFLog(_ []string, _, _ io.Writer) (any, error) {
+	return nil, unsupportedPlatformFor("pf log", "macOS")
 }
 
 func formatRoutedReload(r policy.ReloadResult) string {

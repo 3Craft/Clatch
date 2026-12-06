@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,7 +14,7 @@ import (
 	"clatch-gateway/internal/system"
 )
 
-func runPF(args []string) (any, error) {
+func runPF(args []string, stdout, stderr io.Writer) (any, error) {
 	if len(args) == 0 {
 		return nil, errUsage
 	}
@@ -23,7 +24,7 @@ func runPF(args []string) (any, error) {
 	case "launchd":
 		return runPFLaunchd(args[1:])
 	case "log":
-		return runPFLog(args[1:])
+		return runPFLog(args[1:], stdout, stderr)
 	default:
 		return nil, errUsage
 	}
