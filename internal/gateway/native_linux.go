@@ -124,14 +124,6 @@ func (g *Gate) journalPath() string {
 	return filepath.Join(filepath.Dir(g.Config.ApprovedPolicy), "pending-native-tun-generation.json")
 }
 
-func putJSON(path string, value any) error {
-	return system.WriteJSONAtomic(path, value, 0600)
-}
-
-func bootID() (string, error) {
-	return system.BootID()
-}
-
 func (g *Gate) installNativeRules(index uint32) error {
 	rules, err := firewall.RenderGuard(g.Config, g.Approved, index)
 	if err != nil {
@@ -160,7 +152,7 @@ func (g *Gate) switchNative(candidate native.Snapshot) error {
 		}
 		return native.Publish(candidate)
 	}
-	boot, err := bootID()
+	boot, err := system.BootID()
 	if err != nil {
 		return err
 	}
@@ -184,7 +176,7 @@ func (g *Gate) switchNative(candidate native.Snapshot) error {
 		PreviousProgram: uint32(current.ProgramID), Program: uint32(prepared.ProgramID),
 		Link: uint32(current.LinkID), NetworkSHA: g.Approved.NetworkSHA256,
 	}
-	if err := putJSON(g.journalPath(), journal); err != nil {
+	if err := system.WriteJSONAtomic(g.journalPath(), journal, 0600); err != nil {
 		return errors.Join(err, g.installNativeRules(0), discardPrepared(next))
 	}
 	// A successful link update can outlive an error or an interrupted process.
@@ -240,7 +232,7 @@ func (g *Gate) recoverNative() error {
 	if !valid || g.Config.Pins != journal.Previous && g.Config.Pins != journal.Next {
 		return fmt.Errorf("unrecognized native generation journal")
 	}
-	boot, err := bootID()
+	boot, err := system.BootID()
 	if err != nil {
 		return err
 	}
@@ -291,7 +283,7 @@ func (g *Gate) recoverNative() error {
 			return err
 		}
 		config["pins"] = value
-		if err := putJSON(g.Path, config); err != nil {
+		if err := system.WriteJSONAtomic(g.Path, config, 0600); err != nil {
 			return err
 		}
 		g.Config.Pins = selected
@@ -344,7 +336,7 @@ func (g *Gate) collectNative(previous string) error {
 		}
 	}
 	record.Generations = kept
-	return putJSON(path, record)
+	return system.WriteJSONAtomic(path, record, 0600)
 }
 
 func nativeHookApproval(gate *Gate) (policy.Approved, error) {
@@ -355,7 +347,7 @@ func nativeHookApproval(gate *Gate) (policy.Approved, error) {
 	if !exists {
 		return gate.Approved, native.CheckApproved(gate.Config, gate.Approved)
 	}
-	boot, err := bootID()
+	boot, err := system.BootID()
 	if err != nil {
 		return policy.Approved{}, err
 	}

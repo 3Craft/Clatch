@@ -84,19 +84,6 @@ func PolicyTransaction(action, path, dir, source, geoIP string) (string, error) 
 	return result, err
 }
 
-func InspectPolicy(path, geoIP string) (policy.Approved, error) {
-	var result policy.Approved
-	err := WithLock(func() error {
-		config, err := policy.ReadConfig(path)
-		if err != nil {
-			return err
-		}
-		result, err = approvalFromSource(config, "", geoIP)
-		return err
-	})
-	return result, err
-}
-
 func stagePolicy(path, directory, input, geoIP string) (string, error) {
 	gate, err := open(path)
 	if err != nil {
@@ -158,7 +145,7 @@ func stageApproval(gate *Gate, directory string, next policy.Approved) (string, 
 	if err != nil {
 		return "", err
 	}
-	boot, err := bootID()
+	boot, err := system.BootID()
 	if err != nil {
 		return "", err
 	}
@@ -169,17 +156,17 @@ func stageApproval(gate *Gate, directory string, next policy.Approved) (string, 
 		Schema: 1, State: "prepared", Config: path, BootID: boot,
 		Old: gate.Approved, Desired: next, Restricted: restricted,
 	}
-	if err := putJSON(transactionFile(directory), tx); err != nil {
+	if err := system.WriteJSONAtomic(transactionFile(directory), tx, 0600); err != nil {
 		return "", err
 	}
-	if err := putJSON(transactionPointer(gate.Config), directory); err != nil {
+	if err := system.WriteJSONAtomic(transactionPointer(gate.Config), directory, 0600); err != nil {
 		return "", err
 	}
 	if err := applyTransaction(gate, restricted, true); err != nil {
 		return "", err
 	}
 	tx.State = "staged"
-	return tx.State, putJSON(transactionFile(directory), tx)
+	return tx.State, system.WriteJSONAtomic(transactionFile(directory), tx, 0600)
 }
 
 func restrictPolicy(config policy.Config, old, next policy.Approved) (policy.Approved, error) {
@@ -249,7 +236,7 @@ func verifySource(config policy.Config, approved policy.Approved, path string) e
 	if !exists {
 		return config.CheckSource(approved)
 	}
-	boot, err := bootID()
+	boot, err := system.BootID()
 	if err != nil {
 		return err
 	}
@@ -282,7 +269,7 @@ func finishPolicy(path, directory, action string) (string, error) {
 	if err := json.Unmarshal(pointer, &owned); err != nil || owned != directory {
 		return "", fmt.Errorf("requested transaction directory differs from its ownership record")
 	}
-	boot, err := bootID()
+	boot, err := system.BootID()
 	if err != nil {
 		return "", err
 	}
@@ -322,7 +309,7 @@ func finishPolicy(path, directory, action string) (string, error) {
 		return "", err
 	}
 	tx.State = status
-	if err := putJSON(transactionFile(directory), tx); err != nil {
+	if err := system.WriteJSONAtomic(transactionFile(directory), tx, 0600); err != nil {
 		return "", err
 	}
 	return status, os.Remove(transactionPointer(config))
@@ -340,7 +327,7 @@ func applyTransaction(gate *Gate, target policy.Approved, shrinking bool) error 
 	if _, err := verify(gate.Config.Interface, gate.Config.Pins); err != nil {
 		return err
 	}
-	if err := putJSON(gate.Config.ApprovedPolicy, target); err != nil {
+	if err := system.WriteJSONAtomic(gate.Config.ApprovedPolicy, target, 0600); err != nil {
 		return err
 	}
 	entries := guard.FromRuleSet(gate.Config.Entries(target))
@@ -429,7 +416,7 @@ func recoverPolicy(config policy.Config, path string) error {
 	if err := json.Unmarshal(raw, &directory); err != nil {
 		return err
 	}
-	boot, err := bootID()
+	boot, err := system.BootID()
 	if err != nil {
 		return err
 	}
@@ -441,7 +428,7 @@ func recoverPolicy(config policy.Config, path string) error {
 		if err := checkTransactionSource(config, target); err != nil {
 			return err
 		}
-		if err := putJSON(config.ApprovedPolicy, target); err != nil {
+		if err := system.WriteJSONAtomic(config.ApprovedPolicy, target, 0600); err != nil {
 			return err
 		}
 		return os.Remove(transactionPointer(config))
@@ -455,7 +442,7 @@ func recoverPolicy(config policy.Config, path string) error {
 			return err
 		}
 		tx.State = "staged"
-		return putJSON(transactionFile(directory), tx)
+		return system.WriteJSONAtomic(transactionFile(directory), tx, 0600)
 	}
 	// Recover the old source before either the backend or the network is opened.
 	service := config.NativeService
@@ -484,11 +471,11 @@ func recoverPolicy(config policy.Config, path string) error {
 	} else if err := system.WriteAtomic(config.Proxy.PolicySource, append(tx.Old.SourcePolicy, '\n'), 0600); err != nil {
 		return err
 	}
-	if err := putJSON(config.ApprovedPolicy, tx.Old); err != nil {
+	if err := system.WriteJSONAtomic(config.ApprovedPolicy, tx.Old, 0600); err != nil {
 		return err
 	}
 	tx.State = "boot_rolled_back"
-	if err := putJSON(transactionFile(directory), tx); err != nil {
+	if err := system.WriteJSONAtomic(transactionFile(directory), tx, 0600); err != nil {
 		return err
 	}
 	return os.Remove(transactionPointer(config))

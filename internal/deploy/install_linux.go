@@ -42,7 +42,7 @@ type installManifest struct {
 
 func Install(action, profile, backup string) (map[string]any, error) {
 	if os.Geteuid() != 0 {
-		return nil, fmt.Errorf("installation requires root")
+		return nil, fmt.Errorf("installation requires root: %w", os.ErrPermission)
 	}
 	if action == "plan" {
 		if result, found, err := existingInstall(profile); found || err != nil {
@@ -208,7 +208,7 @@ func applyInstall(profile, backup string) (map[string]any, error) {
 	if err := os.Mkdir(backup, 0700); err != nil {
 		return nil, err
 	}
-	if err := writeJSON(filepath.Join(backup, "install.json"), m); err != nil {
+	if err := system.WriteJSONAtomic(filepath.Join(backup, "install.json"), m, 0600); err != nil {
 		return nil, err
 	}
 	if err := system.WriteAtomic(filepath.Join(backup, "clatch-recover"), artifact, 0700); err != nil {
@@ -217,7 +217,7 @@ func applyInstall(profile, backup string) (map[string]any, error) {
 	if err := os.MkdirAll(filepath.Dir(installState), 0700); err != nil {
 		return nil, err
 	}
-	if err := writeJSON(installState, deployment{Backup: backup, State: "armed"}); err != nil {
+	if err := system.WriteJSONAtomic(installState, deployment{Backup: backup, State: "armed"}, 0600); err != nil {
 		return nil, err
 	}
 	if err := m.arm("install"); err != nil {
@@ -228,7 +228,7 @@ func applyInstall(profile, backup string) (map[string]any, error) {
 		_, recovery := rollbackInstall(backup, false)
 		return nil, errors.Join(fmt.Errorf("install with backup %s: %w", backup, err), recovery)
 	}
-	if err := writeJSON(installState, deployment{Backup: backup, State: "applied"}); err != nil {
+	if err := system.WriteJSONAtomic(installState, deployment{Backup: backup, State: "applied"}, 0600); err != nil {
 		return nil, err
 	}
 	return map[string]any{
@@ -266,7 +266,7 @@ func (m installManifest) apply(createAccount bool) (map[string]any, error) {
 	if _, err := os.Lstat(defaultPolicy); !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("approved policy file appeared during installation")
 	}
-	if err := writeJSON(defaultPolicy, m.Approval); err != nil {
+	if err := system.WriteJSONAtomic(defaultPolicy, m.Approval, 0600); err != nil {
 		return nil, err
 	}
 	if _, err := gateway.Ensure(configPath, m.Interface); err != nil {
@@ -394,7 +394,7 @@ func confirmInstall(backup string) (map[string]any, error) {
 	if err := gateway.CheckBackendDNS(m.Config); err != nil {
 		return nil, err
 	}
-	if err := writeJSON(installState, deployment{Backup: backup, State: "confirmed"}); err != nil {
+	if err := system.WriteJSONAtomic(installState, deployment{Backup: backup, State: "confirmed"}, 0600); err != nil {
 		return nil, err
 	}
 	if err := m.disarm(); err != nil {

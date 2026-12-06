@@ -84,10 +84,6 @@ func digest(data []byte) string {
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
-func writeJSON(path string, value any) error {
-	return system.WriteJSONAtomic(path, value, 0600)
-}
-
 func writeFile(path string, state fileState) error {
 	if state.Exists {
 		return system.WriteAtomic(path, state.Data, state.Mode)

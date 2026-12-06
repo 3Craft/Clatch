@@ -118,7 +118,7 @@ func newPolicy(entries Policy) (*ebpf.Map, error) {
 	return m, nil
 }
 
-func createGeneration(object, dir string, entries Policy, settings Settings, allowLegacy bool, program string) (*ebpf.Collection, error) {
+func createGeneration(object, dir string, entries Policy, settings Settings, program string) (*ebpf.Collection, error) {
 	if err := validateSettings(settings); err != nil {
 		return nil, err
 	}
@@ -153,16 +153,10 @@ func createGeneration(object, dir string, entries Policy, settings Settings, all
 		return nil, fmt.Errorf("install initial policy: %w", err)
 	}
 	config := collection.Maps[MapSettings]
-	var value any = &settings
-	legacy := config.ValueSize() == LegacySettingsSize
-	switch {
-	case legacy && allowLegacy && settings.TrustedTUNIfindex == 0:
-		value = &[2]uint32{settings.DiagnosticUID, settings.PublicIPv6}
-	case config.ValueSize() == SettingsSize && !allowLegacy:
-	default:
+	if config.ValueSize() != SettingsSize {
 		return nil, fmt.Errorf("BPF settings ABI differs from the selected attachment mode")
 	}
-	if err := config.Update(&zero, value, ebpf.UpdateAny); err != nil {
+	if err := config.Update(&zero, &settings, ebpf.UpdateAny); err != nil {
 		return nil, fmt.Errorf("initialize guard settings: %w", err)
 	}
 	if err := config.Freeze(); err != nil {
@@ -184,7 +178,7 @@ func createGeneration(object, dir string, entries Policy, settings Settings, all
 	if err := collection.Programs[program].Pin(filepath.Join(dir, "program")); err != nil {
 		return nil, err
 	}
-	if _, _, err := verifyProgramMaps(collection.Programs[program], dir, legacy, program); err != nil {
+	if _, _, err := verifyProgramMaps(collection.Programs[program], dir, false, program); err != nil {
 		return nil, err
 	}
 	failed = false
@@ -192,7 +186,7 @@ func createGeneration(object, dir string, entries Policy, settings Settings, all
 }
 
 func Prepare(object, dir string, policy Policy, settings Settings) (Prepared, error) {
-	collection, err := createGeneration(object, dir, policy, settings, false, programName)
+	collection, err := createGeneration(object, dir, policy, settings, programName)
 	if err != nil {
 		return Prepared{}, err
 	}
@@ -218,7 +212,7 @@ func query(index int) (*link.QueryResult, error) {
 }
 
 func Attach(iface, object, dir string, policy Policy, settings Settings) (LinkInfo, error) {
-	return attach(iface, object, dir, policy, settings, false, programName)
+	return attach(iface, object, dir, policy, settings, programName)
 }
 
 func RequireUnusedEgress(iface string) error {
@@ -236,16 +230,11 @@ func RequireUnusedEgress(iface string) error {
 	return nil
 }
 
-// AttachLegacy keeps the previous non-TUN settings ABI available for rollback.
-func AttachLegacy(iface, object, dir string, policy Policy, settings Settings) (LinkInfo, error) {
-	return attach(iface, object, dir, policy, settings, true, programName)
-}
-
 func AttachWAN(iface, object, dir string, policy Policy, settings Settings) (LinkInfo, error) {
-	return attach(iface, object, dir, policy, settings, false, wanProgram)
+	return attach(iface, object, dir, policy, settings, wanProgram)
 }
 
-func attach(iface, object, dir string, policy Policy, settings Settings, legacy bool, program string) (LinkInfo, error) {
+func attach(iface, object, dir string, policy Policy, settings Settings, program string) (LinkInfo, error) {
 	index, err := interfaceIndex(iface)
 	if err != nil {
 		return LinkInfo{}, err
@@ -260,7 +249,7 @@ func attach(iface, object, dir string, policy Policy, settings Settings, legacy 
 	if len(chain.Programs) != 0 || chain.Revision == 0 {
 		return LinkInfo{}, errors.New("TCX egress is occupied or lacks revision support")
 	}
-	collection, err := createGeneration(object, dir, policy, settings, legacy, program)
+	collection, err := createGeneration(object, dir, policy, settings, program)
 	if err != nil {
 		return LinkInfo{}, err
 	}
@@ -283,7 +272,7 @@ func attach(iface, object, dir string, policy Policy, settings Settings, legacy 
 	if err := attached.Pin(filepath.Join(dir, "link")); err != nil {
 		return LinkInfo{}, err
 	}
-	info, err := verifyProgramAt(index, dir, legacy, program)
+	info, err := verifyProgramAt(index, dir, false, program)
 	ok = err == nil
 	return info, err
 }

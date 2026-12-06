@@ -35,7 +35,7 @@ type WhitelistRequest struct {
 
 func Whitelist(request WhitelistRequest) (map[string]any, error) {
 	if os.Geteuid() != 0 {
-		return nil, fmt.Errorf("native whitelist requires root")
+		return nil, fmt.Errorf("native whitelist requires root: %w", os.ErrPermission)
 	}
 	path, err := filepath.Abs(request.Config)
 	if err != nil {
@@ -224,9 +224,9 @@ func writeWhitelistBackup(config policy.Config, backup string, current, next pol
 			return err
 		}
 	}
-	if err := putJSON(filepath.Join(backup, "geoip-before.json"), map[string]string{
+	if err := system.WriteJSONAtomic(filepath.Join(backup, "geoip-before.json"), map[string]string{
 		"path": current.GeoIP, "sha256": current.GeoIPSHA256,
-	}); err != nil {
+	}, 0600); err != nil {
 		return err
 	}
 	rules, err := system.Command("", "nft", "--json", "list", "ruleset")
@@ -306,50 +306,52 @@ func finishNativeUpdate(config, dir, dns string) error {
 
 func recoverWhitelist(config policy.Config, path, backup string) error {
 	dir := filepath.Join(backup, "guard")
-	owner, found, err := savedTransaction(config, path)
-	if err != nil {
-		return err
-	}
-	if !found {
-		// A timer can fire before staging starts or after the transaction ends.
-		_, err := os.Stat(filepath.Join(backup, "whitelist-before.json"))
-		return err
-	}
-	raw, err := os.ReadFile(transactionPointer(config))
-	if err != nil {
-		return err
-	}
-	var expected string
-	if err := json.Unmarshal(raw, &expected); err != nil || expected != dir {
-		return fmt.Errorf("backup does not own the pending native policy")
-	}
-	if owner.State == "committed" || owner.State == "rolled_back" {
-		return WithLock(func() error { return recoverPolicy(config, path) })
-	}
-	before, err := native.ReadWhitelist(config)
-	if err != nil {
-		return err
-	}
-	if !native.SameWhitelist(before, owner.Old.Whitelist) && !native.SameWhitelist(before, owner.Desired.Whitelist) {
-		return fmt.Errorf("v2rayA whitelist has an unrelated concurrent edit")
-	}
-	if err := native.CheckSavedGeoIP(config, owner.Old); err != nil {
-		return err
-	}
-	if _, err := system.Command("", "systemctl", "stop", config.NativeService); err != nil {
-		return err
-	}
-	if err := requireInactive(config.NativeService); err != nil {
-		return err
-	}
-	if !native.SameWhitelist(before, owner.Old.Whitelist) {
-		if err := native.ReplaceWhitelist(config, before, owner.Old.Whitelist); err != nil {
+	return WithLock(func() error {
+		owner, found, err := savedTransaction(config, path)
+		if err != nil {
 			return err
 		}
-	}
-	if _, err := PolicyTransaction("rollback", path, dir, "", ""); err != nil {
+		if !found {
+			// A timer can fire before staging starts or after the transaction ends.
+			_, err := os.Stat(filepath.Join(backup, "whitelist-before.json"))
+			return err
+		}
+		raw, err := os.ReadFile(transactionPointer(config))
+		if err != nil {
+			return err
+		}
+		var expected string
+		if err := json.Unmarshal(raw, &expected); err != nil || expected != dir {
+			return fmt.Errorf("backup does not own the pending native policy")
+		}
+		if owner.State == "committed" || owner.State == "rolled_back" {
+			return recoverPolicy(config, path)
+		}
+		before, err := native.ReadWhitelist(config)
+		if err != nil {
+			return err
+		}
+		if !native.SameWhitelist(before, owner.Old.Whitelist) && !native.SameWhitelist(before, owner.Desired.Whitelist) {
+			return fmt.Errorf("v2rayA whitelist has an unrelated concurrent edit")
+		}
+		if err := native.CheckSavedGeoIP(config, owner.Old); err != nil {
+			return err
+		}
+		if _, err := system.Command("", "systemctl", "stop", config.NativeService); err != nil {
+			return err
+		}
+		if err := requireInactive(config.NativeService); err != nil {
+			return err
+		}
+		if !native.SameWhitelist(before, owner.Old.Whitelist) {
+			if err := native.ReplaceWhitelist(config, before, owner.Old.Whitelist); err != nil {
+				return err
+			}
+		}
+		if _, err := finishPolicy(path, dir, "rollback"); err != nil {
+			return err
+		}
+		_, err = system.Command("", "systemctl", "start", config.NativeService)
 		return err
-	}
-	_, err = system.Command("", "systemctl", "start", config.NativeService)
-	return err
+	})
 }

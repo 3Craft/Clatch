@@ -133,7 +133,8 @@ func ensure(path, iface string) (map[string]any, error) {
 		return nil, err
 	}
 	if create {
-		if err := gate.attachBoot(iface, settings); err != nil {
+		entries := guard.FromRuleSet(gate.Config.Entries(gate.Approved))
+		if _, err := guard.Attach(iface, guard.EmbeddedObjectPath, gate.Config.Pins, entries, settings); err != nil {
 			return nil, err
 		}
 	}

@@ -11,31 +11,156 @@ import (
 	"strings"
 
 	"clatch-gateway/internal/firewall"
+	"clatch-gateway/internal/gateway"
 	"clatch-gateway/internal/guard"
 	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/system"
 )
 
-// UninstallOptions configures `clatch uninstall`.
+const v2rayADefaultEnvPath = "/etc/default/v2raya"
+
+// UninstallOptions controls `clatch uninstall` behavior.
 type UninstallOptions struct {
 	ConfigPath string
 	KeepConfig bool
 	Apply      bool
 }
 
-// UninstallResult describes planned or completed teardown steps.
+// UninstallResult summarizes what `clatch uninstall` will remove or has removed.
 type UninstallResult struct {
 	Applied    bool     `json:"applied"`
-	ConfigPath string   `json:"config"`
+	ConfigPath string   `json:"config_path"`
 	KeepConfig bool     `json:"keep_config"`
 	Actions    []string `json:"actions"`
 	Warnings   []string `json:"warnings,omitempty"`
 }
 
+type uninstallPlan struct {
+	cfg             policy.Config
+	cfgErr          error
+	serviceUnit     string
+	dropIns         []string
+	rollbackTimers  []string
+	clatchFiles     []string
+	configFiles     []string
+	hasIfupPreUp    bool
+	hasV2RayAHook   bool
+	actions         []string
+}
+
+func scanUninstallPlan(opts UninstallOptions) uninstallPlan {
+	var p uninstallPlan
+	p.cfg, p.cfgErr = policy.ReadConfig(opts.ConfigPath)
+	if p.cfgErr == nil {
+		if p.cfg.Proxy != nil {
+			p.serviceUnit = p.cfg.Proxy.Service
+		} else {
+			p.serviceUnit = strings.TrimSuffix(p.cfg.NativeService, ".service") + ".service"
+		}
+	}
+
+	dropInUnits := []string{"networking.service", "systemd-networkd.service", "nftables.service"}
+	if p.cfgErr == nil && p.cfg.Interface != "" {
+		netUnit := strings.ReplaceAll(p.cfg.Interface, "-", `\x2d`)
+		dropInUnits = append(dropInUnits, "ifup@"+netUnit+".service")
+	}
+	if p.serviceUnit != "" {
+		dropInUnits = append(dropInUnits, p.serviceUnit)
+	}
+	for _, u := range dropInUnits {
+		path := installDropIn(u)
+		if _, err := os.Lstat(path); err == nil {
+			p.dropIns = append(p.dropIns, path)
+		}
+	}
+
+	if timers, err := filepath.Glob("/etc/systemd/system/clatch-install-rollback-*.timer"); err == nil {
+		p.rollbackTimers = timers
+	}
+
+	candidates := []string{
+		filepath.Join("/etc/systemd/system", GuardUnit),
+		defaultSysctl,
+		retainedSysctl,
+		hookPath,
+		"/usr/local/sbin/gateway-whitelist",
+		binaryPath,
+	}
+	for _, path := range candidates {
+		if _, err := os.Lstat(path); err == nil {
+			p.clatchFiles = append(p.clatchFiles, path)
+		}
+	}
+	for _, wrap := range []string{"/usr/local/bin/ping", "/usr/local/bin/traceroute"} {
+		if data, err := os.ReadFile(wrap); err == nil && bytes.Contains(data, []byte(binaryPath+" diagnostic ")) {
+			p.clatchFiles = append(p.clatchFiles, wrap)
+		}
+	}
+
+	if !opts.KeepConfig {
+		policyDir := policy.DefaultConfigDir
+		if p.cfgErr == nil && p.cfg.ApprovedPolicy != "" {
+			policyDir = filepath.Dir(p.cfg.ApprovedPolicy)
+		}
+		for _, path := range []string{
+			opts.ConfigPath,
+			defaultPolicy,
+			defaultSource,
+			defaultRules,
+			installState,
+			nativePinsRecord,
+			policy.DefaultConfigDir + "/clatch-nft.sha256",
+			filepath.Join(policyDir, "clatch-policy-pending.json"),
+			filepath.Join(policyDir, "pending-native-tun-generation.json"),
+		} {
+			if _, err := os.Lstat(path); err == nil {
+				p.configFiles = append(p.configFiles, path)
+			}
+		}
+	}
+
+	if raw, err := os.ReadFile(interfacesPath); err == nil {
+		if _, changed := stripClatchPreUpLines(string(raw)); changed {
+			p.hasIfupPreUp = true
+		}
+	}
+	if raw, err := os.ReadFile(v2rayADefaultEnvPath); err == nil {
+		if _, changed := stripV2RayAHookLines(string(raw), hookPath); changed {
+			p.hasV2RayAHook = true
+		}
+	}
+
+	if p.cfgErr == nil {
+		p.actions = append(p.actions,
+			fmt.Sprintf("detach pinned TCX egress link on %s (%s)", p.cfg.Interface, p.cfg.Pins),
+			fmt.Sprintf("delete nftables table inet %s", firewall.TableName),
+		)
+	}
+	for _, timer := range p.rollbackTimers {
+		p.actions = append(p.actions, "disarm and remove "+filepath.Base(timer))
+	}
+	if len(p.dropIns) > 0 {
+		p.actions = append(p.actions, fmt.Sprintf("remove %d systemd drop-in file(s)", len(p.dropIns)))
+	}
+	if p.hasIfupPreUp {
+		p.actions = append(p.actions, "remove Clatch pre-up hook from "+interfacesPath)
+	}
+	if p.hasV2RayAHook {
+		p.actions = append(p.actions, "remove V2RAYA_TRANSPARENT_HOOK from "+v2rayADefaultEnvPath)
+	}
+	for _, f := range p.clatchFiles {
+		p.actions = append(p.actions, "remove "+f)
+	}
+	for _, f := range p.configFiles {
+		p.actions = append(p.actions, "remove "+f)
+	}
+	return p
+}
+
 // Uninstall previews or removes a Clatch gateway installation cleanly.
 func Uninstall(opts UninstallOptions) (UninstallResult, error) {
 	if os.Geteuid() != 0 {
-		return UninstallResult{}, fmt.Errorf("uninstall requires root")
+		return UninstallResult{}, fmt.Errorf("uninstall requires root: %w", os.ErrPermission)
 	}
 	if opts.ConfigPath == "" {
 		opts.ConfigPath = configPath
@@ -46,148 +171,93 @@ func Uninstall(opts UninstallOptions) (UninstallResult, error) {
 		KeepConfig: opts.KeepConfig,
 	}
 
-	cfg, cfgErr := policy.ReadConfig(opts.ConfigPath)
-	serviceUnit := ""
-	if cfgErr == nil {
-		if cfg.Proxy != nil {
-			serviceUnit = cfg.Proxy.Service
-		} else {
-			serviceUnit = strings.TrimSuffix(cfg.NativeService, ".service") + ".service"
-		}
-	}
-
-	var dropIns []string
-	dropInUnits := []string{"networking.service", "systemd-networkd.service", "nftables.service"}
-	if cfgErr == nil && cfg.Interface != "" {
-		netUnit := strings.ReplaceAll(cfg.Interface, "-", `\x2d`)
-		dropInUnits = append(dropInUnits, "ifup@"+netUnit+".service")
-	}
-	if serviceUnit != "" {
-		dropInUnits = append(dropInUnits, serviceUnit)
-	}
-	for _, u := range dropInUnits {
-		p := installDropIn(u)
-		if _, err := os.Lstat(p); err == nil {
-			dropIns = append(dropIns, p)
-		}
-	}
-
-	var clatchFiles []string
-	candidates := []string{
-		filepath.Join("/etc/systemd/system", GuardUnit),
-		defaultSysctl,
-		retainedSysctl,
-		hookPath,
-		"/usr/local/sbin/gateway-whitelist",
-		binaryPath,
-	}
-	for _, p := range candidates {
-		if _, err := os.Lstat(p); err == nil {
-			clatchFiles = append(clatchFiles, p)
-		}
-	}
-	for _, wrap := range []string{"/usr/local/bin/ping", "/usr/local/bin/traceroute"} {
-		if data, err := os.ReadFile(wrap); err == nil && bytes.Contains(data, []byte(binaryPath+" diagnostic ")) {
-			clatchFiles = append(clatchFiles, wrap)
-		}
-	}
-
-	var configFiles []string
-	if !opts.KeepConfig {
-		for _, p := range []string{
-			opts.ConfigPath,
-			defaultPolicy,
-			defaultSource,
-			defaultRules,
-			installState,
-			nativePinsRecord,
-			policy.DefaultConfigDir + "/clatch-nft.sha256",
-		} {
-			if _, err := os.Lstat(p); err == nil {
-				configFiles = append(configFiles, p)
-			}
-		}
-	}
-
-	hasIfupPreUp := false
-	if raw, err := os.ReadFile(interfacesPath); err == nil && strings.Contains(string(raw), "clatch guard ensure") {
-		hasIfupPreUp = true
-	}
-
-	if cfgErr == nil {
-		res.Actions = append(res.Actions,
-			fmt.Sprintf("detach pinned TCX egress link on %s (%s)", cfg.Interface, cfg.Pins),
-			fmt.Sprintf("delete nftables table inet %s", firewall.TableName),
-		)
-	}
-	if len(dropIns) > 0 {
-		res.Actions = append(res.Actions, fmt.Sprintf("remove %d systemd drop-in file(s)", len(dropIns)))
-	}
-	if hasIfupPreUp {
-		res.Actions = append(res.Actions, "remove Clatch pre-up hook from "+interfacesPath)
-	}
-	for _, f := range clatchFiles {
-		res.Actions = append(res.Actions, "remove "+f)
-	}
-	for _, f := range configFiles {
-		res.Actions = append(res.Actions, "remove "+f)
-	}
-	if len(res.Actions) == 0 {
-		res.Warnings = append(res.Warnings, "no Clatch installation artifacts were found")
-		return res, nil
-	}
 	if !opts.Apply {
+		plan := scanUninstallPlan(opts)
+		res.Actions = plan.actions
+		if len(res.Actions) == 0 {
+			res.Warnings = append(res.Warnings, "no Clatch installation artifacts were found")
+		}
 		return res, nil
 	}
 
 	err := system.WithLock(installLock, func() error {
-		proxyWasActive := false
-		if serviceUnit != "" {
-			if active, err := unitActive(serviceUnit); err == nil && active {
-				proxyWasActive = true
-				_, _ = system.Command("", "systemctl", "stop", serviceUnit)
+		plan := scanUninstallPlan(opts)
+		res.Actions = plan.actions
+		if len(res.Actions) == 0 {
+			res.Warnings = append(res.Warnings, "no Clatch installation artifacts were found")
+			return nil
+		}
+
+		// Disarm any pending install rollback timers first so they cannot fire mid-uninstall.
+		for _, timerPath := range plan.rollbackTimers {
+			unitName := strings.TrimSuffix(filepath.Base(timerPath), ".timer")
+			if _, err := system.Command("", "systemctl", "disable", "--now", unitName+".timer"); err != nil {
+				res.Warnings = append(res.Warnings, fmt.Sprintf("disable %s.timer: %v", unitName, err))
+			}
+			for _, suffix := range []string{".timer", ".service"} {
+				p := filepath.Join("/etc/systemd/system", unitName+suffix)
+				if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+					res.Warnings = append(res.Warnings, fmt.Sprintf("remove %s: %v", p, err))
+				}
 			}
 		}
 
-		// Disable guard service and drop-ins first.
+		proxyWasActive := false
+		if plan.serviceUnit != "" {
+			if active, err := unitActive(plan.serviceUnit); err == nil && active {
+				proxyWasActive = true
+				_, _ = system.Command("", "systemctl", "stop", plan.serviceUnit)
+			}
+		}
+
 		_, _ = system.Command("", "systemctl", "disable", "--now", GuardUnit)
-		for _, p := range dropIns {
+		for _, p := range plan.dropIns {
 			if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 				res.Warnings = append(res.Warnings, fmt.Sprintf("remove %s: %v", p, err))
 			}
 		}
 
-		if hasIfupPreUp {
+		if plan.hasIfupPreUp {
 			if err := stripClatchPreUp(interfacesPath); err != nil {
 				res.Warnings = append(res.Warnings, fmt.Sprintf("update %s: %v", interfacesPath, err))
 			}
 		}
-
-		if cfgErr == nil {
-			if _, err := os.Lstat(filepath.Join(cfg.Pins, "link")); err == nil {
-				if err := guard.Detach(cfg.Interface, cfg.Pins); err != nil {
-					res.Warnings = append(res.Warnings, fmt.Sprintf("detach TCX: %v", err))
-				}
+		if plan.hasV2RayAHook {
+			if err := stripV2RayAHook(v2rayADefaultEnvPath); err != nil {
+				res.Warnings = append(res.Warnings, fmt.Sprintf("update %s: %v", v2rayADefaultEnvPath, err))
 			}
 		}
-		for _, tbl := range firewall.AllManagedTableNames() {
-			_ = firewall.DeleteTable(tbl)
+
+		if err := gateway.WithLock(func() error {
+			if plan.cfgErr == nil {
+				if _, err := os.Lstat(filepath.Join(plan.cfg.Pins, "link")); err == nil {
+					if err := guard.Detach(plan.cfg.Interface, plan.cfg.Pins); err != nil {
+						res.Warnings = append(res.Warnings, fmt.Sprintf("detach TCX: %v", err))
+					}
+				}
+			}
+			for _, tbl := range firewall.AllManagedTableNames() {
+				_ = firewall.DeleteTable(tbl)
+			}
+			return nil
+		}); err != nil {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("acquire gateway lock during uninstall: %v", err))
 		}
 
-		for _, f := range clatchFiles {
+		for _, f := range plan.clatchFiles {
 			if err := os.Remove(f); err != nil && !errors.Is(err, os.ErrNotExist) {
 				res.Warnings = append(res.Warnings, fmt.Sprintf("remove %s: %v", f, err))
 			}
 		}
-		for _, f := range configFiles {
+		for _, f := range plan.configFiles {
 			if err := os.Remove(f); err != nil && !errors.Is(err, os.ErrNotExist) {
 				res.Warnings = append(res.Warnings, fmt.Sprintf("remove %s: %v", f, err))
 			}
 		}
 		_, _ = system.Command("", "systemctl", "daemon-reload")
-		if proxyWasActive && serviceUnit != "" {
-			if _, err := system.Command("", "systemctl", "start", serviceUnit); err != nil {
-				res.Warnings = append(res.Warnings, fmt.Sprintf("restart %s: %v", serviceUnit, err))
+		if proxyWasActive && plan.serviceUnit != "" {
+			if _, err := system.Command("", "systemctl", "start", plan.serviceUnit); err != nil {
+				res.Warnings = append(res.Warnings, fmt.Sprintf("restart %s: %v", plan.serviceUnit, err))
 			}
 		}
 		return nil
@@ -204,14 +274,25 @@ func stripClatchPreUp(path string) error {
 	if err != nil {
 		return err
 	}
-	lines := strings.Split(string(raw), "\n")
-	kept := make([]string, 0, len(lines))
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "pre-up ") && strings.Contains(trimmed, "clatch guard ensure") {
-			continue
-		}
-		kept = append(kept, line)
+	updated, changed := stripClatchPreUpLines(string(raw))
+	if !changed {
+		return nil
 	}
-	return system.WriteAtomic(path, []byte(strings.Join(kept, "\n")), info.Mode().Perm())
+	return system.WriteAtomic(path, []byte(updated), info.Mode().Perm())
+}
+
+func stripV2RayAHook(path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	updated, changed := stripV2RayAHookLines(string(raw), hookPath)
+	if !changed {
+		return nil
+	}
+	return system.WriteAtomic(path, []byte(updated), info.Mode().Perm())
 }

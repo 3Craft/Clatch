@@ -3,7 +3,6 @@
 package gateway
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -207,12 +206,33 @@ func ReloadRouted(configPath string) (policy.ReloadResult, error) {
 			return errors.Join(errs...)
 		}
 
+		// Capture current nftables table and fingerprint before applying so verification failures can roll back both layers.
+		prevNFTRules, prevNFTErr := system.Command("", "nft", "list", "table", "inet", firewall.RoutedTableName)
+		prevFP, prevFPErr := os.ReadFile(routedFingerprint)
+		rollbackNFT := func() error {
+			if prevNFTErr != nil || len(prevNFTRules) == 0 {
+				return nil
+			}
+			restore := fmt.Sprintf("add table inet %[1]s\ndelete table inet %[1]s\n%s",
+				firewall.RoutedTableName, string(prevNFTRules))
+			if err := firewall.ApplyRules(restore); err != nil {
+				return fmt.Errorf("restore nftables %s: %w", firewall.RoutedTableName, err)
+			}
+			if prevFPErr == nil {
+				if err := system.WriteAtomic(routedFingerprint, prevFP, 0600); err != nil {
+					return fmt.Errorf("restore nftables fingerprint %s: %w", routedFingerprint, err)
+				}
+			}
+			return nil
+		}
+
 		for _, t := range targets {
 			if err := guard.UpdatePolicy(t.pins, entries); err != nil {
-				rbErr := rollbackBPF()
-				if rbErr != nil {
-					return fmt.Errorf("update eBPF policy on %s (%s): %v (rollback failed: %w)",
-						t.uplink.Network, t.uplink.Device, err, rbErr)
+				if rbErr := rollbackBPF(); rbErr != nil {
+					return errors.Join(
+						fmt.Errorf("update eBPF policy on %s (%s): %w", t.uplink.Network, t.uplink.Device, err),
+						fmt.Errorf("eBPF rollback failed: %w", rbErr),
+					)
 				}
 				return fmt.Errorf("update eBPF policy on %s (%s): %w", t.uplink.Network, t.uplink.Device, err)
 			}
@@ -220,9 +240,11 @@ func ReloadRouted(configPath string) (policy.ReloadResult, error) {
 		}
 
 		if err := applyRoutedTable(cfg); err != nil {
-			rbErr := rollbackBPF()
-			if rbErr != nil {
-				return fmt.Errorf("apply nftables %s: %v (eBPF rollback failed: %w)", firewall.RoutedTableName, err, rbErr)
+			if rbErr := rollbackBPF(); rbErr != nil {
+				return errors.Join(
+					fmt.Errorf("apply nftables %s: %w", firewall.RoutedTableName, err),
+					fmt.Errorf("eBPF rollback failed: %w", rbErr),
+				)
 			}
 			return fmt.Errorf("apply nftables %s: %w", firewall.RoutedTableName, err)
 		}
@@ -231,11 +253,14 @@ func ReloadRouted(configPath string) (policy.ReloadResult, error) {
 		for _, t := range targets {
 			info, err := verifyRoutedUplink(cfg, t.uplink)
 			if err != nil {
-				if rbErr := rollbackBPF(); rbErr != nil {
-					return fmt.Errorf("verify uplink %s (%s) after reload: %v (eBPF rollback failed: %w)",
-						t.uplink.Network, t.uplink.Device, err, rbErr)
+				rbErr := errors.Join(rollbackBPF(), rollbackNFT())
+				if rbErr != nil {
+					return errors.Join(
+						fmt.Errorf("verify uplink %s (%s) after reload: %w", t.uplink.Network, t.uplink.Device, err),
+						fmt.Errorf("dual-layer rollback failed: %w", rbErr),
+					)
 				}
-				return fmt.Errorf("verify uplink %s (%s) after reload (eBPF policy rolled back): %w", t.uplink.Network, t.uplink.Device, err)
+				return fmt.Errorf("verify uplink %s (%s) after reload (eBPF and nftables rolled back): %w", t.uplink.Network, t.uplink.Device, err)
 			}
 			result.Uplinks = append(result.Uplinks, policy.ReloadUplinkResult{
 				Network:   t.uplink.Network,
@@ -265,28 +290,33 @@ func RoutedStatus(path string) (RoutedStatusReport, error) {
 	report.LANDevices = cfg.LANDevices
 	report.ProxyDevice = cfg.ProxyDevice
 	report.UnmanagedEgressDevices = cfg.UnmanagedEgressDevices
-	for _, u := range cfg.Uplinks {
-		item := UplinkStatus{Network: u.Network, Device: u.Device}
-		if err := checkRoutedNetwork(u); err != nil {
-			item.Error = err.Error()
-			report.Issues = append(report.Issues, fmt.Sprintf("%s (%s): %v", u.Network, u.Device, err))
-			report.Uplinks = append(report.Uplinks, item)
-			continue
-		}
-		info, err := verifyRoutedUplink(cfg, u)
-		if err != nil {
-			item.Error = err.Error()
-			report.Issues = append(report.Issues, fmt.Sprintf("%s (%s): %v", u.Network, u.Device, err))
-		} else {
-			item.Verified = true
-			item.Link = &info
-			if pins, pinErr := wanPinsFor(u.Device); pinErr == nil {
-				if stats, statsErr := guard.Stats(pins); statsErr == nil {
-					item.Stats = stats
+	if err := WithRoutedLock(func() error {
+		for _, u := range cfg.Uplinks {
+			item := UplinkStatus{Network: u.Network, Device: u.Device}
+			if err := checkRoutedNetwork(u); err != nil {
+				item.Error = err.Error()
+				report.Issues = append(report.Issues, fmt.Sprintf("%s (%s): %v", u.Network, u.Device, err))
+				report.Uplinks = append(report.Uplinks, item)
+				continue
+			}
+			info, err := verifyRoutedUplink(cfg, u)
+			if err != nil {
+				item.Error = err.Error()
+				report.Issues = append(report.Issues, fmt.Sprintf("%s (%s): %v", u.Network, u.Device, err))
+			} else {
+				item.Verified = true
+				item.Link = &info
+				if pins, pinErr := wanPinsFor(u.Device); pinErr == nil {
+					if stats, statsErr := guard.Stats(pins); statsErr == nil {
+						item.Stats = stats
+					}
 				}
 			}
+			report.Uplinks = append(report.Uplinks, item)
 		}
-		report.Uplinks = append(report.Uplinks, item)
+		return nil
+	}); err != nil {
+		return report, err
 	}
 	if len(report.Issues) > 0 {
 		report.State = "degraded"
@@ -414,17 +444,12 @@ func checkNetifdUplink(uplink policy.Uplink) error {
 	if err != nil {
 		return err
 	}
-	for _, line := range strings.Split(string(filter), "\n") {
-		key, value, ok := strings.Cut(line, "=")
-		if ok && (strings.HasSuffix(key, ".flow_offloading") ||
-			strings.HasSuffix(key, ".flow_offloading_hw")) &&
-			strings.Trim(value, "'\"") != "0" {
-			return fmt.Errorf("disable flow offloading before bringing up a guarded uplink")
-		}
+	if err := checkUCIFirewallOffloading(string(filter)); err != nil {
+		return err
 	}
 	if status, err := system.Command("", "ubus", "call", "service", "list", `{"name":"bridger"}`); err != nil {
 		return err
-	} else if strings.Contains(string(status), `"running": true`) || strings.Contains(string(status), `"running":true`) {
+	} else if isUbusServiceRunning(status) {
 		return fmt.Errorf("bridger acceleration bypasses the guarded routing path")
 	}
 	return nil
@@ -440,16 +465,12 @@ func checkRoutedNetwork(uplink policy.Uplink) error {
 	if err != nil {
 		return err
 	}
-	var nft struct {
-		Objects []map[string]json.RawMessage `json:"nftables"`
-	}
-	if err := json.Unmarshal(kernel, &nft); err != nil {
+	found, err := hasNFTFlowtable(kernel)
+	if err != nil {
 		return err
 	}
-	for _, object := range nft.Objects {
-		if _, found := object["flowtable"]; found {
-			return fmt.Errorf("active kernel flowtable bypasses the guarded routing path")
-		}
+	if found {
+		return fmt.Errorf("active kernel flowtable bypasses the guarded routing path")
 	}
 	return checkInterfaceClean(uplink.Device, true)
 }
