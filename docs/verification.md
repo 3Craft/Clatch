@@ -1,12 +1,16 @@
 # Implementation verification
 
 The Go CLI and embedded C/eBPF object cross-compile into static Linux
-`amd64`, `arm64`, `armv7`, and `riscv64` binaries, and the CLI also compiles
-natively for macOS (`darwin/arm64` and `darwin/amd64`). The standalone Go tests
-exercise canonical CIDRs, GeoIP decoding, schema/struct parity, firewall
-rendering, health probes, and the kernel map ABI parser. An amd64 Linux test
-exercises SQLite compare-and-swap and backup integrity. CI runs static analysis
-and tests across Linux multi-arch targets and macOS.
+`amd64`, `arm64`, `armv7`, and `riscv64` binaries, and the CLI also builds
+macOS release binaries (`darwin/arm64` and `darwin/amd64`). The standalone Go
+tests exercise canonical CIDRs, GeoIP decoding, recursive JSON schema/struct
+parity, all `deploy/*/*.example.json` files, firewall rendering (nftables and
+macOS PF/LaunchDaemon), PF output parsing and staged syntax checks, capture
+route/rule parsing, netifd script generation parity, health probes, and the
+eBPF `Key`/`Settings` ABI layout. An amd64 Linux test exercises SQLite
+compare-and-swap and backup integrity. CI runs `gofmt`, static analysis (`go vet`
+including `-tags embedded_bpf`), race-enabled unit tests, and cross-builds across
+Linux multi-arch, macOS, FreeBSD, and Windows targets.
 
 | Environment | Exercise | Observed result |
 | --- | --- | --- |
@@ -50,6 +54,10 @@ was down or restarting. Receiver captures were filtered on the receiver's
 Ethernet destination to exclude unrelated traffic flooded by the switch.
 
 The Debian tests used copies of existing gateway configurations and local
-DNS fixtures where noted. The OpenWrt tests cover a single routed WAN per
+DNS fixtures where noted (`ifupdown`); Ubuntu / `systemd-networkd` live-host
+verification remains pending. The OpenWrt tests cover a single routed WAN per
 guest and a software Ethernet device. Dual WAN failover, OpenWrt TUN
-integration, and a physical router comparison remain unverified.
+integration, a physical router comparison, and live macOS PF kernel verification
+(`pfctl` anchor/table enforcement, interface-bound `utun` state tracking,
+watchdog rollback under concurrent `confirm`, and `dns_upstreams` filtering)
+remain pending outside automated unit/syntax tests.

@@ -30,12 +30,14 @@ dependencies retain their upstream licenses.
   `tun.device: clatch-tun`, or native `v2rayA` TPROXY/TUN).
 - **OpenWrt target** (25.12+): `netifd`, `firewall4`, `ip-full`, `tc-tiny`, and
   optionally `kmod-nft-tproxy` for LAN capture.
-- **macOS host guard & offline verifier**: `clatch` builds natively on macOS
-  (`make macos`) both as a fail-closed PF host guard (`init macos`, `install`,
-  `status`, `guard verify`, `reload`, `watch`, `pf render/launchd/log`, `stats`,
-  `health`, `whitelist`, `uninstall`) and as an offline validator/renderer for
-  Linux and OpenWrt configs (`config check`, `nft render`, `explain`, `schema`,
-  `doctor`). Linux-only TCX/nftables commands display a clear platform hint.
+- **macOS host guard & offline verifier**: `clatch` ships native macOS binaries
+  (`clatch-darwin-arm64` / `clatch-darwin-amd64`, or build locally via `make macos`)
+  both as a fail-closed PF host guard (`init macos`, `install`, `status`,
+  `guard verify`, `explain --live`, `reload`, `watch`, `pf render/launchd/log`,
+  `stats`, `health`, `whitelist`, `upgrade`, `uninstall`) and as an offline
+  validator/renderer for Linux and OpenWrt configs (`config check`, `nft render`,
+  `explain`, `schema`, `doctor`). Linux-only TCX/nftables commands display a clear
+  platform hint.
 - **IPv4-only egress**: public IPv6 egress is intentionally disabled.
 
 Run `clatch doctor` on any target host to verify all prerequisites in one pass.
@@ -148,8 +150,13 @@ For native v2rayA gateways, preview changes first and commit with `--apply`
 clatch whitelist show
 clatch whitelist add 198.51.100.10/32
 clatch whitelist add 198.51.100.10/32 --apply
+clatch whitelist import --file /root/direct-cidrs.txt --apply
 clatch whitelist refresh --apply
 ```
+
+For OpenWrt routed-WAN and macOS hosts, `clatch whitelist import` also supports
+`--from-mihomo <YAML> [--resolve --dns <IP>]`, `--geoip <geoip.dat> [--geoip-code CN]`,
+and `--replace` (dry-run by default; add `--apply` to persist and live-reload).
 
 For standalone backends (`xray-core`, `v2ray-core`, `mihomo`), update direct
 CIDRs atomically through the old/new intersection:
@@ -173,12 +180,16 @@ clatch policy commit /etc/clatch/config.json /root/policy-tx
     `openwrt` (alias `routed`), and `macos`.
   - `clatch completion bash|zsh|fish` generates dynamic shell completion bridges.
 - **Cross-platform support (Linux & macOS)**:
-  - Run `config check`, `nft render`, `pf render/launchd`, `explain` (offline),
-    `whitelist show`/dry-run, `init`, `schema`, `completion`, `upgrade`, `doctor`,
-    `version`, and `help` across platforms.
+  - Run `config check`, `nft render`, `pf render/launchd`, `explain` (offline on
+    any host; `--live` against Linux TCX or macOS PF), `whitelist show`/dry-run,
+    `init`, `schema`, `completion`, `upgrade`, `doctor`, `version`, and `help`
+    across platforms.
+  - Official GitHub Releases publish static Linux (`amd64`, `arm64`, `armv7`,
+    `riscv64`) and macOS (`arm64`, `amd64`) binaries with `SHA256SUMS` so
+    `clatch upgrade` works online on both Linux and macOS.
   - On macOS, live PF host guard commands run natively when configured with a
-    `macos` config (`clatch init macos`). Linux-only TCX/nftables commands exit
-    cleanly with an `UNSUPPORTED_PLATFORM` hint.
+    `macos` config (`clatch init macos`). Platform-restricted commands exit
+    cleanly with exit code `1` and an `UNSUPPORTED_PLATFORM` hint.
 - **Exit codes**: `0` succeeded (`status` without `--strict` returns `0` even on
   degraded reports; add `--strict` to fail non-healthy states), `1` check or
   operation failed (or unsupported platform), `2` invalid arguments or unknown
@@ -208,7 +219,8 @@ policy.
    Use `unmanaged_egress_devices` for interfaces whose egress remains under the
    existing firewall (for example, a primary uplink during a guarded backup trial).
 2. Install the embedded `netifd` protocol handlers (`clatch_static.sh` and
-   auto-generated `clatch_dhcp.sh`):
+   auto-generated `clatch_dhcp.sh`; standalone shell references are also kept in
+   `deploy/openwrt/clatch_static.sh` and `deploy/openwrt/generate-dhcp.sh`):
    ```sh
    clatch install plan
    clatch install apply
@@ -245,8 +257,8 @@ proxy `utun` interfaces while dropping all other outbound IPv4/IPv6 traffic.
 
 ```sh
 # 1. Generate policy.json (optionally importing Mihomo nodes / geoip.dat) and macOS config
-clatch init policy --from-mihomo ~/path/to/clash-verge.yaml --resolve --dns 223.5.5.5 --output /etc/clatch/policy.json
-clatch init macos --policy /etc/clatch/policy.json --output /etc/clatch/config.json
+sudo clatch init policy --from-mihomo ~/path/to/clash-verge.yaml --resolve --dns 223.5.5.5 --output /etc/clatch/policy.json
+sudo clatch init macos --policy /etc/clatch/policy.json --output /etc/clatch/config.json
 
 # 2. Preview PF rules, syntax validation, and install plan
 clatch doctor
@@ -260,7 +272,7 @@ sudo clatch install confirm
 
 # 4. Keep dynamic proxy utun / PF anchor aligned (or generate a LaunchDaemon plist)
 sudo clatch watch --sync-mihomo --dns 223.5.5.5
-clatch pf launchd --sync-mihomo --output /Library/LaunchDaemons/com.clatch.guard.plist
+sudo clatch pf launchd --sync-mihomo --output /Library/LaunchDaemons/com.clatch.guard.plist
 ```
 
 See [deploy/macos/macos.example.json](deploy/macos/macos.example.json) and
@@ -286,9 +298,11 @@ the eBPF object itself requires Clang with a BPF target, Linux UAPI headers, and
 `libbpf` headers.
 
 ```sh
-make -j4          # Linux & OpenWrt binaries (amd64, arm64, armv7, riscv64) with embedded eBPF
-make macos        # Native macOS host guard & offline verifier binary
-make test
+make -j4                  # Linux & OpenWrt binaries (amd64, arm64, armv7, riscv64) with embedded eBPF
+make macos                # Native macOS binary for the current host arch
+make macos-all            # Both macOS release binaries (arm64, amd64)
+make -j4 release-binaries # All Linux/OpenWrt + macOS release binaries
+make test                 # Go unit tests with race detector
 ```
 
 On macOS or a host without the Linux BPF toolchain, build the eBPF object in the
@@ -296,12 +310,12 @@ included Debian container first:
 
 ```sh
 make bpf-container
-make -j4 VERSION=v0.1.0
+make -j4 release-binaries VERSION=v0.1.0
 ```
 
 Release artifacts are written to `dist/clatch-linux-amd64`,
-`dist/clatch-linux-arm64`, `dist/clatch-linux-armv7`, and
-`dist/clatch-linux-riscv64`.
+`dist/clatch-linux-arm64`, `dist/clatch-linux-armv7`, `dist/clatch-linux-riscv64`,
+`dist/clatch-darwin-arm64`, and `dist/clatch-darwin-amd64`.
 
 ## Verification and Low-Level Tools
 

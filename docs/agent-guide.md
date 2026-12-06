@@ -14,7 +14,7 @@ and safety boundaries.
   `hint`, `retryable`, `next_steps`).
 - **Exit codes**:
   - `0`: Success (`clatch status` without `--strict` returns `0` even when `degraded` or `pending`; pass `--strict` to fail non-healthy states).
-  - `1`: Operation or verification check failed, or Linux-only command called on non-Linux (`UNSUPPORTED_PLATFORM`).
+  - `1`: Operation or verification check failed, or platform-restricted command called on an unsupported OS (`UNSUPPORTED_PLATFORM`, e.g. Linux-only commands on macOS or macOS-only commands such as `watch` / `pf log` on Linux).
   - `2`: Invalid CLI arguments or unknown command.
 
 ## Zero-Hallucination Discovery
@@ -162,10 +162,40 @@ clatch policy stage /etc/clatch/config.json /root/policy-tx /root/new-policy.jso
 clatch policy commit /etc/clatch/config.json /root/policy-tx --json
 ```
 
+### 6. macOS PF host guard
+
+1. Generate policy and macOS host config (write under `/etc/clatch/` with `sudo`):
+   ```sh
+   sudo clatch init policy --from-mihomo ~/path/to/clash-verge.yaml --resolve --dns 223.5.5.5 --output /etc/clatch/policy.json --json
+   sudo clatch init macos --policy /etc/clatch/policy.json --output /etc/clatch/config.json --json
+   ```
+2. Validate config, PF syntax, and plan non-destructively:
+   ```sh
+   clatch doctor --json
+   clatch install plan --json
+   ```
+3. Apply with automatic rollback watchdog (`--trial 600`), verify, and confirm:
+   ```sh
+   sudo clatch install apply --trial 600 --json
+   sudo clatch guard verify --json
+   clatch health --json
+   sudo clatch install confirm --json
+   ```
+4. Update direct whitelist or `dns_upstreams` and live-reload (or run `watch` / `pf launchd`):
+   ```sh
+   sudo clatch whitelist import --from-mihomo ~/path/to/clash-verge.yaml --resolve --dns 223.5.5.5 --apply --json
+   sudo clatch reload --json
+   sudo clatch pf launchd --sync-mihomo --output /Library/LaunchDaemons/com.clatch.guard.plist --json
+   ```
+   Note: `clatch pf log` streams raw `tcpdump` output from `pflog0` and intentionally rejects `--json` (exit code `2`).
+
 ## Hard Safety Boundaries
 
 - Never edit v2rayA's SQLite database directly; always use `clatch whitelist`.
 - Never flush nftables or detach pinned TCX links to "work around" a blocked IP;
   use `clatch explain <IP> --live` to diagnose and update the approved policy cleanly.
+- On macOS, never run `pfctl -d` or manually edit `/etc/pf.conf` to bypass the
+  guard; use `sudo clatch install rollback` or update `policy.json` / `dns_upstreams`
+  and run `sudo clatch reload`.
 - Never pass `--yes` to `clatch uninstall` without inspecting the dry-run preview first.
 - Never delete an unconfirmed install backup directory before `confirm` succeeds.
