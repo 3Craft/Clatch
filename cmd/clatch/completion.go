@@ -22,7 +22,7 @@ type completionItem struct {
 }
 
 func runCompletion(args []string) (any, error) {
-	var options inspectionOptions
+	var options formatOptions
 	flags := options.flags("completion")
 	flagArgs, positional := splitMixedFlags(args, map[string]bool{"format": true})
 	if err := flags.Parse(flagArgs); err != nil {

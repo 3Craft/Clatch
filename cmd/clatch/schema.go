@@ -29,7 +29,7 @@ var schemaCatalog = map[string]schemaEntry{
     "schema": { "const": 1, "description": "Profile schema version (must be 1)." },
     "name": { "type": "string", "description": "Optional human-readable gateway name." },
     "description": { "type": "string", "description": "Optional description." },
-    "interface": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,14}$", "description": "Standalone egress Ethernet interface (not lo)." },
+    "interface": { "type": "string", "pattern": "^[a-zA-Z0-9_.-]{1,15}$", "description": "Standalone egress Ethernet interface (not lo)." },
     "address": { "type": "string", "description": "Static IPv4 host address with prefix length (e.g. 192.0.2.10/24)." },
     "gateway": { "type": "string", "format": "ipv4", "description": "Upstream IPv4 default gateway on the connected subnet." },
     "lan": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Canonical IPv4 LAN CIDR prefixes." },
@@ -78,7 +78,7 @@ var schemaCatalog = map[string]schemaEntry{
   "required": ["interface", "diagnostic_uid", "pins", "policy", "lan", "local"],
   "properties": {
     "interface": { "type": "string", "pattern": "^[a-zA-Z0-9_.-]{1,15}$" },
-    "diagnostic_uid": { "type": "integer", "minimum": 1 },
+    "diagnostic_uid": { "type": "integer", "minimum": 1, "maximum": 4294967294 },
     "public_ipv6": { "const": false },
     "native_tun": { "type": "boolean" },
     "pins": { "type": "string", "pattern": "^/" },
@@ -129,7 +129,7 @@ var schemaCatalog = map[string]schemaEntry{
 	},
 	"policy-source": {
 		Name:        "policy-source",
-		Description: "Approved direct destination CIDR source for standalone Linux or OpenWrt gateways",
+		Description: "Approved direct destination CIDR source for standalone Linux, OpenWrt, or macOS gateways",
 		DefaultPath: "/etc/clatch/source-policy.json",
 		Schema: `{
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -264,7 +264,7 @@ var schemaCatalog = map[string]schemaEntry{
         "required": ["address", "protocol", "port"],
         "properties": {
           "address": { "type": "string", "format": "ipv4" },
-          "protocol": { "enum": ["tcp", "udp"] },
+          "protocol": { "type": "string", "enum": ["tcp", "udp"] },
           "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
         }
       }
@@ -280,7 +280,7 @@ var schemaCatalog = map[string]schemaEntry{
 }
 
 func runSchema(args []string) (any, error) {
-	var options inspectionOptions
+	var options formatOptions
 	var listOnly bool
 	flags := options.flags("schema")
 	flags.BoolVar(&listOnly, "list", false, "list available schemas")

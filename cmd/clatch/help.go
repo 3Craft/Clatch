@@ -108,7 +108,7 @@ var commandCatalog = []commandSpec{
 		Usage:   []string{"clatch doctor [--profile FILE] [--config FILE] [--openwrt FILE] [--json]"},
 		Description: "On Linux: check kernel TCX readiness (>= 6.6), systemd, network stack (ifupdown or systemd-networkd), " +
 			"required utilities, bpffs mount, privileges, and optional profile/config files. " +
-			"On macOS/non-Linux: validate install profiles, gateway configs, and OpenWrt configs offline.",
+			"On macOS: inspect PF readiness, active utun interfaces, Clash Verge/Mihomo paths, and validate configs.",
 		Flags: []flagSpec{
 			{Name: "--profile", Type: "path", Description: "Validate an install profile JSON (and host network alignment on Linux)"},
 			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration to inspect if present"},
@@ -126,12 +126,12 @@ var commandCatalog = []commandSpec{
 		Group:   "inspect",
 		Summary: "Explain whether an IP address is allowed direct egress or blocked",
 		Usage:   []string{"clatch explain IP [--config CONFIG] [--live] [--json]"},
-		Description: "Evaluate longest-prefix match against the approved policy (auto-detects Linux or OpenWrt config; works offline on macOS/Linux) " +
-			"and optionally compare against the live Linux kernel TCX trie (--live).",
+		Description: "Evaluate longest-prefix match against the approved policy (auto-detects Linux, OpenWrt, or macOS config; works offline) " +
+			"and optionally compare against live kernel state (--live: Linux TCX trie or macOS PF direct table).",
 		Flags: []flagSpec{
-			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration (auto-detects Linux or OpenWrt)"},
+			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration (auto-detects Linux, OpenWrt, or macOS)"},
 			{Name: "--openwrt", Type: "path", Description: "Explicit OpenWrt configuration path (alias for --config)"},
-			{Name: "--live", Type: "bool", Description: "Also inspect the live kernel TCX LPM trie (Linux root only)"},
+			{Name: "--live", Type: "bool", Description: "Also inspect live kernel state (Linux TCX LPM trie or macOS PF table; requires root)"},
 			{Name: "--json", Type: "bool", Description: "Write structured JSON verdict"},
 			{Name: "--format", Type: "string", Default: "text", Values: []string{"text", "json"}, Description: "Output format: text or json"},
 		},
@@ -143,8 +143,8 @@ var commandCatalog = []commandSpec{
 	{
 		Name:         "stats",
 		Group:        "inspect",
-		Summary:      "Show TCX packet allow/deny counters",
-		Usage:        []string{"clatch stats [--config CONFIG] [--json]"},
+		Summary:      "Show TCX (Linux) or PF (macOS) packet allow/deny counters",
+		Usage:        []string{"clatch stats [CONFIG] [--config CONFIG] [--json]"},
 		Description:  "Read per-CPU TCX packet counters on Linux or PF label counters on macOS.",
 		RequiresRoot: true,
 		Platforms:    []string{"linux", "darwin"},
@@ -220,6 +220,7 @@ var commandCatalog = []commandSpec{
 		Mutating:     true,
 		RequiresRoot: true,
 		LinuxOnly:    true,
+		Platforms:    []string{"linux"},
 	},
 	{
 		Name:    "config",
@@ -276,11 +277,11 @@ var commandCatalog = []commandSpec{
 			{Name: "--gateway", Type: "ipv4", Description: "Upstream IPv4 gateway address"},
 			{Name: "--lan", Type: "cidr", Repeatable: true, Description: "Protected LAN IPv4 prefix (repeatable)"},
 			{Name: "--networks", Type: "cidr", Repeatable: true, Description: "Direct IPv4 CIDR(s), comma-separated or repeatable (policy)"},
-			{Name: "--policy", Type: "path", Description: "Policy source JSON path (routed, macos)"},
+			{Name: "--policy", Type: "path", Default: policy.DefaultConfigDir + "/policy.json", Description: "Policy source JSON path (routed, macos)"},
 			{Name: "--from-mihomo", Type: "path", Description: "Extract proxy server IPv4s from a Mihomo/Clash Verge YAML file (policy)"},
 			{Name: "--resolve", Type: "bool", Description: "Resolve proxy server domains to IPv4 A records when --from-mihomo is set (policy)"},
 			{Name: "--geoip", Type: "path", Description: "Extract direct IPv4 CIDRs from a geoip.dat file (policy)"},
-			{Name: "--geoip-code", Type: "string", Repeatable: true, Description: "GeoIP country/group code to extract, default CN (policy)"},
+			{Name: "--geoip-code", Type: "string", Default: "CN", Repeatable: true, Description: "GeoIP country/group code to extract (policy)"},
 			{Name: "--dns", Type: "addr[:port]", Description: "DNS endpoint for health.json or --resolve (health, policy)"},
 			{Name: "--expected-exit", Type: "ipv4", Repeatable: true, Description: "Expected proxy exit IPv4 (health)"},
 			{Name: "--conntrack", Type: "bool", Description: "Enable conntrack verification in health.json (health)"},
@@ -291,7 +292,7 @@ var commandCatalog = []commandSpec{
 			{Name: "--uplink", Type: "net:dev", Repeatable: true, Description: "OpenWrt uplink mapping, e.g. wan:eth1 (routed)"},
 			{Name: "--anchor", Type: "string", Default: policy.DefaultMacOSAnchor, Description: "macOS PF anchor name (macos)"},
 			{Name: "--tun-device", Type: "string", Description: "Explicit macOS proxy utun device (macos)"},
-			{Name: "--tun-cidr", Type: "cidr", Repeatable: true, Description: "IPv4 CIDR(s) used to auto-detect macOS proxy utun (macos)"},
+			{Name: "--tun-cidr", Type: "cidr", Default: policy.FakeIPPool.String(), Repeatable: true, Description: "IPv4 CIDR(s) used to auto-detect macOS proxy utun (macos)"},
 			{Name: "--proxy-config", Type: "path", Description: "Mihomo/Clash Verge YAML path for auto-sync (macos)"},
 			{Name: "--allow-lan", Type: "bool", Default: "true", Description: "Allow private LAN access on macOS (macos)"},
 			{Name: "--block-lan-dns", Type: "bool", Default: "true", Description: "Block TCP/UDP 53 and 853 to LAN addresses on macOS (macos)"},
@@ -319,6 +320,7 @@ var commandCatalog = []commandSpec{
 		Flags: []flagSpec{
 			{Name: "--list", Type: "bool", Description: "List available schema names"},
 			{Name: "--json", Type: "bool", Description: "Output schema list as JSON"},
+			{Name: "--format", Type: "string", Default: "text", Values: []string{"text", "json"}, Description: "Output format: text or json"},
 		},
 		Examples: []string{
 			"clatch schema --list",
@@ -336,6 +338,10 @@ var commandCatalog = []commandSpec{
 			{Name: "bash", Summary: "Generate Bash completion script"},
 			{Name: "zsh", Summary: "Generate Zsh completion script"},
 			{Name: "fish", Summary: "Generate Fish completion script"},
+		},
+		Flags: []flagSpec{
+			{Name: "--json", Type: "bool", Description: "Write completion script wrapped in JSON"},
+			{Name: "--format", Type: "string", Default: "text", Values: []string{"text", "json"}, Description: "Output format: text or json"},
 		},
 		Examples: []string{
 			"clatch completion bash > /etc/bash_completion.d/clatch",
@@ -505,6 +511,7 @@ var commandCatalog = []commandSpec{
 		Group:     "manage",
 		Summary:   "Stage, commit, or roll back an approved standalone policy",
 		LinuxOnly: true,
+		Platforms: []string{"linux"},
 		Usage: []string{
 			"clatch policy stage CONFIG DIRECTORY SOURCE [--json]",
 			"clatch policy commit CONFIG DIRECTORY [--json]",
@@ -527,12 +534,14 @@ var commandCatalog = []commandSpec{
 		},
 	},
 	{
-		Name:        "diagnostic",
-		Group:       "manage",
-		Summary:     "Run restricted ping or traceroute",
-		Usage:       []string{"clatch diagnostic ping|traceroute CONFIG [options]"},
-		Description: "Run ping or traceroute under the restricted diagnostic account allowed by the egress guard.",
-		LinuxOnly:   true,
+		Name:         "diagnostic",
+		Group:        "manage",
+		Summary:      "Run restricted ping or traceroute",
+		Usage:        []string{"clatch diagnostic ping|traceroute CONFIG [options]"},
+		Description:  "Run ping or traceroute under the restricted diagnostic account allowed by the egress guard.",
+		RequiresRoot: true,
+		LinuxOnly:    true,
+		Platforms:    []string{"linux"},
 		Subcommands: []subcommandSpec{
 			{Name: "ping", Summary: "Run restricted ICMP ping"},
 			{Name: "traceroute", Summary: "Run restricted traceroute"},
@@ -553,11 +562,15 @@ var commandCatalog = []commandSpec{
 	{
 		Name:        "nft",
 		Group:       "advanced",
-		Summary:     "Render the single-arm IPv4 nftables guard ruleset (works offline)",
+		Summary:     "Render the single-arm or routed-WAN IPv4 nftables guard ruleset (works offline)",
 		Usage:       []string{"clatch nft render CONFIG [TUN_IFINDEX] [--json]"},
 		Description: "Render the deterministic nftables ruleset from the gateway config and approved policy.",
 		Subcommands: []subcommandSpec{
 			{Name: "render", Summary: "Render nftables guard ruleset to stdout"},
+		},
+		Flags: []flagSpec{
+			{Name: "--json", Type: "bool", Description: "Write structured JSON output"},
+			{Name: "--format", Type: "string", Default: "text", Values: []string{"text", "json"}, Description: "Output format: text or json"},
 		},
 	},
 	{
@@ -580,15 +593,17 @@ var commandCatalog = []commandSpec{
 			{Name: "--tun", Type: "string", Repeatable: true, Description: "Trusted proxy utun interface (defaults to auto-detection on macOS)"},
 			{Name: "--table-file", Type: "path", Description: "Reference an external PF table file instead of inline CIDRs"},
 			{Name: "--main", Type: "bool", Description: "Render the non-invasive main PF wrapper instead of the anchor"},
+			{Name: "--label", Type: "string", Default: policy.DefaultMacOSAnchor, Description: "LaunchDaemon plist Label (launchd)"},
 			{Name: "--binary", Type: "path", Default: "/usr/local/bin/clatch", Description: "Installed clatch binary path (launchd)"},
 			{Name: "--interval", Type: "duration", Default: "3s", Description: "Watchdog interval (launchd)"},
 			{Name: "--sync-mihomo", Type: "bool", Description: "Enable Mihomo node sync in LaunchDaemon"},
 			{Name: "--dns", Type: "ipv4", Default: "223.5.5.5", Description: "DNS server for resolving Mihomo domains (launchd)"},
-			{Name: "--output", Type: "path", Description: "Write LaunchDaemon plist to file"},
+			{Name: "--output", Type: "path", Description: "Write LaunchDaemon plist to file (launchd)"},
+			{Name: "--force", Type: "bool", Description: "Overwrite existing output file (launchd)"},
 			{Name: "--interface", Type: "string", Default: "pflog0", Description: "pflog interface (log)"},
 			{Name: "--limit", Type: "int", Default: "0", Description: "Stop after N packets (log)"},
-			{Name: "--json", Type: "bool", Description: "Write structured JSON output"},
-			{Name: "--format", Type: "string", Default: "text", Values: []string{"text", "json"}, Description: "Output format: text or json"},
+			{Name: "--json", Type: "bool", Description: "Write structured JSON output (render, launchd)"},
+			{Name: "--format", Type: "string", Default: "text", Values: []string{"text", "json"}, Description: "Output format: text or json (render, launchd)"},
 		},
 	},
 	{
@@ -615,6 +630,7 @@ var commandCatalog = []commandSpec{
 		Group:     "advanced",
 		Summary:   "Inspect or drive native v2rayA integration hooks",
 		LinuxOnly: true,
+		Platforms: []string{"linux"},
 		Usage: []string{
 			"clatch native inspect|bind|unbind CONFIG",
 			"clatch native hook --stage STAGE [--transparent-type MODE] [--v2raya-confdir DIR] [--config CONFIG] [--check]",
@@ -627,18 +643,30 @@ var commandCatalog = []commandSpec{
 			{Name: "unbind", Summary: "Unbind native v2rayA TUN interface"},
 			{Name: "hook", Summary: "Invoke native v2rayA lifecycle hook"},
 		},
+		Flags: []flagSpec{
+			{Name: "--stage", Type: "string", Description: "v2rayA lifecycle hook stage (hook)"},
+			{Name: "--transparent-type", Type: "string", Description: "v2rayA transparent mode type (hook)"},
+			{Name: "--v2raya-confdir", Type: "path", Description: "v2rayA configuration directory (hook)"},
+			{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Gateway configuration file (hook)"},
+			{Name: "--check", Type: "bool", Description: "Validate hook state without mutating rules (hook)"},
+		},
 	},
 	{
 		Name:         "tproxy",
 		Group:        "advanced",
 		Summary:      "Start or stop standalone IPv4 TPROXY interception",
-		Usage:        []string{"clatch tproxy start CONFIG [PORT]", "clatch tproxy stop"},
+		Usage:        []string{"clatch tproxy start CONFIG [PORT] [--json]", "clatch tproxy stop [--json]"},
 		Mutating:     true,
 		RequiresRoot: true,
 		LinuxOnly:    true,
+		Platforms:    []string{"linux"},
 		Subcommands: []subcommandSpec{
 			{Name: "start", Summary: "Start TPROXY interception"},
 			{Name: "stop", Summary: "Stop TPROXY interception"},
+		},
+		Flags: []flagSpec{
+			{Name: "--json", Type: "bool", Description: "Write structured JSON output"},
+			{Name: "--format", Type: "string", Default: "text", Values: []string{"text", "json"}, Description: "Output format: text or json"},
 		},
 	},
 	{
@@ -649,6 +677,7 @@ var commandCatalog = []commandSpec{
 		Mutating:     true,
 		RequiresRoot: true,
 		LinuxOnly:    true,
+		Platforms:    []string{"linux"},
 		Subcommands: []subcommandSpec{
 			{Name: "start", Summary: "Start managed TUN interception"},
 			{Name: "stop", Summary: "Stop managed TUN interception"},
@@ -659,6 +688,7 @@ var commandCatalog = []commandSpec{
 		Group:     "advanced",
 		Summary:   "Low-level TCX eBPF link, map, and counter operations",
 		LinuxOnly: true,
+		Platforms: []string{"linux"},
 		Subcommands: []subcommandSpec{
 			{Name: "attach", Summary: "Attach single-arm TCX egress program"},
 			{Name: "attach-wan", Summary: "Attach routed-WAN TCX egress program"},
@@ -732,11 +762,11 @@ func renderRootHelp() string {
 	switch runtime.GOOS {
 	case "darwin":
 		fmt.Fprintf(&out, "Platform note: running macOS PF host guard & offline verifier on %s/%s.\n", runtime.GOOS, runtime.GOARCH)
-		out.WriteString("Offline commands: doctor, explain, config check, nft render, pf render/launchd, whitelist show/dry-run, init, schema, completion, version, help.\n\n")
+		out.WriteString("Offline commands: doctor, explain, config check, nft render, pf render/launchd, whitelist show/dry-run, init, schema, completion, upgrade, version, help.\n\n")
 	case "linux":
 	default:
 		fmt.Fprintf(&out, "Platform note: running offline verifier on %s/%s.\n", runtime.GOOS, runtime.GOARCH)
-		out.WriteString("Offline commands: doctor, explain, config check, nft render, pf render/launchd, whitelist show/dry-run, init, schema, completion, version, help.\n\n")
+		out.WriteString("Offline commands: doctor, explain, config check, nft render, pf render/launchd, whitelist show/dry-run, init, schema, completion, upgrade, version, help.\n\n")
 	}
 	out.WriteString("Inspect & diagnose\n")
 	writeGroupHelp(&out, []string{"status", "health", "doctor", "explain", "stats", "guard verify", "config check", "version"})
@@ -750,16 +780,36 @@ func renderRootHelp() string {
 	return out.String()
 }
 
+func platformBadge(spec commandSpec) string {
+	if len(spec.Platforms) == 0 {
+		if spec.LinuxOnly && runtime.GOOS != "linux" {
+			return " [Linux only]"
+		}
+		return ""
+	}
+	for _, p := range spec.Platforms {
+		if p == runtime.GOOS {
+			return ""
+		}
+	}
+	if len(spec.Platforms) == 1 {
+		switch spec.Platforms[0] {
+		case "linux":
+			return " [Linux only]"
+		case "darwin":
+			return " [macOS only]"
+		}
+	}
+	return " [" + strings.Join(spec.Platforms, "/") + " only]"
+}
+
 func writeGroupHelp(out *strings.Builder, names []string) {
 	for _, name := range names {
 		spec, ok := commandIndex[name]
 		if !ok {
 			continue
 		}
-		summary := spec.Summary
-		if runtime.GOOS != "linux" && spec.LinuxOnly {
-			summary += " [Linux only]"
-		}
+		summary := spec.Summary + platformBadge(spec)
 		fmt.Fprintf(out, "  %-14s %s\n", spec.Name, summary)
 	}
 }
@@ -778,8 +828,8 @@ func renderCommandHelp(spec commandSpec) string {
 	} else if spec.Summary != "" {
 		fmt.Fprintf(&out, "\n%s.\n", spec.Summary)
 	}
-	if spec.LinuxOnly && runtime.GOOS != "linux" {
-		fmt.Fprintf(&out, "\nPlatform note: this command requires Linux (current host: %s/%s).\n", runtime.GOOS, runtime.GOARCH)
+	if badge := platformBadge(spec); badge != "" {
+		fmt.Fprintf(&out, "\nPlatform note: this command is restricted to%s (current host: %s/%s).\n", badge, runtime.GOOS, runtime.GOARCH)
 	}
 	if len(spec.Flags) > 0 {
 		out.WriteString("\nOptions:\n")

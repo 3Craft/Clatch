@@ -28,34 +28,17 @@ func runExplain(args []string) (any, error) {
 	var live bool
 	flags := options.flags("explain")
 	flags.StringVar(&openwrtPath, "openwrt", "", "OpenWrt gateway configuration file")
-	flags.BoolVar(&live, "live", false, "also inspect the live kernel TCX LPM trie (Linux only)")
+	flags.BoolVar(&live, "live", false, "also inspect live kernel state (Linux TCX or macOS PF; requires root)")
 
-	var target string
-	var flagArgs []string
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			if i+1 < len(args) && target == "" {
-				target = args[i+1]
-				if i+2 < len(args) {
-					return nil, usageError("unexpected arguments")
-				}
-			}
-			break
-		}
-		if strings.HasPrefix(arg, "-") {
-			flagArgs = append(flagArgs, arg)
-			if (arg == "--config" || arg == "-config" || arg == "--openwrt" || arg == "-openwrt" ||
-				arg == "--format" || arg == "-format") && i+1 < len(args) {
-				i++
-				flagArgs = append(flagArgs, args[i])
-			}
-			continue
-		}
-		if target != "" {
-			return nil, usageError("supply a single IP address to explain")
-		}
-		target = arg
+	flagArgs, positional := splitMixedFlags(args, map[string]bool{
+		"config": true, "openwrt": true, "format": true,
+	})
+	if len(positional) > 1 {
+		return nil, usageError("supply a single IP address to explain")
+	}
+	target := ""
+	if len(positional) == 1 {
+		target = positional[0]
 	}
 	if err := flags.Parse(flagArgs); err != nil {
 		return nil, usageError("%v", err)

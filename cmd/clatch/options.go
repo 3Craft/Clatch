@@ -19,11 +19,15 @@ type inspection struct {
 	text  string
 }
 
+type formatOptions struct {
+	json   bool
+	format string
+}
+
 type inspectionOptions struct {
+	formatOptions
 	config   string
 	explicit bool
-	json     bool
-	format   string
 }
 
 type errorDetail struct {
@@ -94,16 +98,21 @@ func wantJSON(args []string) bool {
 	return jsonMode
 }
 
-func (o *inspectionOptions) flags(name string) *flag.FlagSet {
+func (o *formatOptions) flags(name string) *flag.FlagSet {
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	flags.StringVar(&o.config, "config", "", "gateway configuration")
 	flags.BoolVar(&o.json, "json", false, "write a JSON report")
 	flags.StringVar(&o.format, "format", "", "output format: text or json")
 	return flags
 }
 
-func (o *inspectionOptions) resolveFormat(flags *flag.FlagSet) error {
+func (o *inspectionOptions) flags(name string) *flag.FlagSet {
+	flags := o.formatOptions.flags(name)
+	flags.StringVar(&o.config, "config", "", "gateway configuration")
+	return flags
+}
+
+func (o *formatOptions) resolveFormat(flags *flag.FlagSet) error {
 	jsonSet := false
 	formatSet := false
 	flags.Visit(func(f *flag.Flag) {
@@ -218,11 +227,12 @@ func checkReport(options inspectionOptions, data map[string]any, text string, er
 		data = make(map[string]any)
 	}
 	if options.json || err != nil {
-		data["passed"], data["config"] = err == nil, options.config
+		data["ok"], data["passed"], data["config"] = err == nil, err == nil, options.config
 	}
 	if err != nil {
 		data["error"] = err.Error()
 		detail := classifyError(err, "")
+		data["error_detail"] = detail
 		if detail.Code != "" {
 			data["error_code"] = detail.Code
 		}
@@ -296,25 +306,9 @@ func classifyError(err error, topic string) errorDetail {
 
 // splitSimpleFlags extracts --json / --format flags from positional subcommands.
 func splitSimpleFlags(name string, args []string) ([]string, bool, error) {
-	var options inspectionOptions
+	var options formatOptions
 	flags := options.flags(name)
-	var positional, flagArgs []string
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			positional = append(positional, args[i+1:]...)
-			break
-		}
-		if strings.HasPrefix(arg, "-") {
-			flagArgs = append(flagArgs, arg)
-			if (arg == "--format" || arg == "-format" || arg == "--config" || arg == "-config") && i+1 < len(args) {
-				i++
-				flagArgs = append(flagArgs, args[i])
-			}
-			continue
-		}
-		positional = append(positional, arg)
-	}
+	flagArgs, positional := splitMixedFlags(args, map[string]bool{"format": true})
 	if err := flags.Parse(flagArgs); err != nil {
 		return nil, false, usageError("%v", err)
 	}

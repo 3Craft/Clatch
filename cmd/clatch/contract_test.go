@@ -75,17 +75,32 @@ func TestHelpAndCompletionContractAlignment(t *testing.T) {
 		return false
 	}
 	for cmd, flags := range map[string][]string{
-		"whitelist": {"--from-mihomo", "--resolve", "--dns", "--geoip", "--geoip-code"},
-		"install":   {"--trial", "--config", "--profile"},
-		"init":      {"--policy", "--from-mihomo", "--resolve", "--anchor", "--tun-cidr", "--expect-empty-aaaa"},
-		"pf":        {"--tun", "--main", "--sync-mihomo", "--interface", "--limit"},
-		"watch":     {"--interval", "--once", "--sync-mihomo", "--dns"},
+		"whitelist":  {"--from-mihomo", "--resolve", "--dns", "--geoip", "--geoip-code"},
+		"install":    {"--trial", "--config", "--profile"},
+		"init":       {"--policy", "--from-mihomo", "--resolve", "--anchor", "--tun-cidr", "--expect-empty-aaaa"},
+		"pf":         {"--tun", "--main", "--label", "--force", "--sync-mihomo", "--interface", "--limit"},
+		"watch":      {"--interval", "--once", "--sync-mihomo", "--dns"},
+		"schema":     {"--list", "--json", "--format"},
+		"completion": {"--json", "--format"},
+		"nft":        {"--json", "--format"},
+		"native":     {"--stage", "--transparent-type", "--v2raya-confdir", "--config", "--check"},
+		"tproxy":     {"--json", "--format"},
 	} {
 		for _, f := range flags {
 			if !hasFlag(cmd, f) {
 				t.Fatalf("help catalog for %q missing flag %q", cmd, f)
 			}
 		}
+	}
+
+	// Every LinuxOnly command must declare explicit Platforms=["linux"] for consistent help --json metadata.
+	for _, spec := range commandCatalog {
+		if spec.LinuxOnly && !slices.Equal(spec.Platforms, []string{"linux"}) {
+			t.Fatalf("command %q has LinuxOnly=true but Platforms=%v, want [linux]", spec.Name, spec.Platforms)
+		}
+	}
+	if !commandIndex["diagnostic"].RequiresRoot {
+		t.Fatal("diagnostic command must declare RequiresRoot=true")
 	}
 
 	// Verify root help lists pf and watch.
@@ -178,5 +193,31 @@ func TestHelpFormatFlagTopicAndPlatformContracts(t *testing.T) {
 		if code := execute([]string{"pf", "log", "--json"}, &stdout, &stderr); code != 2 {
 			t.Fatalf("pf log --json returned exit %d, want 2", code)
 		}
+	}
+
+	// Non-config commands must reject unknown --config flag with exit 2 instead of silently ignoring it.
+	for _, args := range [][]string{
+		{"version", "--config", "/tmp/c.json"},
+		{"schema", "--list", "--config", "/tmp/c.json"},
+		{"completion", "bash", "--config", "/tmp/c.json"},
+		{"init", "policy", "--config", "/tmp/c.json"},
+		{"pf", "render", "--config", "/tmp/a.json", "/tmp/b.json"},
+		{"pf", "launchd", "--config", "/tmp/a.json", "/tmp/b.json"},
+	} {
+		stdout.Reset()
+		stderr.Reset()
+		if code := execute(args, &stdout, &stderr); code != 2 {
+			t.Fatalf("%v returned exit %d, want 2", args, code)
+		}
+	}
+
+	// checkReport must include ok and error_detail consistently alongside legacy fields.
+	rep, err := checkReport(inspectionOptions{formatOptions: formatOptions{json: true}, config: "/tmp/x.json"}, nil, "", errors.New("boom"))
+	if err == nil {
+		t.Fatal("expected error from checkReport")
+	}
+	m, ok := rep.value.(map[string]any)
+	if !ok || m["ok"] != false || m["passed"] != false || m["error_detail"] == nil {
+		t.Fatalf("unexpected checkReport payload: %#v", rep.value)
 	}
 }

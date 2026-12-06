@@ -70,7 +70,7 @@ func currentVersion() versionInfo {
 }
 
 func runVersion(args []string) (any, error) {
-	var options inspectionOptions
+	var options formatOptions
 	var short bool
 	flags := options.flags("version")
 	flags.BoolVar(&short, "short", false, "print only the concise version string")
@@ -125,6 +125,8 @@ func (v versionInfo) text() string {
 	bpfState := "external"
 	if v.EmbeddedBPF {
 		bpfState = "embedded"
+	} else if v.GOOS == "darwin" {
+		bpfState = "unavailable (macOS PF host guard & offline verifier)"
 	} else if v.GOOS != "linux" {
 		bpfState = "unavailable (offline verifier build)"
 	}

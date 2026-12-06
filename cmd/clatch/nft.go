@@ -2,7 +2,6 @@ package main
 
 import (
 	"strconv"
-	"strings"
 
 	"clatch-gateway/internal/firewall"
 	"clatch-gateway/internal/policy"
@@ -12,27 +11,11 @@ func runNFT(args []string) (any, error) {
 	if len(args) == 0 || args[0] != "render" {
 		return nil, errUsage
 	}
-	var options inspectionOptions
-	flags := options.flags("nft render")
-	var positional []string
-	var flagArgs []string
-	for i := 1; i < len(args); i++ {
-		if strings.HasPrefix(args[i], "-") {
-			flagArgs = append(flagArgs, args[i])
-			if (args[i] == "--config" || args[i] == "-config" || args[i] == "--format" || args[i] == "-format") && i+1 < len(args) {
-				i++
-				flagArgs = append(flagArgs, args[i])
-			}
-			continue
-		}
-		positional = append(positional, args[i])
-	}
-	if err := flags.Parse(flagArgs); err != nil {
-		return nil, usageError("%v", err)
-	}
-	if err := options.resolveFormat(flags); err != nil {
+	positional, asJSON, err := splitSimpleFlags("nft render", args[1:])
+	if err != nil {
 		return nil, err
 	}
+	options := formatOptions{json: asJSON}
 	if len(positional) != 1 && len(positional) != 2 {
 		return nil, errUsage
 	}

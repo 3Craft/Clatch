@@ -3,11 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/netip"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"clatch-gateway/internal/deploy"
@@ -36,7 +33,7 @@ func runInit(args []string) (any, error) {
 }
 
 func runInitProfile(args []string) (any, error) {
-	var options inspectionOptions
+	var options formatOptions
 	flags := options.flags("init profile")
 	backend := flags.String("backend", "xray-core", "proxy backend: xray-core, mihomo, v2ray-core, or v2raya")
 	mode := flags.String("mode", "tproxy", "interception mode: tproxy or tun")
@@ -165,7 +162,7 @@ func runInitProfile(args []string) (any, error) {
 }
 
 func runInitPolicy(args []string) (any, error) {
-	var options inspectionOptions
+	var options formatOptions
 	flags := options.flags("init policy")
 	output := flags.String("output", "", "write generated JSON to path")
 	force := flags.Bool("force", false, "overwrite existing output file")
@@ -267,7 +264,7 @@ func runInitPolicy(args []string) (any, error) {
 }
 
 func runInitHealth(args []string) (any, error) {
-	var options inspectionOptions
+	var options formatOptions
 	flags := options.flags("init health")
 	dnsAddr := flags.String("dns", "", "IPv4 resolver address or address:port")
 	conntrack := flags.Bool("conntrack", false, "enable conntrack verification")
@@ -317,7 +314,7 @@ func runInitHealth(args []string) (any, error) {
 }
 
 func runInitRouted(args []string) (any, error) {
-	var options inspectionOptions
+	var options formatOptions
 	flags := options.flags("init routed")
 	policyPath := flags.String("policy", "/etc/clatch/policy.json", "approved policy file path")
 	output := flags.String("output", "", "write generated JSON to path")
@@ -376,7 +373,7 @@ func runInitRouted(args []string) (any, error) {
 }
 
 func runInitMacOS(args []string) (any, error) {
-	var options inspectionOptions
+	var options formatOptions
 	flags := options.flags("init macos")
 	policyPath := flags.String("policy", "/etc/clatch/policy.json", "approved direct IPv4 CIDR/node policy file path")
 	anchor := flags.String("anchor", policy.DefaultMacOSAnchor, "PF anchor name")
@@ -465,7 +462,7 @@ func runInitMacOS(args []string) (any, error) {
 		fmt.Sprintf("clatch config check --config %s", cfgTarget),
 		fmt.Sprintf("clatch pf render %s", cfgTarget),
 		fmt.Sprintf("clatch install plan --config %s", cfgTarget),
-		fmt.Sprintf("sudo clatch install apply --config %s --trial 60", cfgTarget),
+		fmt.Sprintf("sudo clatch install apply --config %s --trial 600", cfgTarget),
 	)
 	return writeInitOutput("macos", doc, *output, *force, options.json, nextSteps)
 }
@@ -482,17 +479,7 @@ func writeInitOutput(schemaName string, doc any, output string, force, asJSON bo
 			text:  string(pretty),
 		}, nil
 	}
-	if !force {
-		if _, err := os.Lstat(output); err == nil {
-			return nil, fmt.Errorf("refusing to overwrite existing file %s (pass --force to replace)", output)
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return nil, err
-		}
-	}
-	if err := os.MkdirAll(filepath.Dir(output), 0755); err != nil {
-		return nil, err
-	}
-	if err := system.WriteAtomic(output, pretty, 0600); err != nil {
+	if err := system.WriteAtomicExclusive(output, pretty, 0600, force); err != nil {
 		return nil, err
 	}
 	payload := map[string]any{

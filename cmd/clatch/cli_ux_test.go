@@ -229,72 +229,119 @@ func TestInitGeneratesValidConfigs(t *testing.T) {
 
 func TestExampleDeployFilesAreValid(t *testing.T) {
 	root := filepath.Join("..", "..", "deploy")
-	for _, name := range []string{"standalone.example.json", "mihomo-tun.example.json", "v2raya.example.json"} {
-		checks := deploy.CheckInstallProfileSchema(filepath.Join(root, "debian", name))
-		if len(checks) == 0 || checks[0].ID != "profile.schema" || checks[0].Status != "pass" {
-			t.Fatalf("deploy/debian/%s failed profile schema check: %+v", name, checks)
-		}
+	allExamples, err := filepath.Glob(filepath.Join(root, "*", "*.example.json"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := policy.ReadSource(filepath.Join(root, "debian", "policy.example.json")); err != nil {
-		t.Fatalf("deploy/debian/policy.example.json invalid: %v", err)
+	if len(allExamples) < 9 {
+		t.Fatalf("expected at least 9 deploy example JSON files, found %d: %v", len(allExamples), allExamples)
 	}
+
 	owrtPolicyPath, err := filepath.Abs(filepath.Join(root, "openwrt", "policy.example.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := policy.ReadSource(owrtPolicyPath); err != nil {
-		t.Fatalf("deploy/openwrt/policy.example.json invalid: %v", err)
-	}
-	// Validate deploy/openwrt/openwrt.example.json by substituting the policy path to the repo example.
-	rawOwrt, err := os.ReadFile(filepath.Join(root, "openwrt", "openwrt.example.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var owrtDoc map[string]any
-	if err := json.Unmarshal(rawOwrt, &owrtDoc); err != nil {
-		t.Fatalf("deploy/openwrt/openwrt.example.json invalid JSON: %v", err)
-	}
-	owrtDoc["policy"] = owrtPolicyPath
-	tmp := t.TempDir()
-	owrtTestPath := filepath.Join(tmp, "openwrt.json")
-	writeJSONFile(t, owrtTestPath, owrtDoc)
-	if _, err := policy.ReadRoutedConfig(owrtTestPath); err != nil {
-		t.Fatalf("deploy/openwrt/openwrt.example.json invalid: %v", err)
-	}
-
-	// Validate deploy/macos/{macos,policy}.example.json.
 	macosPolicyPath, err := filepath.Abs(filepath.Join(root, "macos", "policy.example.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := policy.ReadSource(macosPolicyPath); err != nil {
-		t.Fatalf("deploy/macos/policy.example.json invalid: %v", err)
-	}
-	rawMacOS, err := os.ReadFile(filepath.Join(root, "macos", "macos.example.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var macosDoc map[string]any
-	if err := json.Unmarshal(rawMacOS, &macosDoc); err != nil {
-		t.Fatalf("deploy/macos/macos.example.json invalid JSON: %v", err)
-	}
-	macosDoc["policy"] = macosPolicyPath
-	macosTestPath := filepath.Join(tmp, "macos.json")
-	writeJSONFile(t, macosTestPath, macosDoc)
-	if _, err := policy.ReadMacOSConfig(macosTestPath); err != nil {
-		t.Fatalf("deploy/macos/macos.example.json invalid: %v", err)
+	tmp := t.TempDir()
+
+	assertSchemaKeysAllowed := func(t *testing.T, schemaName, filePath string) {
+		t.Helper()
+		raw, err := os.ReadFile(filePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("%s invalid JSON: %v", filePath, err)
+		}
+		var schema schemaNode
+		if err := json.Unmarshal([]byte(schemaCatalog[schemaName].Schema), &schema); err != nil {
+			t.Fatalf("schema %s invalid JSON: %v", schemaName, err)
+		}
+		for k := range doc {
+			if _, ok := schema.Properties[k]; !ok {
+				t.Fatalf("%s contains key %q not declared in schema %q", filePath, k, schemaName)
+			}
+		}
+		for _, req := range schema.Required {
+			if _, ok := doc[req]; !ok {
+				t.Fatalf("%s missing required key %q from schema %q", filePath, req, schemaName)
+			}
+		}
 	}
 
-	// Validate deploy/debian/health.example.json via temp dir copy named health.json.
-	rawHealth, err := os.ReadFile(filepath.Join(root, "debian", "health.example.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(tmp, "health.json"), rawHealth, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := health.ReadDefaults(filepath.Join(tmp, "config.json")); err != nil {
-		t.Fatalf("deploy/debian/health.example.json invalid: %v", err)
+	for _, examplePath := range allExamples {
+		rel, _ := filepath.Rel(root, examplePath)
+		base := filepath.Base(examplePath)
+		dir := filepath.Base(filepath.Dir(examplePath))
+		t.Run(rel, func(t *testing.T) {
+			switch {
+			case base == "policy.example.json":
+				assertSchemaKeysAllowed(t, "policy-source", examplePath)
+				if _, err := policy.ReadSource(examplePath); err != nil {
+					t.Fatalf("%s invalid: %v", rel, err)
+				}
+			case base == "health.example.json":
+				assertSchemaKeysAllowed(t, "health", examplePath)
+				rawHealth, err := os.ReadFile(examplePath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				subDir := filepath.Join(tmp, "health")
+				if err := os.MkdirAll(subDir, 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(subDir, "health.json"), rawHealth, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := health.ReadDefaults(filepath.Join(subDir, "config.json")); err != nil {
+					t.Fatalf("%s invalid: %v", rel, err)
+				}
+			case dir == "openwrt" && base == "openwrt.example.json":
+				assertSchemaKeysAllowed(t, "openwrt", examplePath)
+				rawOwrt, err := os.ReadFile(examplePath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var owrtDoc map[string]any
+				if err := json.Unmarshal(rawOwrt, &owrtDoc); err != nil {
+					t.Fatal(err)
+				}
+				owrtDoc["policy"] = owrtPolicyPath
+				owrtTestPath := filepath.Join(tmp, "openwrt.json")
+				writeJSONFile(t, owrtTestPath, owrtDoc)
+				if _, err := policy.ReadRoutedConfig(owrtTestPath); err != nil {
+					t.Fatalf("%s invalid: %v", rel, err)
+				}
+			case dir == "macos" && base == "macos.example.json":
+				assertSchemaKeysAllowed(t, "macos", examplePath)
+				rawMacOS, err := os.ReadFile(examplePath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var macosDoc map[string]any
+				if err := json.Unmarshal(rawMacOS, &macosDoc); err != nil {
+					t.Fatal(err)
+				}
+				macosDoc["policy"] = macosPolicyPath
+				macosTestPath := filepath.Join(tmp, "macos.json")
+				writeJSONFile(t, macosTestPath, macosDoc)
+				if _, err := policy.ReadMacOSConfig(macosTestPath); err != nil {
+					t.Fatalf("%s invalid: %v", rel, err)
+				}
+			case dir == "debian":
+				assertSchemaKeysAllowed(t, "install-profile", examplePath)
+				checks := deploy.CheckInstallProfileSchema(examplePath)
+				if len(checks) == 0 || checks[0].ID != "profile.schema" || checks[0].Status != "pass" {
+					t.Fatalf("%s failed profile schema check: %+v", rel, checks)
+				}
+			default:
+				t.Fatalf("unclassified example file %s; add validation branch", rel)
+			}
+		})
 	}
 }
 

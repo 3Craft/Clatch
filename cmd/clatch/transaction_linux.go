@@ -25,24 +25,9 @@ func runPolicy(args []string) (any, error) {
 	flags.StringVar(&dirFlag, "dir", "", "policy transaction directory")
 	flags.StringVar(&sourceFlag, "source", "", "candidate policy source JSON")
 
-	var positional, flagArgs []string
-	for i := 1; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			positional = append(positional, args[i+1:]...)
-			break
-		}
-		if strings.HasPrefix(arg, "-") {
-			flagArgs = append(flagArgs, arg)
-			if (arg == "--config" || arg == "-config" || arg == "--dir" || arg == "-dir" ||
-				arg == "--source" || arg == "-source" || arg == "--format" || arg == "-format") && i+1 < len(args) {
-				i++
-				flagArgs = append(flagArgs, args[i])
-			}
-			continue
-		}
-		positional = append(positional, arg)
-	}
+	flagArgs, positional := splitMixedFlags(args[1:], map[string]bool{
+		"config": true, "dir": true, "source": true, "format": true,
+	})
 	if err := flags.Parse(flagArgs); err != nil {
 		return nil, usageError("%v", err)
 	}

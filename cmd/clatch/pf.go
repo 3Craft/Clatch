@@ -1,11 +1,8 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -51,19 +48,17 @@ func runPFRender(args []string) (any, error) {
 	if err := flags.Parse(flagArgs); err != nil {
 		return nil, usageError("%v", err)
 	}
-	if err := options.resolveFormat(flags); err != nil {
-		return nil, err
-	}
 	if len(positional) > 1 {
 		return nil, errUsage
 	}
-	configPath := options.config
+	posConfig := ""
 	if len(positional) == 1 {
-		configPath = positional[0]
+		posConfig = positional[0]
 	}
-	if configPath == "" {
-		configPath = policy.DefaultConfigPath
+	if err := options.resolve(flags, posConfig); err != nil {
+		return nil, err
 	}
+	configPath := options.config
 
 	cfg, err := policy.ReadMacOSConfig(configPath)
 	if err != nil {
@@ -131,30 +126,18 @@ func runPFLaunchd(args []string) (any, error) {
 	if len(positionals) > 1 {
 		return nil, errUsage
 	}
-	if err := options.resolve(flags, ""); err != nil {
+	posConfig := ""
+	if len(positionals) == 1 {
+		posConfig = positionals[0]
+	}
+	if err := options.resolve(flags, posConfig); err != nil {
 		return nil, err
 	}
 	cfgPath := options.config
-	if len(positionals) == 1 {
-		cfgPath = positionals[0]
-	}
-	if cfgPath == "" {
-		cfgPath = policy.DefaultConfigPath
-	}
 
 	plist := firewall.RenderMacOSLaunchDaemon(*label, *binaryPath, cfgPath, *interval, *syncMihomo, *dnsServer)
 	if *output != "" {
-		if !*force {
-			if _, err := os.Lstat(*output); err == nil {
-				return nil, fmt.Errorf("refusing to overwrite existing file %s (pass --force to replace)", *output)
-			} else if !errors.Is(err, os.ErrNotExist) {
-				return nil, err
-			}
-		}
-		if err := os.MkdirAll(filepath.Dir(*output), 0755); err != nil {
-			return nil, err
-		}
-		if err := system.WriteAtomic(*output, []byte(plist), 0644); err != nil {
+		if err := system.WriteAtomicExclusive(*output, []byte(plist), 0644, *force); err != nil {
 			return nil, err
 		}
 		payload := map[string]any{

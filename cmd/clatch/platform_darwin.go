@@ -331,19 +331,17 @@ func runMacOSInstall(args []string) (any, error) {
 		if err := flags.Parse(flagArgs); err != nil {
 			return nil, usageError("%v", err)
 		}
-		if err := options.resolve(flags, ""); err != nil {
-			return nil, err
-		}
 		if len(positional) > 1 {
 			return nil, usageError("unexpected arguments")
 		}
-		cfgArg := options.config
-		explicit := options.explicit
+		posConfig := ""
 		if len(positional) == 1 {
-			cfgArg = positional[0]
-			explicit = true
+			posConfig = positional[0]
 		}
-		cfgPath, err := resolveMacOSTarget(cfgArg, explicit, "install plan")
+		if err := options.resolve(flags, posConfig); err != nil {
+			return nil, err
+		}
+		cfgPath, err := resolveMacOSTarget(options.config, options.explicit, "install plan")
 		if err != nil {
 			return nil, err
 		}
@@ -381,19 +379,17 @@ func runMacOSInstall(args []string) (any, error) {
 		if err := flags.Parse(flagArgs); err != nil {
 			return nil, usageError("%v", err)
 		}
-		if err := options.resolve(flags, ""); err != nil {
-			return nil, err
-		}
 		if len(positional) > 1 {
 			return nil, usageError("unexpected arguments")
 		}
-		cfgArg := options.config
-		explicit := options.explicit
+		posConfig := ""
 		if len(positional) == 1 {
-			cfgArg = positional[0]
-			explicit = true
+			posConfig = positional[0]
 		}
-		cfgPath, err := resolveMacOSTarget(cfgArg, explicit, "install apply")
+		if err := options.resolve(flags, posConfig); err != nil {
+			return nil, err
+		}
+		cfgPath, err := resolveMacOSTarget(options.config, options.explicit, "install apply")
 		if err != nil {
 			return nil, err
 		}
@@ -714,7 +710,7 @@ func runMacOSWatch(args []string, stdout io.Writer) (any, error) {
 }
 
 func runPFLog(args []string, stdout, stderr io.Writer) (any, error) {
-	var options inspectionOptions
+	var options formatOptions
 	var iface string
 	var limit int
 	flags := options.flags("pf log")

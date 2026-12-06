@@ -23,25 +23,9 @@ func runInstall(args []string) (any, error) {
 	flags.StringVar(&backupFlag, "backup", "", "absolute backup directory path")
 	flags.StringVar(&protoDir, "proto-dir", "/lib/netifd/proto", "OpenWrt netifd protocol handler directory")
 
-	var positional, flagArgs []string
-	for i := 1; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			positional = append(positional, args[i+1:]...)
-			break
-		}
-		if strings.HasPrefix(arg, "-") {
-			flagArgs = append(flagArgs, arg)
-			if (arg == "--profile" || arg == "-profile" || arg == "--backup" || arg == "-backup" ||
-				arg == "--proto-dir" || arg == "-proto-dir" ||
-				arg == "--format" || arg == "-format" || arg == "--config" || arg == "-config") && i+1 < len(args) {
-				i++
-				flagArgs = append(flagArgs, args[i])
-			}
-			continue
-		}
-		positional = append(positional, arg)
-	}
+	flagArgs, positional := splitMixedFlags(args[1:], map[string]bool{
+		"profile": true, "backup": true, "proto-dir": true, "format": true, "config": true,
+	})
 	if err := flags.Parse(flagArgs); err != nil {
 		return nil, usageError("%v", err)
 	}

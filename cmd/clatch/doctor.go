@@ -162,7 +162,7 @@ func runDoctorChecks(configPath string, configExplicit bool, profilePath, openwr
 		report.NextSteps = append(report.NextSteps,
 			fmt.Sprintf("clatch pf render %s", configPath),
 			fmt.Sprintf("clatch install plan --config %s", configPath),
-			fmt.Sprintf("sudo clatch install apply --config %s --trial 60", configPath),
+			fmt.Sprintf("sudo clatch install apply --config %s --trial 600", configPath),
 		)
 	} else if primaryRouted || checkLegacy != "" {
 		report.NextSteps = append(report.NextSteps,
