@@ -12,25 +12,20 @@ import (
 	"github.com/cilium/ebpf"
 )
 
-var counterNames = [...]string{
-	"allow_direct", "allow_return", "allow_diagnostic", "allow_arp", "allow_ndp",
-	"deny_destination", "deny_return", "deny_parse", "deny_ipv6", "deny_policy",
-}
-
 func readPolicy(dir string, legacy bool) (Settings, ebpf.MapID, Policy, error) {
-	outer, err := openMap(dir, "policy_sets")
+	outer, err := openMap(dir, MapPolicySets)
 	if err != nil {
 		return Settings{}, 0, nil, err
 	}
 	defer outer.Close()
-	config, err := openMap(dir, "settings")
+	config, err := openMap(dir, MapSettings)
 	if err != nil {
 		return Settings{}, 0, nil, err
 	}
 	defer config.Close()
 
 	size := config.ValueSize()
-	if size != 12 && !(legacy && size == 8) {
+	if size != SettingsSize && !(legacy && size == LegacySettingsSize) {
 		return Settings{}, 0, nil, fmt.Errorf("unexpected settings size %d", size)
 	}
 	zero := uint32(0)
@@ -45,7 +40,7 @@ func readPolicy(dir string, legacy bool) (Settings, ebpf.MapID, Policy, error) {
 		DiagnosticUID: binary.NativeEndian.Uint32(raw),
 		PublicIPv6:    binary.NativeEndian.Uint32(raw[4:]),
 	}
-	if size == 12 {
+	if size == SettingsSize {
 		settings.TrustedTUNIfindex = binary.NativeEndian.Uint32(raw[8:])
 	}
 	var id ebpf.MapID
@@ -57,8 +52,8 @@ func readPolicy(dir string, legacy bool) (Settings, ebpf.MapID, Policy, error) {
 		return Settings{}, 0, nil, err
 	}
 	defer inner.Close()
-	if inner.Type() != ebpf.LPMTrie || inner.KeySize() != 24 ||
-		inner.ValueSize() != 4 || inner.MaxEntries() != maxEntries {
+	if inner.Type() != ebpf.LPMTrie || inner.KeySize() != PrefixKeySize ||
+		inner.ValueSize() != MapValueSize || inner.MaxEntries() != maxEntries {
 		return Settings{}, 0, nil, errors.New("active policy map has an incompatible ABI")
 	}
 	entries := make(Policy)
@@ -108,13 +103,13 @@ func ReadActivePolicy(dir string) (Policy, error) {
 }
 
 func UpdatePolicy(dir string, policy Policy) error {
-	outer, err := openMap(dir, "policy_sets")
+	outer, err := openMap(dir, MapPolicySets)
 	if err != nil {
 		return err
 	}
 	defer outer.Close()
-	if outer.Type() != ebpf.ArrayOfMaps || outer.KeySize() != 4 ||
-		outer.ValueSize() != 4 || outer.MaxEntries() != 1 {
+	if outer.Type() != ebpf.ArrayOfMaps || outer.KeySize() != MapKeySize ||
+		outer.ValueSize() != MapValueSize || outer.MaxEntries() != 1 {
 		return errors.New("invalid policy map selector")
 	}
 	fresh, err := newPolicy(policy)
@@ -127,13 +122,13 @@ func UpdatePolicy(dir string, policy Policy) error {
 }
 
 func Stats(dir string) (map[string]uint64, error) {
-	counter, err := openMap(dir, "counters")
+	counter, err := openMap(dir, MapCounters)
 	if err != nil {
 		return nil, err
 	}
 	defer counter.Close()
-	if counter.Type() != ebpf.PerCPUArray || counter.KeySize() != 4 ||
-		counter.ValueSize() != 8 || counter.MaxEntries() != uint32(len(counterNames)) {
+	if counter.Type() != ebpf.PerCPUArray || counter.KeySize() != MapKeySize ||
+		counter.ValueSize() != CounterValueSize || counter.MaxEntries() != uint32(len(counterNames)) {
 		return nil, errors.New("invalid guard counters map")
 	}
 	totals := make(map[string]uint64, len(counterNames))

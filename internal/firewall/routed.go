@@ -20,7 +20,17 @@ func QuoteDevices(list []string) string {
 }
 
 // RenderRoutedGuard renders the deterministic inet nftables ruleset for a routed-WAN gateway.
-func RenderRoutedGuard(c policy.RoutedConfig) string {
+// Note: direct4 intentionally omits auto-merge for compatibility with older OpenWrt nftables
+// kernels; policy.Parse already collapses and deduplicates all prefixes before rendering.
+func RenderRoutedGuard(c policy.RoutedConfig) (string, error) {
+	if len(c.Uplinks) == 0 || len(c.LANDevices) == 0 {
+		return "", fmt.Errorf("routed guard rendering requires at least one uplink and one LAN device")
+	}
+	lan4 := strings.TrimSpace(c.LAN4Elements())
+	direct4 := strings.TrimSpace(c.Direct4Elements())
+	if lan4 == "" || direct4 == "" {
+		return "", fmt.Errorf("routed guard rendering requires non-empty IPv4 LAN and direct prefix sets")
+	}
 	wan := make([]string, 0, len(c.Uplinks))
 	for _, u := range c.Uplinks {
 		wan = append(wan, u.Device)
@@ -52,5 +62,5 @@ table inet %[1]s {
   counter drop
  }
 }
-`, RoutedTableName, QuoteDevices(wan), QuoteDevices(c.LANDevices), QuoteDevices(local), c.LAN4Elements(), c.Direct4Elements())
+`, RoutedTableName, QuoteDevices(wan), QuoteDevices(c.LANDevices), QuoteDevices(local), lan4, direct4), nil
 }

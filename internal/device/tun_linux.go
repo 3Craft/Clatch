@@ -133,11 +133,7 @@ func PrepareManaged() (Identity, error) {
 	if err != nil {
 		return Identity{}, err
 	}
-	data, err := json.Marshal(actual)
-	if err != nil {
-		return Identity{}, err
-	}
-	if err := system.WriteAtomic(statePath, append(data, '\n'), 0600); err != nil {
+	if err := system.WriteJSONAtomic(statePath, actual, 0600); err != nil {
 		return Identity{}, err
 	}
 	return actual, nil

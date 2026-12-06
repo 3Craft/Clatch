@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"clatch-gateway/internal/firewall"
 	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/system"
 
@@ -22,7 +23,7 @@ import (
 
 const (
 	TUNIPv4       = "10.0.85.2"
-	TUNBypassMark = "0x80"
+	TUNBypassMark = firewall.BypassMark
 	tunName       = "tun0"
 	tunAddress    = TUNIPv4 + "/30"
 	tunState      = "/run/clatch-v2raya-tun.json"
@@ -404,9 +405,5 @@ func Publish(snapshot Snapshot) error {
 		}
 		return nil
 	}
-	raw, err := json.Marshal(snapshot)
-	if err != nil {
-		return err
-	}
-	return system.WriteAtomic(tunState, append(raw, '\n'), 0600)
+	return system.WriteJSONAtomic(tunState, snapshot, 0600)
 }

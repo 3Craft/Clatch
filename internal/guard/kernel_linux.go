@@ -10,23 +10,17 @@ import (
 	"os"
 	"path/filepath"
 
+	"clatch-gateway/internal/policy"
+
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
 	"golang.org/x/sys/unix"
 )
 
 const (
-	programName = "gateway_egress"
-	wanProgram  = "wan_egress"
+	programName = ProgramGateway
+	wanProgram  = ProgramWAN
 )
-
-var mapNames = [...]string{"policy_sets", "settings", "counters"}
-
-type Settings struct {
-	DiagnosticUID     uint32 `json:"diagnostic_uid"`
-	PublicIPv6        uint32 `json:"public_ipv6"`
-	TrustedTUNIfindex uint32 `json:"trusted_tun_ifindex"`
-}
 
 type LinkInfo struct {
 	Ifindex   uint32         `json:"ifindex"`
@@ -56,7 +50,7 @@ type ActivePolicy struct {
 func loadCollection(path, name string) (*ebpf.Collection, error) {
 	var spec *ebpf.CollectionSpec
 	var err error
-	if path == "-" {
+	if path == EmbeddedObjectPath {
 		if len(embeddedObject) == 0 {
 			return nil, errors.New("build with embedded_bpf or supply an eBPF object path")
 		}
@@ -109,8 +103,8 @@ func newPolicy(entries Policy) (*ebpf.Map, error) {
 		return nil, err
 	}
 	m, err := ebpf.NewMap(&ebpf.MapSpec{
-		Name: "clatch_policy", Type: ebpf.LPMTrie, KeySize: 24,
-		ValueSize: 4, MaxEntries: maxEntries, Flags: unix.BPF_F_NO_PREALLOC,
+		Name: "clatch_policy", Type: ebpf.LPMTrie, KeySize: PrefixKeySize,
+		ValueSize: MapValueSize, MaxEntries: maxEntries, Flags: unix.BPF_F_NO_PREALLOC,
 	})
 	if err != nil {
 		return nil, err
@@ -128,7 +122,7 @@ func createGeneration(object, dir string, entries Policy, settings Settings, all
 	if err := validateSettings(settings); err != nil {
 		return nil, err
 	}
-	if filepath.Clean(dir) != dir || !filepath.IsAbs(dir) {
+	if !policy.CanonicalFilePath(dir) {
 		return nil, fmt.Errorf("pin directory must be a canonical absolute path: %s", dir)
 	}
 	var fs unix.Statfs_t
@@ -155,16 +149,16 @@ func createGeneration(object, dir string, entries Policy, settings Settings, all
 	}()
 
 	zero := uint32(0)
-	if err := collection.Maps["policy_sets"].Update(&zero, inner, ebpf.UpdateAny); err != nil {
+	if err := collection.Maps[MapPolicySets].Update(&zero, inner, ebpf.UpdateAny); err != nil {
 		return nil, fmt.Errorf("install initial policy: %w", err)
 	}
-	config := collection.Maps["settings"]
+	config := collection.Maps[MapSettings]
 	var value any = &settings
-	legacy := config.ValueSize() == 8
+	legacy := config.ValueSize() == LegacySettingsSize
 	switch {
 	case legacy && allowLegacy && settings.TrustedTUNIfindex == 0:
 		value = &[2]uint32{settings.DiagnosticUID, settings.PublicIPv6}
-	case config.ValueSize() == 12 && !allowLegacy:
+	case config.ValueSize() == SettingsSize && !allowLegacy:
 	default:
 		return nil, fmt.Errorf("BPF settings ABI differs from the selected attachment mode")
 	}
@@ -208,7 +202,7 @@ func Prepare(object, dir string, policy Policy, settings Settings) (Prepared, er
 		_ = removePins(dir, false)
 		return Prepared{}, err
 	}
-	return Prepared{ProgramID: id, SettingsSize: 12, TrustedTUNIfindex: settings.TrustedTUNIfindex}, nil
+	return Prepared{ProgramID: id, SettingsSize: SettingsSize, TrustedTUNIfindex: settings.TrustedTUNIfindex}, nil
 }
 
 func interfaceIndex(iface string) (int, error) {
@@ -321,7 +315,7 @@ func verifyProgramMaps(prog *ebpf.Program, dir string, legacy bool, name string)
 		return 0, 0, errors.New("unexpected egress program type, name or map count")
 	}
 	types := [...]ebpf.MapType{ebpf.ArrayOfMaps, ebpf.Array, ebpf.PerCPUArray}
-	values := [...]uint32{4, 12, 8}
+	values := [...]uint32{MapValueSize, SettingsSize, CounterValueSize}
 	counts := [...]uint32{1, 1, uint32(len(counterNames))}
 	var settingsSize uint32
 	for i, name := range mapNames {
@@ -335,12 +329,12 @@ func verifyProgramMaps(prog *ebpf.Program, dir string, legacy bool, name string)
 			return 0, 0, err
 		}
 		mapID, present := props.ID()
-		sameSize := props.ValueSize == values[i] || legacy && name == "settings" && props.ValueSize == 8
+		sameSize := props.ValueSize == values[i] || legacy && name == MapSettings && props.ValueSize == LegacySettingsSize
 		if !present || !containsMap(ids, mapID) || props.Type != types[i] ||
-			props.KeySize != 4 || !sameSize || props.MaxEntries != counts[i] {
+			props.KeySize != MapKeySize || !sameSize || props.MaxEntries != counts[i] {
 			return 0, 0, fmt.Errorf("pinned map %s differs from the egress program", name)
 		}
-		if name == "settings" {
+		if name == MapSettings {
 			settingsSize = props.ValueSize
 		}
 	}
@@ -418,7 +412,7 @@ func VerifyStandalone(iface, dir string) (LinkInfo, error) {
 }
 
 func removePins(dir string, removeLink bool) error {
-	names := []string{"program", "policy_sets", "settings", "counters"}
+	names := []string{"program", MapPolicySets, MapSettings, MapCounters}
 	if removeLink {
 		names = append(names, "link")
 	}

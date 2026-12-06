@@ -39,7 +39,10 @@ func InstallCapture(config policy.Config, approved policy.Approved) error {
 	if err != nil {
 		return err
 	}
-	rules := firewall.RenderNativeCapture(config, approved, local, port, TUNBypassMark, TUNIPv4)
+	rules, err := firewall.RenderNativeCapture(config, approved, local, port, TUNBypassMark, TUNIPv4)
+	if err != nil {
+		return err
+	}
 	if err := firewall.ApplyRules(rules); err != nil {
 		return err
 	}

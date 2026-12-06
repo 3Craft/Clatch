@@ -43,10 +43,16 @@ func TestRenderRoutedGuardUnmanagedEgressDevice(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		rules := RenderRoutedGuard(loaded)
+		rules, err := RenderRoutedGuard(loaded)
+		if err != nil {
+			t.Fatalf("RenderRoutedGuard failed: %v", err)
+		}
 		if !strings.Contains(rules, `set local_devices { type ifname; elements = { "lo", "br-lan", "eth2" }; }`) ||
 			!strings.Contains(rules, `set lan { type ifname; elements = { "br-lan" }; }`) {
 			t.Fatalf("unmanaged egress changed the protected LAN ingress set:\n%s", rules)
 		}
+	}
+	if _, err := RenderRoutedGuard(policy.RoutedConfig{}); err == nil {
+		t.Fatal("expected RenderRoutedGuard to reject empty config")
 	}
 }

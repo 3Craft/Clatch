@@ -1,22 +1,26 @@
 package firewall
 
 import (
+	"bytes"
+	"encoding/xml"
 	"fmt"
 	"strings"
 	"time"
+
+	"clatch-gateway/internal/policy"
 )
 
 // RenderMacOSLaunchDaemon renders a macOS LaunchDaemon plist that keeps `clatch watch`
 // running at boot so PF anchor enforcement and dynamic Mihomo utun tracking self-heal.
 func RenderMacOSLaunchDaemon(label, binaryPath, configPath string, interval time.Duration, syncMihomo bool, dnsServer string) string {
 	if label == "" {
-		label = "com.clatch.guard"
+		label = policy.DefaultMacOSAnchor
 	}
 	if binaryPath == "" {
 		binaryPath = "/usr/local/bin/clatch"
 	}
 	if configPath == "" {
-		configPath = "/etc/clatch/config.json"
+		configPath = policy.DefaultConfigPath
 	}
 	if interval <= 0 {
 		interval = 3 * time.Second
@@ -56,12 +60,7 @@ func RenderMacOSLaunchDaemon(label, binaryPath, configPath string, interval time
 }
 
 func xmlEscape(s string) string {
-	replacer := strings.NewReplacer(
-		"&", "&amp;",
-		"<", "&lt;",
-		">", "&gt;",
-		`"`, "&quot;",
-		"'", "&apos;",
-	)
-	return replacer.Replace(s)
+	var buf bytes.Buffer
+	_ = xml.EscapeText(&buf, []byte(s))
+	return buf.String()
 }

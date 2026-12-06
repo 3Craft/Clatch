@@ -61,3 +61,20 @@ func TestPolicyRejectsUnsafeEntries(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingsAndCountersABI(t *testing.T) {
+	var s Settings
+	if size := unsafe.Sizeof(s); size != SettingsSize {
+		t.Fatalf("Settings size = %d, want %d (bpf/guard.h struct guard_settings)", size, SettingsSize)
+	}
+	if unsafe.Offsetof(s.DiagnosticUID) != 0 || unsafe.Offsetof(s.PublicIPv6) != 4 || unsafe.Offsetof(s.TrustedTUNIfindex) != 8 {
+		t.Fatalf("unexpected Settings offsets: uid=%d ipv6=%d tun=%d",
+			unsafe.Offsetof(s.DiagnosticUID), unsafe.Offsetof(s.PublicIPv6), unsafe.Offsetof(s.TrustedTUNIfindex))
+	}
+	if len(counterNames) != 10 {
+		t.Fatalf("counterNames length = %d, want 10 (bpf/guard.h enum verdict_counter)", len(counterNames))
+	}
+	if len(mapNames) != 3 {
+		t.Fatalf("mapNames length = %d, want 3", len(mapNames))
+	}
+}

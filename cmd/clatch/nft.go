@@ -45,7 +45,10 @@ func runNFT(args []string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		rules := firewall.RenderRoutedGuard(cfg)
+		rules, err := firewall.RenderRoutedGuard(cfg)
+		if err != nil {
+			return nil, err
+		}
 		res := inspection{
 			value: map[string]any{
 				"config":          configPath,

@@ -42,7 +42,11 @@ func StartManagedTUN(configPath string) (state, error) {
 			Ifindex: identity.Ifindex, Interface: gate.Config.Interface,
 		}
 		direct := policy.Elements(gate.Approved.Prefixes, 32)
-		return managedTUN.start(owner, firewall.RenderManagedTUN(direct, gate.Config.Interface), tproxy, routedTPROXY)
+		rules, err := firewall.RenderManagedTUN(direct, gate.Config.Interface)
+		if err != nil {
+			return err
+		}
+		return managedTUN.start(owner, rules, tproxy, routedTPROXY)
 	})
 	return owner, err
 }

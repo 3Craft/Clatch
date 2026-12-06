@@ -337,7 +337,10 @@ func AttachedRoutedPins(cfg policy.RoutedConfig) ([]string, error) {
 }
 
 func applyRoutedTable(cfg policy.RoutedConfig) error {
-	rules := firewall.RenderRoutedGuard(cfg)
+	rules, err := firewall.RenderRoutedGuard(cfg)
+	if err != nil {
+		return err
+	}
 	if err := firewall.ApplyTable(firewall.RoutedTableName, rules, "", routedFingerprint); err != nil {
 		return err
 	}
@@ -364,7 +367,11 @@ func verifyRoutedUplink(cfg policy.RoutedConfig, uplink policy.Uplink) (guard.Li
 			fpPath = legacyRoutedFingerprint
 		}
 	}
-	if err := firewall.VerifyTable(firewall.RoutedTableName, firewall.RenderRoutedGuard(cfg), fpPath); err != nil {
+	rules, err := firewall.RenderRoutedGuard(cfg)
+	if err != nil {
+		return guard.LinkInfo{}, err
+	}
+	if err := firewall.VerifyTable(firewall.RoutedTableName, rules, fpPath); err != nil {
 		return guard.LinkInfo{}, err
 	}
 	return status, nil

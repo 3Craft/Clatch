@@ -49,6 +49,21 @@ func TestWriteAtomicAndWriteJSONAtomic(t *testing.T) {
 	if err != nil || string(raw) != "updated\n" {
 		t.Fatalf("unexpected overwritten contents: %q (err=%v)", string(raw), err)
 	}
+
+	// WriteAtomicExclusive creates parent dirs and refuses overwrite unless force=true.
+	nested := filepath.Join(dir, "sub", "file.conf")
+	if err := WriteAtomicExclusive(nested, []byte("v1"), 0600, false); err != nil {
+		t.Fatalf("WriteAtomicExclusive initial write failed: %v", err)
+	}
+	if err := WriteAtomicExclusive(nested, []byte("v2"), 0600, false); err == nil {
+		t.Fatal("WriteAtomicExclusive should refuse overwriting existing file without force")
+	}
+	if err := WriteAtomicExclusive(nested, []byte("v2"), 0600, true); err != nil {
+		t.Fatalf("WriteAtomicExclusive force overwrite failed: %v", err)
+	}
+	if got, err := os.ReadFile(nested); err != nil || string(got) != "v2" {
+		t.Fatalf("unexpected force-overwritten contents: %q (err=%v)", string(got), err)
+	}
 }
 
 func TestCommandAndCommandContextTimeout(t *testing.T) {

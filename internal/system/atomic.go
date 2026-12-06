@@ -2,6 +2,8 @@ package system
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 )
@@ -45,4 +47,20 @@ func WriteJSONAtomic(path string, value any, mode os.FileMode) error {
 		return err
 	}
 	return WriteAtomic(path, append(data, '\n'), mode)
+}
+
+// WriteAtomicExclusive creates parent directories as needed and atomically writes
+// data to path, refusing to overwrite an existing file unless force is true.
+func WriteAtomicExclusive(path string, data []byte, mode os.FileMode, force bool) error {
+	if !force {
+		if _, err := os.Stat(path); err == nil {
+			return fmt.Errorf("file %s already exists (use --force to overwrite)", path)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return err
+	}
+	return WriteAtomic(path, data, mode)
 }
