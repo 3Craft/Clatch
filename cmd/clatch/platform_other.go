@@ -22,18 +22,7 @@ func runPlatformCommand(args []string, _, _ io.Writer) (any, error) {
 	}
 	switch args[0] {
 	case "whitelist":
-		cfgPath, explicit := extractConfigFlag(args[1:])
-		target, err := resolveGatewayTarget(cfgPath, explicit, "")
-		if err != nil {
-			return nil, err
-		}
-		if target.Mode == modeRouted {
-			return runRoutedWhitelist(args[1:])
-		}
-		if target.Mode == modeMacOS {
-			return runMacOSWhitelist(args[1:])
-		}
-		return nil, unsupportedPlatformError(topicFor(args))
+		return dispatchWhitelist(args[1:], nil)
 	case "watch":
 		return nil, unsupportedPlatformFor("watch", "macOS")
 	case "status", "health", "stats", "guard", "install", "uninstall",
@@ -94,10 +83,5 @@ func runHostDoctorChecks(report *doctorReport, _ string) {
 }
 
 func checkDoctorProfile(path string) []doctorCheck {
-	raw := deploy.CheckInstallProfileSchema(path)
-	out := make([]doctorCheck, 0, len(raw))
-	for _, c := range raw {
-		out = append(out, doctorCheck{ID: c.ID, Status: c.Status, Message: c.Message, Hint: c.Hint})
-	}
-	return out
+	return convertProfileChecks(deploy.CheckInstallProfileSchema(path))
 }

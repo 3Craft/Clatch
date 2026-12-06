@@ -10,6 +10,24 @@ import (
 	"strings"
 )
 
+func dispatchWhitelist(args []string, nativeFn func([]string) (any, error)) (any, error) {
+	cfgPath, explicit := extractConfigFlag(args)
+	target, err := resolveGatewayTarget(cfgPath, explicit, "")
+	if err != nil {
+		return nil, err
+	}
+	if target.Mode == modeRouted {
+		return runRoutedWhitelist(args)
+	}
+	if target.Mode == modeMacOS {
+		return runMacOSWhitelist(args)
+	}
+	if nativeFn != nil {
+		return nativeFn(args)
+	}
+	return nil, unsupportedPlatformError(topicFor(append([]string{"whitelist"}, args...)))
+}
+
 func parseBoolFlag(name, val string) (bool, error) {
 	switch strings.ToLower(strings.TrimSpace(val)) {
 	case "true", "1":

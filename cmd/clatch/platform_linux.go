@@ -239,28 +239,19 @@ func explainRoutedLiveKernel(addr netip.Addr, cfg policy.RoutedConfig) (policy.V
 }
 
 func explainLiveKernel(addr netip.Addr, pins string) (policy.Verdict, error) {
-	active, err := guard.Dump(pins)
+	active, err := guard.ReadActivePolicy(pins)
 	if err != nil {
 		return policy.Verdict{}, err
 	}
-	liveEntries := make(policy.RuleSet, len(active.Entries))
-	for _, row := range active.Entries {
-		p, pErr := netip.ParsePrefix(row[1].(string))
-		if pErr != nil {
-			continue
-		}
-		liveEntries[p] = row[2].(uint32)
+	liveEntries, err := active.ToRuleSet()
+	if err != nil {
+		return policy.Verdict{}, err
 	}
 	return policy.Explain(addr, liveEntries), nil
 }
 
 func checkDoctorProfile(path string) []doctorCheck {
-	raw := deploy.CheckInstallProfile(path)
-	out := make([]doctorCheck, 0, len(raw))
-	for _, c := range raw {
-		out = append(out, doctorCheck{ID: c.ID, Status: c.Status, Message: c.Message, Hint: c.Hint})
-	}
-	return out
+	return convertProfileChecks(deploy.CheckInstallProfile(path))
 }
 
 func runHostDoctorChecks(report *doctorReport, profilePath string) {

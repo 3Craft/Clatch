@@ -6,8 +6,17 @@ import (
 	"runtime"
 	"strings"
 
+	"clatch-gateway/internal/deploy"
 	"clatch-gateway/internal/policy"
 )
+
+func convertProfileChecks(raw []deploy.ProfileCheck) []doctorCheck {
+	out := make([]doctorCheck, 0, len(raw))
+	for _, c := range raw {
+		out = append(out, doctorCheck{ID: c.ID, Status: c.Status, Message: c.Message, Hint: c.Hint})
+	}
+	return out
+}
 
 type doctorCheck struct {
 	ID      string `json:"id"`

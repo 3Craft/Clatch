@@ -11,17 +11,10 @@ import (
 )
 
 func runWhitelist(args []string) (any, error) {
-	cfgPath, explicit := extractConfigFlag(args)
-	target, err := resolveGatewayTarget(cfgPath, explicit, "")
-	if err != nil {
-		return nil, err
-	}
-	if target.Mode == modeRouted {
-		return runRoutedWhitelist(args)
-	}
-	if target.Mode == modeMacOS {
-		return runMacOSWhitelist(args)
-	}
+	return dispatchWhitelist(args, runNativeWhitelist)
+}
+
+func runNativeWhitelist(args []string) (any, error) {
 	req, file, asJSON, err := parseWhitelistArgs(args)
 	if err != nil {
 		return nil, err

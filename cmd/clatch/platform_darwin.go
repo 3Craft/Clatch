@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"flag"
 	"fmt"
 	"io"
 	"net/netip"
@@ -49,18 +48,7 @@ func runPlatformCommand(args []string, stdout, _ io.Writer) (any, error) {
 	case "watch":
 		return runMacOSWatch(args[1:], stdout)
 	case "whitelist":
-		cfgPath, explicit := extractConfigFlag(args[1:])
-		target, err := resolveGatewayTarget(cfgPath, explicit, "")
-		if err != nil {
-			return nil, err
-		}
-		if target.Mode == modeMacOS {
-			return runMacOSWhitelist(args[1:])
-		}
-		if target.Mode == modeRouted {
-			return runRoutedWhitelist(args[1:])
-		}
-		return nil, unsupportedPlatformError(topicFor(args))
+		return dispatchWhitelist(args[1:], nil)
 	case "policy", "diagnostic", "bpf", "native", "tproxy", "managed-tun":
 		return nil, unsupportedPlatformError(topicFor(args))
 	case "recover":
@@ -194,12 +182,7 @@ func runHostDoctorChecks(report *doctorReport, _ string) {
 }
 
 func checkDoctorProfile(path string) []doctorCheck {
-	raw := deploy.CheckInstallProfileSchema(path)
-	out := make([]doctorCheck, 0, len(raw))
-	for _, c := range raw {
-		out = append(out, doctorCheck{ID: c.ID, Status: c.Status, Message: c.Message, Hint: c.Hint})
-	}
-	return out
+	return convertProfileChecks(deploy.CheckInstallProfileSchema(path))
 }
 
 func resolveMacOSTarget(configPath string, explicit bool, topic string) (string, error) {
@@ -580,32 +563,8 @@ func runMacOSStats(args []string) (any, error) {
 }
 
 func runMacOSHealth(args []string) (any, error) {
-	var request health.Request
-	var options inspectionOptions
-	flags := options.flags("health")
-	flags.StringVar(&request.DirectURL, "direct-url", health.DefaultDirectURL, "direct HTTPS probe URL")
-	flags.StringVar(&request.ProxyURL, "proxy-url", health.DefaultProxyURL, "proxied exit-IP HTTPS probe URL")
-	flags.BoolVar(&request.EmptyAAAA, "expect-empty-aaaa", false, "require a successful empty IPv6 DNS answer")
-	flags.Func("dns", "IPv4 resolver address or address:port", func(value string) error {
-		address, err := health.ParseResolver(value)
-		request.Resolver = address
-		return err
-	})
-	flags.Func("expected-exit", "approved IPv4 proxy exit address (repeatable)", func(v string) error {
-		addr, err := netip.ParseAddr(strings.TrimSpace(v))
-		if err != nil || !addr.Is4() {
-			return fmt.Errorf("invalid IPv4 exit address %q", v)
-		}
-		request.Exits = append(request.Exits, addr)
-		return nil
-	})
-	if err := flags.Parse(args); err != nil {
-		return nil, usageError("%v", err)
-	}
-	if flags.NArg() != 0 {
-		return nil, usageError("unexpected arguments")
-	}
-	if err := options.resolve(flags, ""); err != nil {
+	options, request, specified, err := parseHealthArgs(args, false)
+	if err != nil {
 		return nil, err
 	}
 	cfgPath, err := resolveMacOSTarget(options.config, options.explicit, "health")
@@ -618,26 +577,7 @@ func runMacOSHealth(args []string) (any, error) {
 	if err != nil {
 		return failedHealth(options, request, err)
 	}
-	specified := make(map[string]bool)
-	flags.Visit(func(f *flag.Flag) { specified[f.Name] = true })
-	if !specified["expect-empty-aaaa"] {
-		request.EmptyAAAA = defaults.EmptyAAAA
-	}
-	if !specified["direct-url"] && defaults.DirectURL != "" {
-		request.DirectURL = defaults.DirectURL
-	}
-	if !specified["proxy-url"] && defaults.ProxyURL != "" {
-		request.ProxyURL = defaults.ProxyURL
-	}
-	if len(defaults.DNSProbes) > 0 {
-		request.DNSProbes = defaults.DNSProbes
-	}
-	if len(request.Exits) == 0 {
-		request.Exits = defaults.ExpectedExits
-	}
-	if !request.Resolver.IsValid() && defaults.DNS != "" {
-		request.Resolver, _ = health.ParseResolver(defaults.DNS)
-	}
+	applyHealthDefaults(&request, specified, defaults, false)
 	report, err := health.Check(context.Background(), request)
 	res := inspection{value: report}
 	if !options.json {

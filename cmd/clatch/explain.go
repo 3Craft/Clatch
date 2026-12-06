@@ -77,19 +77,8 @@ func runExplain(args []string) (any, error) {
 		}
 		if live {
 			liveVerdict, liveErr := explainMacOSLivePF(addr, cfg)
-			if liveErr != nil {
-				if errors.Is(liveErr, errUnsupportedPlatform) {
-					return nil, liveErr
-				}
-				report.LiveChecked = true
-				report.LiveError = liveErr.Error()
-			} else {
-				report.LiveChecked = true
-				report.LiveVerdict = &liveVerdict
-				matches := liveVerdict.Decision == verdict.Decision &&
-					liveVerdict.MatchedPrefix == verdict.MatchedPrefix &&
-					liveVerdict.FlagMask == verdict.FlagMask
-				report.LiveMatches = &matches
+			if err := attachLiveExplanation(&report, liveVerdict, liveErr); err != nil {
+				return nil, err
 			}
 		}
 		if !verdict.AllowedDirect && addr.Is4() {
@@ -112,19 +101,8 @@ func runExplain(args []string) (any, error) {
 		}
 		if live {
 			liveVerdict, liveErr := explainRoutedLiveKernel(addr, cfg)
-			if liveErr != nil {
-				if errors.Is(liveErr, errUnsupportedPlatform) {
-					return nil, liveErr
-				}
-				report.LiveChecked = true
-				report.LiveError = liveErr.Error()
-			} else {
-				report.LiveChecked = true
-				report.LiveVerdict = &liveVerdict
-				matches := liveVerdict.Decision == verdict.Decision &&
-					liveVerdict.MatchedPrefix == verdict.MatchedPrefix &&
-					liveVerdict.FlagMask == verdict.FlagMask
-				report.LiveMatches = &matches
+			if err := attachLiveExplanation(&report, liveVerdict, liveErr); err != nil {
+				return nil, err
 			}
 		}
 		if !verdict.AllowedDirect && addr.Is4() {
@@ -152,19 +130,8 @@ func runExplain(args []string) (any, error) {
 		}
 		if live {
 			liveVerdict, liveErr := explainLiveKernel(addr, cfg.Pins)
-			if liveErr != nil {
-				if errors.Is(liveErr, errUnsupportedPlatform) {
-					return nil, liveErr
-				}
-				report.LiveChecked = true
-				report.LiveError = liveErr.Error()
-			} else {
-				report.LiveChecked = true
-				report.LiveVerdict = &liveVerdict
-				matches := liveVerdict.Decision == verdict.Decision &&
-					liveVerdict.MatchedPrefix == verdict.MatchedPrefix &&
-					liveVerdict.FlagMask == verdict.FlagMask
-				report.LiveMatches = &matches
+			if err := attachLiveExplanation(&report, liveVerdict, liveErr); err != nil {
+				return nil, err
 			}
 		}
 		if !verdict.AllowedDirect && addr.Is4() {
@@ -191,6 +158,24 @@ func runExplain(args []string) (any, error) {
 		return res, fmt.Errorf("live kernel TCX check failed: %s", report.LiveError)
 	}
 	return res, nil
+}
+
+func attachLiveExplanation(report *explainReport, liveVerdict policy.Verdict, liveErr error) error {
+	if liveErr != nil {
+		if errors.Is(liveErr, errUnsupportedPlatform) {
+			return liveErr
+		}
+		report.LiveChecked = true
+		report.LiveError = liveErr.Error()
+		return nil
+	}
+	report.LiveChecked = true
+	report.LiveVerdict = &liveVerdict
+	matches := liveVerdict.Decision == report.Verdict.Decision &&
+		liveVerdict.MatchedPrefix == report.Verdict.MatchedPrefix &&
+		liveVerdict.FlagMask == report.Verdict.FlagMask
+	report.LiveMatches = &matches
+	return nil
 }
 
 func (r explainReport) text() string {

@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"net/netip"
 	"os"
@@ -16,33 +15,8 @@ import (
 )
 
 func runHealth(args []string) (any, error) {
-	var request health.Request
-	var options inspectionOptions
-	flags := options.flags("health")
-	flags.StringVar(&request.DirectURL, "direct-url", health.DefaultDirectURL, "direct application probe")
-	flags.StringVar(&request.ProxyURL, "proxy-url", health.DefaultProxyURL, "application probe that returns the proxy exit address")
-	flags.BoolVar(&request.EmptyAAAA, "expect-empty-aaaa", false, "require a successful empty IPv6 DNS answer")
-	flags.BoolVar(&request.Marks, "conntrack", false, "check the tracked HTTPS flows on this gateway")
-	flags.Func("dns", "IPv4 resolver address or address:port", func(value string) error {
-		address, err := health.ParseResolver(value)
-		request.Resolver = address
-		return err
-	})
-	flags.Func("expected-exit", "approved IPv4 exit address, repeatable", func(value string) error {
-		address, err := netip.ParseAddr(value)
-		if err != nil || !address.Is4() {
-			return fmt.Errorf("invalid IPv4 proxy exit address")
-		}
-		request.Exits = append(request.Exits, address)
-		return nil
-	})
-	if err := flags.Parse(args); err != nil {
-		return nil, usageError("%v", err)
-	}
-	if flags.NArg() != 0 {
-		return nil, usageError("unexpected arguments")
-	}
-	if err := options.resolve(flags, ""); err != nil {
+	options, request, specified, err := parseHealthArgs(args, true)
+	if err != nil {
 		return nil, err
 	}
 	target, err := resolveGatewayTarget(options.config, options.explicit, "")
@@ -54,29 +28,7 @@ func runHealth(args []string) (any, error) {
 	if err != nil {
 		return failedHealth(options, request, err)
 	}
-	specified := make(map[string]bool)
-	flags.Visit(func(flag *flag.Flag) { specified[flag.Name] = true })
-	if !specified["conntrack"] {
-		request.Marks = defaults.Conntrack
-	}
-	if !specified["expect-empty-aaaa"] {
-		request.EmptyAAAA = defaults.EmptyAAAA
-	}
-	if !specified["direct-url"] && defaults.DirectURL != "" {
-		request.DirectURL = defaults.DirectURL
-	}
-	if !specified["proxy-url"] && defaults.ProxyURL != "" {
-		request.ProxyURL = defaults.ProxyURL
-	}
-	if len(defaults.DNSProbes) > 0 {
-		request.DNSProbes = defaults.DNSProbes
-	}
-	if len(request.Exits) == 0 {
-		request.Exits = defaults.ExpectedExits
-	}
-	if !request.Resolver.IsValid() && defaults.DNS != "" {
-		request.Resolver, _ = health.ParseResolver(defaults.DNS)
-	}
+	applyHealthDefaults(&request, specified, defaults, true)
 	if target.Mode == modeSingleArm && (options.explicit || !request.Resolver.IsValid()) {
 		config, err := policy.ReadConfig(target.Path)
 		if err != nil && (options.explicit || !errors.Is(err, os.ErrNotExist)) {

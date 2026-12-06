@@ -1,12 +1,75 @@
 package main
 
 import (
+	"flag"
 	"fmt"
+	"net/netip"
 	"strings"
 	"time"
 
 	"clatch-gateway/internal/health"
 )
+
+func parseHealthArgs(args []string, allowConntrack bool) (inspectionOptions, health.Request, map[string]bool, error) {
+	var request health.Request
+	var options inspectionOptions
+	flags := options.flags("health")
+	flags.StringVar(&request.DirectURL, "direct-url", health.DefaultDirectURL, "direct HTTPS probe URL")
+	flags.StringVar(&request.ProxyURL, "proxy-url", health.DefaultProxyURL, "proxied exit-IP HTTPS probe URL")
+	flags.BoolVar(&request.EmptyAAAA, "expect-empty-aaaa", false, "require a successful empty IPv6 DNS answer")
+	if allowConntrack {
+		flags.BoolVar(&request.Marks, "conntrack", false, "check the tracked HTTPS flows on this gateway")
+	}
+	flags.Func("dns", "IPv4 resolver address or address:port", func(value string) error {
+		address, err := health.ParseResolver(value)
+		request.Resolver = address
+		return err
+	})
+	flags.Func("expected-exit", "approved IPv4 exit address (repeatable)", func(v string) error {
+		addr, err := netip.ParseAddr(strings.TrimSpace(v))
+		if err != nil || !addr.Is4() {
+			return fmt.Errorf("invalid IPv4 proxy exit address %q", v)
+		}
+		request.Exits = append(request.Exits, addr)
+		return nil
+	})
+	if err := flags.Parse(args); err != nil {
+		return options, request, nil, usageError("%v", err)
+	}
+	if flags.NArg() != 0 {
+		return options, request, nil, usageError("unexpected arguments")
+	}
+	if err := options.resolve(flags, ""); err != nil {
+		return options, request, nil, err
+	}
+	specified := make(map[string]bool)
+	flags.Visit(func(f *flag.Flag) { specified[f.Name] = true })
+	return options, request, specified, nil
+}
+
+func applyHealthDefaults(request *health.Request, specified map[string]bool, defaults health.Defaults, allowConntrack bool) {
+	if allowConntrack && !specified["conntrack"] {
+		request.Marks = defaults.Conntrack
+	}
+	if !specified["expect-empty-aaaa"] {
+		request.EmptyAAAA = defaults.EmptyAAAA
+	}
+	if !specified["direct-url"] && defaults.DirectURL != "" {
+		request.DirectURL = defaults.DirectURL
+	}
+	if !specified["proxy-url"] && defaults.ProxyURL != "" {
+		request.ProxyURL = defaults.ProxyURL
+	}
+	if len(defaults.DNSProbes) > 0 {
+		request.DNSProbes = defaults.DNSProbes
+	}
+	if len(request.Exits) == 0 {
+		request.Exits = defaults.ExpectedExits
+	}
+	if !request.Resolver.IsValid() && defaults.DNS != "" {
+		request.Resolver, _ = health.ParseResolver(defaults.DNS)
+	}
+}
 
 func failedHealth(options inspectionOptions, request health.Request, err error) (inspection, error) {
 	report := health.Report{
