@@ -40,3 +40,56 @@ func TestExtractAnchorTUNsAndPrefixEquality(t *testing.T) {
 		t.Fatal("expected masked prefix slices to be equal")
 	}
 }
+
+func TestPFOutputParsersAndStatusClassifier(t *testing.T) {
+	enabled, err := parsePFEnabled("Status: Enabled for 0 days\nDebug: Urgent\n")
+	if err != nil || !enabled {
+		t.Fatalf("parsePFEnabled enabled = %v, err=%v", enabled, err)
+	}
+	disabled, err := parsePFEnabled("Status: Disabled\n")
+	if err != nil || disabled {
+		t.Fatalf("parsePFEnabled disabled = %v, err=%v", disabled, err)
+	}
+	if _, err := parsePFEnabled("unexpected output"); err == nil {
+		t.Fatal("expected parsePFEnabled to fail without Status line")
+	}
+
+	if tok := parseEnablePFToken("pf enabled\nToken : 1234567890\n"); tok != "1234567890" {
+		t.Fatalf("parseEnablePFToken = %q, want 1234567890", tok)
+	}
+
+	entries, err := parsePFTableEntries("  198.51.100.10\n  10.0.0.0/8\n")
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("parsePFTableEntries = %v, err=%v", entries, err)
+	}
+
+	if !parseMainAnchorAttached("scrub-anchor \"com.apple/*\"\nanchor \"com.clatch.guard\"\n", "com.clatch.guard") {
+		t.Fatal("expected anchor to be detected")
+	}
+	if parseMainAnchorAttached("anchor \"com.apple/*\"\n", "com.clatch.guard") {
+		t.Fatal("unexpected anchor match")
+	}
+
+	rules := parseAnchorRules("\n pass quick on lo0 \n\n block drop out all \n")
+	if len(rules) != 2 || rules[0] != "pass quick on lo0" {
+		t.Fatalf("unexpected parseAnchorRules: %v", rules)
+	}
+
+	iface, gw := parseRouteDefault("   route to: default\n    gateway: 192.168.1.1\n  interface: en0\n")
+	if iface != "en0" || gw != "192.168.1.1" {
+		t.Fatalf("parseRouteDefault = (%q, %q), want (en0, 192.168.1.1)", iface, gw)
+	}
+
+	if got := classifyStatus(VerifyReport{PFEnabled: false, MainAnchorAttached: false}, false); got != "inactive" {
+		t.Fatalf("classifyStatus inactive = %q", got)
+	}
+	if got := classifyStatus(VerifyReport{PFEnabled: true, Passed: false}, false); got != "degraded" {
+		t.Fatalf("classifyStatus degraded = %q", got)
+	}
+	if got := classifyStatus(VerifyReport{PFEnabled: true, Passed: true}, true); got != "pending" {
+		t.Fatalf("classifyStatus pending = %q", got)
+	}
+	if got := classifyStatus(VerifyReport{PFEnabled: true, Passed: true}, false); got != "healthy" {
+		t.Fatalf("classifyStatus healthy = %q", got)
+	}
+}

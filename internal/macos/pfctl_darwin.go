@@ -3,11 +3,9 @@
 package macos
 
 import (
-	"fmt"
 	"net/netip"
 	"strings"
 
-	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/system"
 )
 
@@ -31,13 +29,7 @@ func PFEnabled() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	for line := range strings.SplitSeq(string(out), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "Status:") {
-			return strings.Contains(trimmed, "Enabled"), nil
-		}
-	}
-	return false, fmt.Errorf("unable to parse PF status from pfctl -s info")
+	return parsePFEnabled(string(out))
 }
 
 // EnablePF acquires a PF enable reference token (`pfctl -E`) and returns the token string.
@@ -46,18 +38,7 @@ func EnablePF() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for line := range strings.SplitSeq(string(out), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "Token") {
-			if _, rhs, ok := strings.Cut(trimmed, ":"); ok {
-				tok := strings.TrimSpace(rhs)
-				if tok != "" {
-					return tok, nil
-				}
-			}
-		}
-	}
-	return "", nil
+	return parseEnablePFToken(string(out)), nil
 }
 
 // DisablePFToken releases a previously acquired PF enable reference token (`pfctl -X <token>`).
@@ -100,18 +81,7 @@ func ShowTable(anchor, tableName string) ([]netip.Prefix, error) {
 	if err != nil {
 		return nil, err
 	}
-	var raw []string
-	for line := range strings.SplitSeq(string(out), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			continue
-		}
-		raw = append(raw, trimmed)
-	}
-	if len(raw) == 0 {
-		return nil, nil
-	}
-	return policy.ParseIPv4Entries(raw)
+	return parsePFTableEntries(string(out))
 }
 
 // HasMainAnchor checks whether the live main PF ruleset references the given anchor.
@@ -120,13 +90,7 @@ func HasMainAnchor(anchor string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	needle := fmt.Sprintf("anchor %q", anchor)
-	for line := range strings.SplitSeq(string(out), "\n") {
-		if strings.Contains(line, needle) {
-			return true, nil
-		}
-	}
-	return false, nil
+	return parseMainAnchorAttached(string(out), anchor), nil
 }
 
 // ShowAnchorRules returns the active rules loaded inside an anchor.
@@ -135,14 +99,7 @@ func ShowAnchorRules(anchor string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var rules []string
-	for line := range strings.SplitSeq(string(out), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed != "" {
-			rules = append(rules, trimmed)
-		}
-	}
-	return rules, nil
+	return parseAnchorRules(string(out)), nil
 }
 
 // ShowLabelStats parses `pfctl -a <anchor> -sl` into per-label counters.

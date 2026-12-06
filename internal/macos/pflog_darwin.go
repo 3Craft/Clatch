@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -48,8 +47,8 @@ func EnsurePFLogInterface(iface string) error {
 // StreamPFLog streams denied packet records from pflog0 using macOS tcpdump,
 // creating and bringing up the pflog interface automatically if needed.
 func StreamPFLog(ctx context.Context, iface string, limit int, stdout, stderr io.Writer) error {
-	if os.Geteuid() != 0 {
-		return fmt.Errorf("root privileges are required to capture %s (re-run with sudo): %w", iface, os.ErrPermission)
+	if err := requireRoot("capture " + iface); err != nil {
+		return err
 	}
 	if iface == "" {
 		iface = "pflog0"

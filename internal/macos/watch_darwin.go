@@ -4,45 +4,19 @@ package macos
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"clatch-gateway/internal/policy"
-	"clatch-gateway/internal/system"
 )
-
-// WatchOptions configures the macOS PF / utun / Mihomo self-healing watchdog loop.
-type WatchOptions struct {
-	ConfigPath string
-	Interval   time.Duration
-	Once       bool
-	SyncMihomo bool
-	DNSServer  string
-	JSON       bool
-	Out        io.Writer
-}
-
-// WatchEvent records one watchdog reconciliation outcome.
-type WatchEvent struct {
-	Timestamp      string   `json:"timestamp"`
-	Action         string   `json:"action"` // healthy, healed_pf, healed_tun, synced_mihomo, error
-	Anchor         string   `json:"anchor"`
-	TUNDevices     []string `json:"tun_devices"`
-	DirectNetworks int      `json:"direct_networks"`
-	AddedNodes     []string `json:"added_nodes,omitempty"`
-	Detail         string   `json:"detail"`
-}
 
 // Watch continuously verifies macOS PF enforcement and active proxy utun alignment,
 // auto-reloading the PF anchor/table whenever drift is detected.
 func Watch(ctx context.Context, opts WatchOptions) (WatchEvent, error) {
-	if os.Geteuid() != 0 {
-		return WatchEvent{}, fmt.Errorf("root privileges are required to run `clatch watch` (re-run with sudo): %w", os.ErrPermission)
+	if err := requireRoot("run `clatch watch`"); err != nil {
+		return WatchEvent{}, err
 	}
 	if opts.Interval <= 0 {
 		opts.Interval = 3 * time.Second
@@ -62,24 +36,26 @@ func Watch(ctx context.Context, opts WatchOptions) (WatchEvent, error) {
 				sig := fmt.Sprintf("%d:%d", info.ModTime().UnixNano(), info.Size())
 				if sig != lastProxySig {
 					lastProxySig = sig
-					if added, sErr := syncMihomoNodes(ctx, opts.ConfigPath, cfg, opts.DNSServer); sErr == nil && len(added) > 0 {
-						tuns, _ := DetectTUNDevices(cfg)
-						reloadedCfg, _ := policy.ReadMacOSConfig(opts.ConfigPath)
+					if res, sErr := syncMihomoNodes(ctx, opts.ConfigPath, cfg, opts.DNSServer); sErr == nil && len(res.Added) > 0 {
+						tuns := []string{}
+						if res.Reload != nil {
+							tuns = nonNilStrings(res.Reload.TUNDevices)
+						}
 						return WatchEvent{
 							Timestamp:      now,
 							Action:         "synced_mihomo",
 							Anchor:         cfg.Anchor,
-							TUNDevices:     nonNilStrings(tuns),
-							DirectNetworks: len(reloadedCfg.DirectPrefixes()),
-							AddedNodes:     added,
-							Detail:         fmt.Sprintf("synced %d new proxy IP(s) from %s and reloaded PF table", len(added), cfg.ProxyConfig),
+							TUNDevices:     tuns,
+							DirectNetworks: res.TotalNetworks,
+							AddedNodes:     res.Added,
+							Detail:         fmt.Sprintf("synced %d new proxy IP(s) from %s and reloaded PF table", len(res.Added), cfg.ProxyConfig),
 						}
 					}
 				}
 			}
 		}
 
-		verify, err := Verify(opts.ConfigPath)
+		verify, err := verifyConfig(opts.ConfigPath, cfg)
 		if err != nil {
 			return WatchEvent{Timestamp: now, Action: "error", Anchor: cfg.Anchor, Detail: err.Error()}
 		}
@@ -94,45 +70,14 @@ func Watch(ctx context.Context, opts WatchOptions) (WatchEvent, error) {
 			}
 		}
 
-		// Self-heal: re-enable PF if disabled, re-attach main anchor if flushed, refresh table/TUN.
+		// Self-heal under WithLock: re-enable PF if disabled, re-attach main anchor, refresh table/TUN.
 		needPFEnable := !verify.PFEnabled
 		action := "healed_pf"
 		if verify.PFEnabled && verify.MainAnchorAttached && !verify.TUNMatches {
 			action = "healed_tun"
 		}
 
-		if needPFEnable {
-			if mkErr := os.MkdirAll(cfg.StateDir, 0700); mkErr != nil {
-				return WatchEvent{
-					Timestamp: now,
-					Action:    "error",
-					Anchor:    cfg.Anchor,
-					Detail:    fmt.Sprintf("create state dir %s: %v", cfg.StateDir, mkErr),
-				}
-			}
-			tokenPath := filepath.Join(cfg.StateDir, tokenFileName)
-			tok, eErr := EnablePF()
-			if eErr != nil {
-				return WatchEvent{
-					Timestamp: now,
-					Action:    "error",
-					Anchor:    cfg.Anchor,
-					Detail:    fmt.Sprintf("re-enable PF: %v", eErr),
-				}
-			}
-			if tok != "" {
-				if wErr := system.WriteAtomic(tokenPath, []byte(tok+"\n"), 0600); wErr != nil {
-					return WatchEvent{
-						Timestamp: now,
-						Action:    "error",
-						Anchor:    cfg.Anchor,
-						Detail:    fmt.Sprintf("persist PF token %s: %v", tokenPath, wErr),
-					}
-				}
-			}
-		}
-
-		reloadRes, rErr := Reload(opts.ConfigPath)
+		reloadRes, rErr := reloadConfig(opts.ConfigPath, cfg, needPFEnable)
 		if rErr != nil {
 			return WatchEvent{
 				Timestamp:  now,
@@ -168,7 +113,6 @@ func Watch(ctx context.Context, opts WatchOptions) (WatchEvent, error) {
 			return first, nil
 		case <-ticker.C:
 			ev := reconcile()
-			// Emit every state transition or non-healthy healing/error event to avoid log spam.
 			if ev.Action != "healthy" || lastAction != "healthy" {
 				emitWatchEvent(opts.Out, ev, opts.JSON)
 			}
@@ -177,10 +121,10 @@ func Watch(ctx context.Context, opts WatchOptions) (WatchEvent, error) {
 	}
 }
 
-func syncMihomoNodes(ctx context.Context, cfgPath string, cfg policy.MacOSConfig, dnsServer string) ([]string, error) {
+func syncMihomoNodes(ctx context.Context, cfgPath string, cfg policy.MacOSConfig, dnsServer string) (policy.DirectWhitelistResult, error) {
 	extracted, err := policy.ExtractMihomoNodes(cfg.ProxyConfig)
 	if err != nil {
-		return nil, err
+		return policy.DirectWhitelistResult{}, err
 	}
 	inputs := append([]string{}, extracted.ProxyIPv4s...)
 	if len(extracted.ProxyDomains) > 0 {
@@ -192,28 +136,12 @@ func syncMihomoNodes(ctx context.Context, cfgPath string, cfg policy.MacOSConfig
 		inputs = append(inputs, resolved...)
 	}
 	if len(inputs) == 0 {
-		return nil, nil
+		return policy.DirectWhitelistResult{}, nil
 	}
-	res, err := policy.ManageMacOSDirectWhitelist(policy.DirectWhitelistRequest{
+	return policy.ManageMacOSDirectWhitelist(policy.DirectWhitelistRequest{
 		ConfigPath: cfgPath,
 		Action:     "add",
 		Inputs:     inputs,
 		Apply:      true,
 	}, Reload)
-	if err != nil {
-		return nil, err
-	}
-	return res.Added, nil
-}
-
-func emitWatchEvent(out io.Writer, ev WatchEvent, asJSON bool) {
-	if out == nil {
-		return
-	}
-	if asJSON {
-		_ = json.NewEncoder(out).Encode(ev)
-		return
-	}
-	fmt.Fprintf(out, "[%s] %-14s anchor=%s tun=%s networks=%d %s\n",
-		ev.Timestamp, ev.Action, ev.Anchor, strings.Join(ev.TUNDevices, ","), ev.DirectNetworks, ev.Detail)
 }

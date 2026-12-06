@@ -15,13 +15,6 @@ import (
 	"clatch-gateway/internal/system"
 )
 
-// TUNInterfaceInfo describes an active utun interface on macOS.
-type TUNInterfaceInfo struct {
-	Name    string   `json:"name"`
-	Addrs   []string `json:"addrs"`
-	Matched bool     `json:"matched"`
-}
-
 // ListUTUNInterfaces returns all UP utun* interfaces along with their IPv4 addresses.
 func ListUTUNInterfaces(matchPrefixes []netip.Prefix) ([]TUNInterfaceInfo, error) {
 	ifaces, err := net.Interfaces()
@@ -93,17 +86,15 @@ func DetectTUNDevices(cfg policy.MacOSConfig) ([]string, error) {
 	return matched, nil
 }
 
-// DetectDefaultClashVergeConfig returns the Clash Verge Rev runtime YAML path if it exists.
-func DetectDefaultClashVergeConfig() string {
-	home := effectiveUserHome()
-	if home == "" {
-		return ""
+func proxyConfigDirs(home string) []string {
+	return []string{
+		filepath.Join(home, "Library", "Application Support", "io.github.clash-verge-rev.clash-verge-rev"),
+		filepath.Join(home, ".config", "mihomo"),
+		filepath.Join(home, ".config", "clash"),
 	}
-	candidates := []string{
-		filepath.Join(home, "Library", "Application Support", "io.github.clash-verge-rev.clash-verge-rev", "clash-verge.yaml"),
-		filepath.Join(home, ".config", "mihomo", "config.yaml"),
-		filepath.Join(home, ".config", "clash", "config.yaml"),
-	}
+}
+
+func detectProxyAsset(candidates []string) string {
 	for _, path := range candidates {
 		if info, err := os.Stat(path); err == nil && !info.IsDir() {
 			return path
@@ -112,23 +103,32 @@ func DetectDefaultClashVergeConfig() string {
 	return ""
 }
 
+// DetectDefaultClashVergeConfig returns the Clash Verge Rev runtime YAML path if it exists.
+func DetectDefaultClashVergeConfig() string {
+	home := effectiveUserHome()
+	if home == "" {
+		return ""
+	}
+	dirs := proxyConfigDirs(home)
+	return detectProxyAsset([]string{
+		filepath.Join(dirs[0], "clash-verge.yaml"),
+		filepath.Join(dirs[1], "config.yaml"),
+		filepath.Join(dirs[2], "config.yaml"),
+	})
+}
+
 // DetectDefaultGeoIPFile returns the Clash Verge Rev / Mihomo geoip.dat path if it exists.
 func DetectDefaultGeoIPFile() string {
 	home := effectiveUserHome()
 	if home == "" {
 		return ""
 	}
-	candidates := []string{
-		filepath.Join(home, "Library", "Application Support", "io.github.clash-verge-rev.clash-verge-rev", "geoip.dat"),
-		filepath.Join(home, ".config", "mihomo", "geoip.dat"),
-		filepath.Join(home, ".config", "clash", "geoip.dat"),
+	dirs := proxyConfigDirs(home)
+	candidates := make([]string, 0, len(dirs))
+	for _, dir := range dirs {
+		candidates = append(candidates, filepath.Join(dir, "geoip.dat"))
 	}
-	for _, path := range candidates {
-		if info, err := os.Stat(path); err == nil && !info.IsDir() {
-			return path
-		}
-	}
-	return ""
+	return detectProxyAsset(candidates)
 }
 
 func effectiveUserHome() string {
@@ -150,19 +150,7 @@ func DetectPrimaryIPv4Network() (ifaceName, hostCIDR, gateway, lanCIDR string) {
 	if err != nil {
 		return "", "", "", ""
 	}
-	for line := range strings.SplitSeq(string(out), "\n") {
-		line = strings.TrimSpace(line)
-		if k, v, ok := strings.Cut(line, ":"); ok {
-			k = strings.TrimSpace(k)
-			v = strings.TrimSpace(v)
-			switch k {
-			case "interface":
-				ifaceName = v
-			case "gateway":
-				gateway = v
-			}
-		}
-	}
+	ifaceName, gateway = parseRouteDefault(string(out))
 	if ifaceName == "" {
 		return "", "", gateway, ""
 	}

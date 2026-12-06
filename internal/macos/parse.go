@@ -1,10 +1,13 @@
 package macos
 
 import (
+	"fmt"
 	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
+
+	"clatch-gateway/internal/policy"
 )
 
 const tunRuleLabel = `label "allow_tun"`
@@ -38,6 +41,80 @@ func ParseLabelStats(output string) map[string]LabelCounter {
 		stats[label] = cur
 	}
 	return stats
+}
+
+func parsePFEnabled(output string) (bool, error) {
+	for line := range strings.SplitSeq(output, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "Status:") {
+			return strings.Contains(trimmed, "Enabled"), nil
+		}
+	}
+	return false, fmt.Errorf("unable to parse PF status from pfctl -s info")
+}
+
+func parseEnablePFToken(output string) string {
+	for line := range strings.SplitSeq(output, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "Token") {
+			if _, rhs, ok := strings.Cut(trimmed, ":"); ok {
+				if tok := strings.TrimSpace(rhs); tok != "" {
+					return tok
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func parsePFTableEntries(output string) ([]netip.Prefix, error) {
+	var raw []string
+	for line := range strings.SplitSeq(output, "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			raw = append(raw, trimmed)
+		}
+	}
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	return policy.ParseIPv4Entries(raw)
+}
+
+func parseMainAnchorAttached(output, anchor string) bool {
+	needle := fmt.Sprintf("anchor %q", anchor)
+	for line := range strings.SplitSeq(output, "\n") {
+		if strings.Contains(line, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func parseAnchorRules(output string) []string {
+	var rules []string
+	for line := range strings.SplitSeq(output, "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			rules = append(rules, trimmed)
+		}
+	}
+	return rules
+}
+
+func parseRouteDefault(output string) (ifaceName, gateway string) {
+	for line := range strings.SplitSeq(output, "\n") {
+		line = strings.TrimSpace(line)
+		if k, v, ok := strings.Cut(line, ":"); ok {
+			k = strings.TrimSpace(k)
+			v = strings.TrimSpace(v)
+			switch k {
+			case "interface":
+				ifaceName = v
+			case "gateway":
+				gateway = v
+			}
+		}
+	}
+	return ifaceName, gateway
 }
 
 func extractAnchorTUNs(rules []string) []string {

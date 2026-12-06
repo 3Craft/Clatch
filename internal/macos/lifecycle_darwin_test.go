@@ -96,6 +96,9 @@ func TestMacOSRootErrorsWrapPermission(t *testing.T) {
 	if _, err := InstallApply("/nonexistent.json", 60); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("InstallApply expected os.ErrPermission, got: %v", err)
 	}
+	if _, err := InstallConfirm("/nonexistent.json"); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("InstallConfirm expected os.ErrPermission, got: %v", err)
+	}
 	if _, err := InstallRollback("/nonexistent.json"); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("InstallRollback expected os.ErrPermission, got: %v", err)
 	}
@@ -107,5 +110,47 @@ func TestMacOSRootErrorsWrapPermission(t *testing.T) {
 	}
 	if err := StreamPFLog(context.Background(), "pflog0", 1, nil, nil); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("StreamPFLog expected os.ErrPermission, got: %v", err)
+	}
+}
+
+func TestRunWatchdogLockedChecksNonceAtomically(t *testing.T) {
+	stateDir := t.TempDir()
+	pendingPath := filepath.Join(stateDir, pendingFileName)
+
+	// No pending file (already confirmed) -> rollback must NOT run.
+	rolledBack := false
+	if err := runWatchdogLocked("com.clatch.guard", stateDir, "nonce-1", func() error {
+		rolledBack = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if rolledBack {
+		t.Fatal("watchdog should not roll back after pending-install.json was removed")
+	}
+
+	// Mismatched nonce (superseded by newer apply) -> rollback must NOT run.
+	if err := os.WriteFile(pendingPath, []byte(`{"nonce":"nonce-2"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := runWatchdogLocked("com.clatch.guard", stateDir, "nonce-1", func() error {
+		rolledBack = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if rolledBack {
+		t.Fatal("watchdog should not roll back when nonce does not match")
+	}
+
+	// Matching nonce -> rollback MUST run under lock.
+	if err := runWatchdogLocked("com.clatch.guard", stateDir, "nonce-2", func() error {
+		rolledBack = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !rolledBack {
+		t.Fatal("watchdog should roll back when pending nonce matches")
 	}
 }
