@@ -210,12 +210,20 @@ func Uninstall(opts UninstallOptions) (UninstallResult, error) {
 			}
 		}
 
-		_, _ = system.Command("", "systemctl", "disable", "--now", GuardUnit)
 		for _, p := range plan.dropIns {
 			if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 				res.Warnings = append(res.Warnings, fmt.Sprintf("remove %s: %v", p, err))
 			}
 		}
+		// Reload systemd before stopping GuardUnit so units that previously had
+		// Requires=clatch-guard.service (ifup@*, networking, systemd-networkd,
+		// nftables) are not cascade-stopped, which would drop the host NIC / SSH.
+		if len(plan.dropIns) > 0 {
+			if _, err := system.Command("", "systemctl", "daemon-reload"); err != nil {
+				res.Warnings = append(res.Warnings, fmt.Sprintf("daemon-reload before stopping %s: %v", GuardUnit, err))
+			}
+		}
+		_, _ = system.Command("", "systemctl", "disable", "--now", GuardUnit)
 
 		if plan.hasIfupPreUp {
 			if err := stripClatchPreUp(interfacesPath); err != nil {

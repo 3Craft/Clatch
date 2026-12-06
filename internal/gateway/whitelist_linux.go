@@ -151,7 +151,8 @@ func previewWhitelist(config policy.Config, request WhitelistRequest) (map[strin
 }
 
 func applyWhitelist(config policy.Config, request WhitelistRequest, current, next policy.Approved) (string, error) {
-	if err := verifyDNSAt(config.NativeService, request.DNS, []string{"www.baidu.com.", "ip.fm."}); err != nil {
+	domains := health.ProbeADomainsForConfig(request.Config, []string{"www.baidu.com.", "ip.fm."})
+	if err := verifyDNSAt(config.NativeService, request.DNS, domains); err != nil {
 		return "", err
 	}
 	if !filepath.IsAbs(request.Backups) || filepath.Clean(request.Backups) != request.Backups {

@@ -46,6 +46,10 @@ Linux multi-arch, macOS, FreeBSD, and Windows targets.
 | OpenWrt 25.12.6 x86/64 and armsr/armv8 virtual machines | Guarded DHCP startup | Both installed the synthetic lease after the gate attached. The x86/64 guest withheld the address when the policy file was absent and recovered when it returned. |
 | OpenWrt 25.12.6 x86/64 and armsr/armv8 virtual machines | Reboot with guarded DHCP | Both boot IDs changed. The WAN receivers observed zero unapproved packets from 321 x86/64 and 672 armv8 probe attempts. An approved destination replied after each reboot. |
 | OpenWrt 25.12.6 x86/64 and armsr/armv8 virtual machines | Xray TPROXY with an approved upstream SOCKS endpoint | TCP and UDP reached the synthetic origin. Stopping Xray or flushing nftables cut access, and the WAN capture saw zero direct packets to the unapproved destination. Both protocols recovered. |
+| Isolated Debian 13 Xray-core VM (kernel 6.12) | Fresh `doctor`, `install plan/apply/confirm`, `explain --live` (IPv4 + IPv6 ULA/link-local), `health.json` custom DNS probe positive & negative rollback, `v2ray-core` `sockopt.mark=128` gate, and over-SSH `uninstall` | All checks passed. `policy commit` honored `health.json` while default `www.baidu.com.` returned NXDOMAIN and rolled back on unanswered probes. `v2ray-core` without `sockopt.mark=128` was rejected and with `128` passed. `uninstall` removed rollback timers, pending journals, BPF pins, and nftables without dropping `ens18` or SSH. |
+| Isolated Debian 13 native v2rayA TUN VM (kernel 6.12) | Fresh `install apply`, `whitelist add/remove` with custom `health.json` DNS probe, `explain --live`, and over-SSH `uninstall` | `whitelist add/remove` updated SQLite CAS and live eBPF LPM maps cleanly; `uninstall` removed `V2RAYA_TRANSPARENT_HOOK` while preserving custom lines in `/etc/default/v2raya`, removed `pending-native-tun-generation.json`, rollback timers, BPF pins, and nftables without dropping `ens18` or SSH. |
+| Isolated Ubuntu 24.04.4 LTS `systemd-networkd` VM (kernel 6.8) | Fresh `doctor`, `install plan/apply/confirm`, `explain --live`, real VM reboot, post-reboot `guard verify`, and over-SSH `uninstall` | All 15 `doctor --profile` checks passed (`network_stack=systemd-networkd`). After a real reboot (`boot_id` changed), `clatch-guard.service`, `systemd-networkd.service`, and `xray.service` came up active with matching digest and live eBPF map. Over-SSH `uninstall` removed the `systemd-networkd` drop-in, BPF pins, and nftables while keeping `systemd-networkd` active and `eth0` up. |
+| Isolated OpenWrt 25.12.6 x86/64 VM (kernel 6.12) | Live BusyBox `ash`/`awk` `generate-dhcp.sh` (valid + missing/duplicate hook zero-stdout), `install apply`, `clatch_static` WAN attach, `ubus` JSON `status`, `explain --live`, `reload`, routed `whitelist add/remove`, empty-policy rejection, and real VM reboot | All checks passed. `generate-dhcp.sh` emitted 0 bytes on invalid inputs; `reload` and routed `whitelist` updated both `clatch_routed_wan` nftables and live eBPF maps; empty policy reload was rejected without disturbing live state; after a real reboot (`boot_id` changed), `status`, `guard verify`, and `explain --live` all passed. |
 
 The initial packet suite used the Python reference harness for packet
 generation, capture and controls. The migration acceptance used separate
@@ -54,10 +58,11 @@ was down or restarting. Receiver captures were filtered on the receiver's
 Ethernet destination to exclude unrelated traffic flooded by the switch.
 
 The Debian tests used copies of existing gateway configurations and local
-DNS fixtures where noted (`ifupdown`); Ubuntu / `systemd-networkd` live-host
-verification remains pending. The OpenWrt tests cover a single routed WAN per
-guest and a software Ethernet device. Dual WAN failover, OpenWrt TUN
-integration, a physical router comparison, and live macOS PF kernel verification
-(`pfctl` anchor/table enforcement, interface-bound `utun` state tracking,
-watchdog rollback under concurrent `confirm`, and `dns_upstreams` filtering)
-remain pending outside automated unit/syntax tests.
+DNS fixtures where noted (`ifupdown`), and the Ubuntu 24.04 `systemd-networkd`
+verification used an isolated Xray-core VM with a local DNS fixture. The
+OpenWrt tests cover a single routed WAN per guest and a software Ethernet
+device. Dual WAN failover, OpenWrt TUN integration, a physical router
+comparison, and live macOS PF kernel verification (`pfctl` anchor/table
+enforcement, interface-bound `utun` state tracking, watchdog rollback under
+concurrent `confirm`, and `dns_upstreams` filtering) remain pending outside
+automated unit/syntax tests.
