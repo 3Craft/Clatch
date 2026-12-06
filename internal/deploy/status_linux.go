@@ -39,7 +39,7 @@ func LocalStatus(config policy.Config) (*Status, error) {
 	if state.State != "armed" && state.State != "applied" {
 		return status, nil
 	}
-	timer := "clatch-install-rollback-" + digest([]byte(state.Backup))[:16] + ".timer"
+	timer := "clatch-install-rollback-" + sha256Hex([]byte(state.Backup))[:16] + ".timer"
 	status.RollbackDeadline, err = system.TimerDeadline(timer)
 	return status, err
 }

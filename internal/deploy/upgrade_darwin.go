@@ -5,27 +5,25 @@ package deploy
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
-	"time"
 
 	"clatch-gateway/internal/macos"
 	"clatch-gateway/internal/policy"
-	"clatch-gateway/internal/system"
 )
-
-const macOSUpgradeLock = "/var/db/clatch/upgrade.lock"
 
 func withUpgradeLock(action func() error) error {
 	if os.Geteuid() != 0 {
 		return action()
 	}
-	return system.WithLock(macOSUpgradeLock, action)
+	return macos.WithLock(policy.DefaultMacOSStateDir, action)
 }
 
 func defaultUpgradeBackupDir(_ string) string {
-	stamp := time.Now().UTC().Format("20060102T150405Z")
-	return filepath.Join(os.TempDir(), fmt.Sprintf("clatch-upgrade-%s", stamp))
+	return defaultTempUpgradeBackupDir()
+}
+
+func detectInstalledSystemBinary() (string, bool) {
+	return "", false
 }
 
 func preUpgradeGuardCheck(opts UpgradeOptions) (cfgPath string, hasGuard bool, err error) {

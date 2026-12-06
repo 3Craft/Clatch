@@ -39,6 +39,8 @@ func TestReleaseAssetName(t *testing.T) {
 		{"linux", "arm64", "clatch-linux-arm64"},
 		{"linux", "arm", "clatch-linux-armv7"},
 		{"linux", "riscv64", "clatch-linux-riscv64"},
+		{"darwin", "arm64", "clatch-darwin-arm64"},
+		{"darwin", "amd64", "clatch-darwin-amd64"},
 	}
 	for _, tc := range cases {
 		if got := releaseAssetName(tc.goos, tc.goarch); got != tc.want {

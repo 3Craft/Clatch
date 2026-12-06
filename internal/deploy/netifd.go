@@ -91,11 +91,6 @@ proto_clatch_dhcp_teardown() {
 add_protocol clatch_dhcp
 `
 
-// GenerateNetifdDHCPProto builds clatch_dhcp.sh from netifd's installed dhcp.sh.
-func GenerateNetifdDHCPProto(upstreamPath string) ([]byte, error) {
-	return generateNetifdDHCPProtoForConfig(upstreamPath, policy.DefaultConfigPath)
-}
-
 func renderStaticProtoScript(configPath string) string {
 	if configPath == "" || configPath == policy.DefaultConfigPath {
 		return staticProtoScript

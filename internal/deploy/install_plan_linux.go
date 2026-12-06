@@ -192,7 +192,7 @@ func verifySupportedHost() error {
 func detectNetworkStack(profile InstallProfile) (string, error) {
 	if raw, err := os.ReadFile(interfacesPath); err == nil {
 		if _, err := exec.LookPath("ifup"); err == nil {
-			if _, parseErr := gatedInterfaces(string(raw), profile, binaryPath+" guard ensure "+configPath+" "+profile.Interface); parseErr == nil {
+			if _, parseErr := gatedInterfaces(string(raw), profile, binaryPath+" guard ensure "+configPath+" "+profile.Interface, interfacesPath); parseErr == nil {
 				return "ifupdown", nil
 			}
 		}

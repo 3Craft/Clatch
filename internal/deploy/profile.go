@@ -1,13 +1,8 @@
 package deploy
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/netip"
-	"os"
-	"regexp"
 
 	"clatch-gateway/internal/policy"
 )
@@ -36,40 +31,45 @@ type ProfileCheck struct {
 	Hint    string `json:"hint,omitempty"`
 }
 
-var installInterface = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,14}$`)
-
 // ReadInstallProfile parses and strictly validates a Clatch install profile JSON.
 func ReadInstallProfile(path string) (InstallProfile, error) {
 	var profile InstallProfile
-	raw, err := os.ReadFile(path)
-	if err != nil {
+	if err := policy.ReadJSONFile(path, &profile, true); err != nil {
 		return profile, err
 	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&profile); err != nil {
-		return profile, err
-	}
-	if decoder.Decode(new(any)) != io.EOF || profile.Schema != 1 || profile.PublicIPv6 ||
-		!installInterface.MatchString(profile.Interface) || profile.Interface == "lo" {
+	if profile.Schema != 1 || profile.PublicIPv6 || !policy.ValidInterface(profile.Interface) {
 		return profile, fmt.Errorf("expected a schema-1 single-interface IPv4 profile")
 	}
 	address, err := netip.ParsePrefix(profile.Address)
 	upstream, gatewayErr := netip.ParseAddr(profile.Gateway)
+	subnet := []netip.Prefix{address.Masked()}
 	if err != nil || gatewayErr != nil || !address.Addr().Is4() || !upstream.Is4() ||
 		!address.Addr().IsGlobalUnicast() || !upstream.IsGlobalUnicast() ||
 		address.Bits() == 0 || address.Addr() == upstream || !address.Contains(upstream) ||
-		!usableSubnetHost(address.Masked(), address.Addr()) || !usableSubnetHost(address.Masked(), upstream) {
+		!policy.UsableSubnetHost(subnet, address.Addr()) || !policy.UsableSubnetHost(subnet, upstream) {
 		return profile, fmt.Errorf("static address and upstream must be distinct IPv4 hosts on the connected subnet")
 	}
-	if len(profile.LAN) == 0 {
+	lanPrefixes, err := policy.Parse(profile.LAN)
+	if err != nil {
+		return profile, err
+	}
+	if !policy.HasIPv4(lanPrefixes) {
 		return profile, fmt.Errorf("LAN requires at least one canonical IPv4 prefix")
 	}
-	for _, entry := range profile.LAN {
-		prefix, err := netip.ParsePrefix(entry)
-		if err != nil || !prefix.Addr().Is4() || prefix.Bits() == 0 || prefix.Masked() != prefix {
+	for _, p := range lanPrefixes {
+		if !p.Addr().Is4() {
 			return profile, fmt.Errorf("LAN requires explicit canonical IPv4 prefixes")
 		}
+	}
+
+	cfg := policy.Config{
+		Interface:      profile.Interface,
+		DiagnosticUID:  999,
+		Pins:           "/sys/fs/bpf/clatch",
+		ApprovedPolicy: policy.DefaultConfigDir + "/approved-policy.json",
+		LAN:            profile.LAN,
+		Local:          []string{address.Addr().String() + "/32"},
+		Diagnostic:     profile.Diagnostic,
 	}
 	if profile.Proxy != nil {
 		if profile.NativeMode != "" {
@@ -78,30 +78,20 @@ func ReadInstallProfile(path string) (InstallProfile, error) {
 		if profile.GeoIP != "" {
 			return profile, fmt.Errorf("standalone profiles use a CIDR policy file, not geoip")
 		}
-		cfg := policy.Config{
-			Interface:      profile.Interface,
-			DiagnosticUID:  999,
-			Pins:           "/sys/fs/bpf/clatch",
-			ApprovedPolicy: policy.DefaultConfigDir + "/approved-policy.json",
-			LAN:            profile.LAN,
-			Local:          []string{address.Addr().String() + "/32"},
-			Proxy:          profile.Proxy,
-			Diagnostic:     profile.Diagnostic,
+		cfg.Proxy = profile.Proxy
+	} else {
+		if profile.NativeMode != "" && profile.NativeMode != "tproxy" && profile.NativeMode != "tun" {
+			return profile, fmt.Errorf("native_mode must be tproxy or tun")
 		}
-		if err := cfg.Validate(); err != nil {
-			return profile, err
+		if profile.GeoIP != "" && !policy.CanonicalFilePath(profile.GeoIP) {
+			return profile, fmt.Errorf("geoip must be a canonical absolute path")
 		}
-	} else if profile.NativeMode != "" && profile.NativeMode != "tproxy" && profile.NativeMode != "tun" {
-		return profile, fmt.Errorf("native_mode must be tproxy or tun")
+		cfg.NativeTUN = profile.NativeMode == "tun"
+	}
+	if err := cfg.Validate(); err != nil {
+		return profile, err
 	}
 	return profile, nil
-}
-
-func usableSubnetHost(prefix netip.Prefix, address netip.Addr) bool {
-	if prefix.Bits() >= 31 {
-		return true
-	}
-	return prefix.Contains(address) && address != prefix.Addr() && prefix.Contains(address.Next())
 }
 
 // CheckInstallProfileSchema validates only the declarative schema of an install

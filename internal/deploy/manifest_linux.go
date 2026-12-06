@@ -4,7 +4,6 @@ package deploy
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -78,10 +77,6 @@ func sameFile(a, b fileState) bool {
 
 func wrapper(command string) []byte {
 	return []byte("#!/bin/sh\nexec " + binaryPath + " " + command + " \"$@\"\n")
-}
-
-func digest(data []byte) string {
-	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
 func writeFile(path string, state fileState) error {

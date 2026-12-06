@@ -17,16 +17,14 @@ import (
 	"strings"
 	"time"
 
-	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/system"
 )
 
 const (
 	// DefaultUpgradeRepo is the GitHub repository hosting official Clatch releases.
 	DefaultUpgradeRepo = "3Craft/Clatch"
-	// DefaultGitHubAPIBase is the default GitHub REST API base URL.
-	DefaultGitHubAPIBase = "https://api.github.com"
 
+	defaultGitHubAPIBase  = "https://api.github.com"
 	maxUpgradeBinaryBytes = 128 << 20 // 128 MiB
 	maxChecksumsBytes     = 1 << 20   // 1 MiB
 	diskHeadroomBytes     = 2 << 20   // 2 MiB safety margin
@@ -91,7 +89,7 @@ func Upgrade(ctx context.Context, opts UpgradeOptions) (UpgradeResult, error) {
 		}
 	}
 	if opts.APIBaseURL == "" {
-		opts.APIBaseURL = DefaultGitHubAPIBase
+		opts.APIBaseURL = defaultGitHubAPIBase
 	}
 
 	targetPath, selfReplace, err := resolveUpgradeTarget(opts)
@@ -308,8 +306,8 @@ func resolveUpgradeTarget(opts UpgradeOptions) (targetPath string, selfReplace b
 
 	// Preserve legacy `/tmp/clatch-new upgrade` workflow on Linux:
 	// when invoked from a non-system path with no online flags and an installed system binary exists.
-	if runtime.GOOS == "linux" && opts.FromFile == "" && opts.ToVersion == "" && !opts.CheckOnly {
-		if installed, ok := detectInstalledLinuxBinary(); ok && exe != installed {
+	if opts.FromFile == "" && opts.ToVersion == "" && !opts.CheckOnly {
+		if installed, ok := detectInstalledSystemBinary(); ok && exe != installed {
 			if strings.HasPrefix(exe, "/tmp/") || strings.HasPrefix(exe, "/var/tmp/") || strings.HasPrefix(exe, "/root/") {
 				return installed, true, nil
 			}
@@ -329,16 +327,20 @@ func currentExecutablePath() (string, error) {
 	return exe, nil
 }
 
-func detectInstalledLinuxBinary() (string, bool) {
-	for _, candidate := range []string{"/usr/local/sbin/clatch", "/usr/sbin/clatch"} {
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			if resolved, rErr := filepath.EvalSymlinks(candidate); rErr == nil {
-				return resolved, true
-			}
-			return candidate, true
+func postUpgradeVerify(targetPath, cfgPath string, hasGuard, skipVerify bool) error {
+	if hasGuard && !skipVerify && os.Geteuid() == 0 {
+		if _, err := system.Command("", targetPath, "guard", "verify", "--config", cfgPath, "--json"); err != nil {
+			return err
 		}
+		return nil
 	}
-	return "", false
+	_, err := system.Command("", targetPath, "version", "--json")
+	return err
+}
+
+func defaultTempUpgradeBackupDir() string {
+	stamp := time.Now().UTC().Format("20060102T150405Z")
+	return filepath.Join(os.TempDir(), fmt.Sprintf("clatch-upgrade-%s", stamp))
 }
 
 func smokeTestCandidateBinary(data []byte) (string, error) {
@@ -540,21 +542,4 @@ func wrapUpgradeNetworkError(err error, proxyURL string) error {
 		return fmt.Errorf("%w (if this gateway blocks direct GitHub egress, pass --proxy or set HTTPS_PROXY, or use --from for offline upgrade)", err)
 	}
 	return err
-}
-
-func resolveUpgradeConfigPath(configPath string, explicit bool) (path string, isRouted bool, exists bool) {
-	if explicit && configPath != "" {
-		if _, err := os.Stat(configPath); err != nil {
-			return configPath, false, false
-		}
-		_, err := policy.ReadRoutedConfig(configPath)
-		return configPath, err == nil, true
-	}
-	for _, candidate := range []string{policy.DefaultConfigPath, policy.LegacyRoutedConfigPath} {
-		if _, err := os.Stat(candidate); err == nil {
-			_, routedErr := policy.ReadRoutedConfig(candidate)
-			return candidate, routedErr == nil, true
-		}
-	}
-	return "", false, false
 }

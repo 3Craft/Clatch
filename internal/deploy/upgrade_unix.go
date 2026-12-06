@@ -3,13 +3,12 @@
 package deploy
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
 	"golang.org/x/sys/unix"
-
-	"clatch-gateway/internal/system"
 )
 
 func checkUpgradePrivileges(targetPath string) error {
@@ -27,7 +26,10 @@ func checkUpgradePrivileges(targetPath string) error {
 func checkTargetFreeSpace(dir string, requiredBytes uint64) error {
 	var st unix.Statfs_t
 	if err := unix.Statfs(dir, &st); err != nil {
-		return nil
+		if errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EOPNOTSUPP) {
+			return nil
+		}
+		return fmt.Errorf("check free space in %s: %w", dir, err)
 	}
 	bavail := int64(st.Bavail)
 	if bavail < 0 {
@@ -37,19 +39,6 @@ func checkTargetFreeSpace(dir string, requiredBytes uint64) error {
 	if avail < requiredBytes {
 		return fmt.Errorf("insufficient free space in %s: need %d MiB, available %d MiB",
 			dir, (requiredBytes+1<<20-1)>>20, avail>>20)
-	}
-	return nil
-}
-
-func postUpgradeVerify(targetPath, cfgPath string, hasGuard, skipVerify bool) error {
-	if hasGuard && !skipVerify && os.Geteuid() == 0 {
-		if _, err := system.Command("", targetPath, "guard", "verify", "--config", cfgPath, "--json"); err != nil {
-			return err
-		}
-		return nil
-	}
-	if _, err := system.Command("", targetPath, "version", "--json"); err != nil {
-		return err
 	}
 	return nil
 }

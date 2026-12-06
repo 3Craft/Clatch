@@ -2,11 +2,18 @@
 set -eu
 
 upstream="${1:-/lib/netifd/proto/dhcp.sh}"
-awk '
+# Buffer the transformed upstream script and validate count == 1 before emitting
+# any bytes so shell redirection never produces a truncated clatch_dhcp.sh.
+body="$(awk '
 /^[[:space:]]*add_protocol dhcp[[:space:]]*$/ { count++; next }
-{ print }
-END { if (count != 1) exit 1 }
-' "$upstream"
+{ lines[++n] = $0 }
+END {
+	if (count != 1) exit 1
+	for (i = 1; i <= n; i++) print lines[i]
+}
+' "$upstream")"
+
+printf '%s\n' "$body"
 
 cat <<'PROTO'
 

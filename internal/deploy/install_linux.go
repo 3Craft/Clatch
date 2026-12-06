@@ -109,7 +109,7 @@ func readInstallManifest(backup string) (installManifest, deployment, error) {
 		return m, current, err
 	}
 	if err := json.Unmarshal(raw, &m); err != nil || m.Schema != 1 || m.Backup != backup || m.Interface != m.Config.Interface ||
-		m.Unit != "clatch-install-rollback-"+digest([]byte(backup))[:16] || m.Config.Pins != defaultPins || m.Config.ApprovedPolicy != defaultPolicy {
+		m.Unit != "clatch-install-rollback-"+sha256Hex([]byte(backup))[:16] || m.Config.Pins != defaultPins || m.Config.ApprovedPolicy != defaultPolicy {
 		return m, current, fmt.Errorf("invalid installation backup manifest")
 	}
 	if err := m.Config.Validate(); err != nil {
@@ -138,14 +138,14 @@ func existingInstall(profile string) (map[string]any, bool, error) {
 	if err != nil {
 		return nil, true, err
 	}
-	if digest(raw) != m.ProfileSHA {
+	if sha256Hex(raw) != m.ProfileSHA {
 		return nil, true, fmt.Errorf("profile differs from the installed gateway")
 	}
 	artifact, err := runningExecutable()
 	if err != nil {
 		return nil, true, err
 	}
-	if len(m.Changes) == 0 || m.Changes[0].Path != binaryPath || digest(artifact) != digest(m.Changes[0].After.Data) {
+	if len(m.Changes) == 0 || m.Changes[0].Path != binaryPath || sha256Hex(artifact) != sha256Hex(m.Changes[0].After.Data) {
 		return nil, true, fmt.Errorf("executable differs from the installed gateway (use `clatch upgrade` to update the binary)")
 	}
 	status, err := verifyInstall(m)
@@ -172,7 +172,7 @@ func applyInstall(profile, backup string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if current, err := os.ReadFile(profile); err != nil || digest(current) != digest(profileRaw) {
+	if current, err := os.ReadFile(profile); err != nil || sha256Hex(current) != sha256Hex(profileRaw) {
 		return nil, fmt.Errorf("profile changed during installation preflight")
 	}
 	artifact, err := runningExecutable()
@@ -180,9 +180,9 @@ func applyInstall(profile, backup string) (map[string]any, error) {
 		return nil, err
 	}
 	m := installManifest{
-		manifest: manifest{Schema: 1, Backup: backup, Unit: "clatch-install-rollback-" + digest([]byte(backup))[:16],
+		manifest: manifest{Schema: 1, Backup: backup, Unit: "clatch-install-rollback-" + sha256Hex([]byte(backup))[:16],
 			Interface: p.Config.Interface, Service: p.Service, Created: time.Now().UTC()},
-		Config: p.Config, Approval: p.Approval, ProfileSHA: digest(profileRaw),
+		Config: p.Config, Approval: p.Approval, ProfileSHA: sha256Hex(profileRaw),
 		ProxyActive: p.ProxyActive, NFTActive: p.NFTActive, NFTEnabled: p.NFTEnabled,
 		NetworkStack: p.NetworkStack,
 	}
