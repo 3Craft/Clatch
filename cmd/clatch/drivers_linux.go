@@ -51,9 +51,9 @@ var initLinuxEngine = sync.OnceValue(func() *engine.Engine {
 	return engine.New(reg)
 })
 
-func defaultEngine() *engine.Engine  { return initLinuxEngine() }
-func defaultHostMode() policy.Mode   { return policy.ModeSingleArm }
-func detectDefaultMihomoConfig() string { return "" }
+func defaultEngine() *engine.Engine                       { return initLinuxEngine() }
+func defaultHostMode() policy.Mode                        { return policy.ModeSingleArm }
+func detectDefaultMihomoConfig() string                   { return "" }
 func detectMacOSTUNDevices(_ policy.MacOSConfig) []string { return nil }
 
 func tryRunDiagnostic(args []string, stdout, stderr io.Writer) (bool, int) {

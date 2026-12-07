@@ -43,6 +43,17 @@ static __always_inline int verdict(__u32 reason, int result)
     return result;
 }
 
+static __always_inline int load_pkt(struct __sk_buff *skb, __u32 off, void *dst, __u32 len)
+{
+    void *data = (void *)(long)skb->data;
+    void *data_end = (void *)(long)skb->data_end;
+    if (off <= 64 && data + off + len <= data_end) {
+        __builtin_memcpy(dst, data + off, len);
+        return 0;
+    }
+    return bpf_skb_load_bytes(skb, off, dst, len);
+}
+
 static __always_inline __u32 flags(void *policy, __u32 family, const void *addr)
 {
     struct prefix_key key = { .prefixlen = family == 4 ? 64 : 160, .family = family };
@@ -80,12 +91,12 @@ static __always_inline int enforce_egress(struct __sk_buff *skb, int routed_wan)
 {
     __u16 protocol;
     __u32 offset = ETH_HLEN, zero = 0;
-    if (bpf_skb_load_bytes(skb, 12, &protocol, 2))
+    if (load_pkt(skb, 12, &protocol, 2))
         return verdict(DENY_PARSE, 2);
 #pragma unroll
     for (int tag = 0; tag < 2; tag++) {
         if (protocol == bpf_htons(ETH_P_8021Q) || protocol == bpf_htons(ETH_P_8021AD)) {
-            if (bpf_skb_load_bytes(skb, offset + 2, &protocol, 2))
+            if (load_pkt(skb, offset + 2, &protocol, 2))
                 return verdict(DENY_PARSE, 2);
             offset += 4;
         }
@@ -93,7 +104,7 @@ static __always_inline int enforce_egress(struct __sk_buff *skb, int routed_wan)
     if (protocol == bpf_htons(ETH_P_ARP)) {
         // Ethernet/IPv4 ARP only. It carries no routed IP payload.
         __u8 arp[28];
-        if (bpf_skb_load_bytes(skb, offset, arp, sizeof(arp)) ||
+        if (load_pkt(skb, offset, arp, sizeof(arp)) ||
             arp[0] || arp[1] != 1 || arp[2] != 8 || arp[3] ||
             arp[4] != 6 || arp[5] != 4 || arp[6] || (arp[7] != 1 && arp[7] != 2))
             return verdict(DENY_PARSE, 2);
@@ -106,23 +117,22 @@ static __always_inline int enforce_egress(struct __sk_buff *skb, int routed_wan)
 
     if (protocol == bpf_htons(ETH_P_IP)) {
         struct iphdr ip;
-        if (bpf_skb_load_bytes(skb, offset, &ip, sizeof(ip)) || ip.version != 4 ||
+        if (load_pkt(skb, offset, &ip, sizeof(ip)) || ip.version != 4 ||
             ip.ihl < 5 || bpf_ntohs(ip.tot_len) < ip.ihl * 4)
             return verdict(DENY_PARSE, 2);
-        __u32 destination = flags(policy, 4, &ip.daddr);
-        __u32 source = flags(policy, 4, &ip.saddr);
         if (routed_wan) {
-            // WAN TCX sees masqueraded source addresses. The ingress LAN
-            // source is checked before SNAT by the independent nft guard.
+            // WAN TCX sees masqueraded source addresses; skip unused source LPM lookup.
             if (ip.daddr == bpf_htonl(0xffffffff))
                 return dhcp_request(skb, offset, &ip) ?
                     verdict(ALLOW_DIRECT, -1) : verdict(DENY_DESTINATION, 2);
             if (config->trusted_tun_ifindex &&
                 skb->ingress_ifindex == config->trusted_tun_ifindex)
                 return verdict(DENY_RETURN, 2);
-            return destination & DIRECT ?
+            return flags(policy, 4, &ip.daddr) & DIRECT ?
                 verdict(ALLOW_DIRECT, -1) : verdict(DENY_DESTINATION, 2);
         }
+        __u32 destination = flags(policy, 4, &ip.daddr);
+        __u32 source = flags(policy, 4, &ip.saddr);
         if (destination & LAN) {
             // Local transparent replies can have the remote server's source IP.
             if (!skb->ingress_ifindex || (source & DIRECT) ||
@@ -157,7 +167,7 @@ static __always_inline int enforce_egress(struct __sk_buff *skb, int routed_wan)
     }
     if (protocol == bpf_htons(ETH_P_IPV6)) {
         struct ipv6hdr ip;
-        if (bpf_skb_load_bytes(skb, offset, &ip, sizeof(ip)) || ip.version != 6)
+        if (load_pkt(skb, offset, &ip, sizeof(ip)) || ip.version != 6)
             return verdict(DENY_PARSE, 2);
         // Keep IPv6 link discovery, but do not make public IPv6 an accidental exit.
         __u8 control[24];
@@ -184,12 +194,12 @@ static __always_inline int enforce_egress(struct __sk_buff *skb, int routed_wan)
             return verdict(ALLOW_NDP, -1);
         if (routed_wan)
             return verdict(DENY_IPV6, 2);
+        // Reject public IPv6 before performing expensive 160-bit LPM trie lookups.
+        if (!config->public_ipv6 &&
+            !((ip.daddr.s6_addr[0] & 0xfe) == 0xfc || link_destination))
+            return verdict(DENY_IPV6, 2);
         __u32 destination = flags(policy, 6, &ip.daddr);
         __u32 source = flags(policy, 6, &ip.saddr);
-        if (!config->public_ipv6 &&
-            !((ip.daddr.s6_addr[0] & 0xfe) == 0xfc ||
-              (ip.daddr.s6_addr[0] == 0xfe && (ip.daddr.s6_addr[1] & 0xc0) == 0x80)))
-            return verdict(DENY_IPV6, 2);
         if (destination & LAN) {
             if (!skb->ingress_ifindex || (source & DIRECT))
                 return verdict(ALLOW_RETURN, -1);
@@ -201,6 +211,7 @@ static __always_inline int enforce_egress(struct __sk_buff *skb, int routed_wan)
     }
     return verdict(DENY_PARSE, 2);
 }
+
 SEC("tcx/egress")
 int gateway_egress(struct __sk_buff *skb)
 {

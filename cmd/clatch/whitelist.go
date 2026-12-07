@@ -13,11 +13,11 @@ import (
 const maxWhitelistImportBytes = 1 << 20 // 1 MiB
 
 type policyImportMeta struct {
-	Mihomo         *policy.MihomoExtractResult `json:"mihomo,omitempty"`
-	ResolvedIPv4s  []string                    `json:"resolved_ipv4s,omitempty"`
-	Unresolved     map[string]string           `json:"unresolved_domains,omitempty"`
-	GeoIPPrefixes  int                         `json:"geoip_prefixes,omitempty"`
-	GeoIPCodes     []string                    `json:"geoip_codes,omitempty"`
+	Mihomo        *policy.MihomoExtractResult `json:"mihomo,omitempty"`
+	ResolvedIPv4s []string                    `json:"resolved_ipv4s,omitempty"`
+	Unresolved    map[string]string           `json:"unresolved_domains,omitempty"`
+	GeoIPPrefixes int                         `json:"geoip_prefixes,omitempty"`
+	GeoIPCodes    []string                    `json:"geoip_codes,omitempty"`
 }
 
 func readCIDRFile(path string) ([]string, error) {

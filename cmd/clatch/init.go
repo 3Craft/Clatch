@@ -331,7 +331,7 @@ func runInitMacOS(args []string) (inspection, error) {
 	}
 	cfg := policy.MacOSConfig{
 		Schema: 1, Platform: "macos", Policy: policyPath, Anchor: anchor,
-		TUN: policy.MacOSTUNConfig{Device: tunDevice, MatchCIDRs: tunCIDRs},
+		TUN:      policy.MacOSTUNConfig{Device: tunDevice, MatchCIDRs: tunCIDRs},
 		AllowLAN: policy.BoolPtr(true), LAN: lan, BlockLANDNS: policy.BoolPtr(true),
 		AllowDHCP: policy.BoolPtr(true), AllowAWDL: allowAWDL, LogDenied: policy.BoolPtr(true),
 		ProxyConfig: proxyCfg,

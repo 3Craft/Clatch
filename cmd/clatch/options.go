@@ -291,6 +291,18 @@ func encodeJSON(w io.Writer, value any) error {
 	return enc.Encode(value)
 }
 
+func parseFormatOnly(name string, args []string) (bool, []string, error) {
+	var fmtOpts formatOptions
+	fs := newFlagSet(name)
+	fmtOpts.bind(fs)
+	fArgs, pos := splitMixedFlags(args, map[string]bool{"--format": true})
+	if err := fs.Parse(fArgs); err != nil {
+		return false, nil, usageError(err.Error())
+	}
+	jm, err := fmtOpts.resolve()
+	return jm, pos, err
+}
+
 func addCSVFlag(fs *flag.FlagSet, name, usage string, dst *[]string) {
 	fs.Func(name, usage, func(v string) error {
 		for item := range strings.SplitSeq(v, ",") {

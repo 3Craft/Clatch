@@ -27,9 +27,9 @@ var initDarwinEngine = sync.OnceValue(func() *engine.Engine {
 	return engine.New(reg)
 })
 
-func defaultEngine() *engine.Engine               { return initDarwinEngine() }
-func defaultHostMode() policy.Mode                { return policy.ModeMacOS }
-func detectDefaultMihomoConfig() string           { return macos.DetectDefaultClashVergeConfig() }
+func defaultEngine() *engine.Engine                       { return initDarwinEngine() }
+func defaultHostMode() policy.Mode                        { return policy.ModeMacOS }
+func detectDefaultMihomoConfig() string                   { return macos.DetectDefaultClashVergeConfig() }
 func detectHostNetwork() (string, string, string, string) { return macos.DetectPrimaryIPv4Network() }
 func detectMacOSTUNDevices(cfg policy.MacOSConfig) []string {
 	tuns, _ := macos.DetectTUNDevices(cfg)
