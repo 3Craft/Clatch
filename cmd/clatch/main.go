@@ -1,139 +1,161 @@
 package main
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-)
-
-var (
-	errUsage               = errors.New("invalid arguments")
-	errUnsupportedPlatform = errors.New("unsupported on current platform")
+	"strings"
 )
 
 func main() {
-	os.Exit(execute(os.Args[1:], os.Stdout, os.Stderr))
+	args := os.Args[1:]
+	if filepath.Base(os.Args[0]) == "guardctl" {
+		args = append([]string{"bpf"}, args...)
+	}
+	os.Exit(execute(args, os.Stdout, os.Stderr))
 }
 
 func execute(args []string, stdout, stderr io.Writer) int {
-	if code, handled := tryRunDiagnostic(args, stdout, stderr); handled {
-		return code
-	}
-	if len(args) >= 1 && args[0] == "__complete" {
-		return runDynamicComplete(args[1:], stdout)
-	}
-	if len(args) >= 1 && (args[0] == "--version" || args[0] == "-v" || args[0] == "-V") {
-		args = append([]string{"version"}, args[1:]...)
-	}
-	jsonRequested := wantJSON(args)
-	if topic, requested := helpTopic(args); requested {
-		if jsonRequested {
-			if manifest, ok := buildHelpManifest(topic); ok {
-				if err := json.NewEncoder(stdout).Encode(manifest); err != nil {
-					fmt.Fprintf(stderr, "clatch: %v\n", err)
-					return 1
-				}
-				return 0
-			}
+	if len(args) > 0 && args[0] == "diagnostic" {
+		if handled, code := tryRunDiagnostic(args[1:], stdout, stderr); handled {
+			return code
 		}
-		if help := commandHelp(topic); help != "" {
-			fmt.Fprint(stdout, help)
-			return 0
-		}
-		err := usageError("unknown command %q", topic)
-		writeError(stdout, stderr, topic, err, jsonRequested, false)
-		return 2
+		return emitResult(inspection{jsonMode: wantJSON(args)}, unsupportedPlatformError("diagnostic"), "diagnostic", stdout, stderr)
 	}
-	result, err := run(args, stdout, stderr)
-	wroteStdout := false
-	switch output := result.(type) {
-	case inspection:
-		var writeErr error
-		if !jsonRequested && output.text != "" {
-			_, writeErr = io.WriteString(stdout, output.text)
-			wroteStdout = true
-		} else if output.value != nil {
-			writeErr = json.NewEncoder(stdout).Encode(output.value)
-			wroteStdout = true
-		} else if output.text != "" {
-			_, writeErr = io.WriteString(stdout, output.text)
-			wroteStdout = true
-		}
-		err = errors.Join(err, writeErr)
-	default:
-		if err == nil && result != nil {
-			err = json.NewEncoder(stdout).Encode(result)
-			wroteStdout = true
-		}
-	}
-	if err != nil {
-		topic := topicFor(args)
-		writeError(stdout, stderr, topic, err, jsonRequested, wroteStdout)
-		if errors.Is(err, errUsage) {
-			return 2
-		}
-		return 1
-	}
-	return 0
-}
-
-func writeError(stdout, stderr io.Writer, topic string, err error, jsonRequested, wroteStdout bool) {
-	detail := classifyError(err, topic)
-	if jsonRequested && !wroteStdout {
-		_ = json.NewEncoder(stdout).Encode(jsonErrorEnvelope{
-			OK:      false,
-			Passed:  false,
-			Command: topic,
-			Error:   err.Error(),
-			Detail:  detail,
-		})
-	}
-	if errors.Is(err, errUsage) {
-		if commandHelp(topic) == "" {
-			fmt.Fprintf(stderr, "clatch: unknown command %q. Run clatch --help.\n", topic)
-		} else {
-			fmt.Fprintf(stderr, "clatch: %v. Run clatch %s --help.\n", err, topic)
-		}
-		return
-	}
-	fmt.Fprintf(stderr, "clatch: %v\n", err)
-	if !jsonRequested && detail.Hint != "" {
-		fmt.Fprintf(stderr, "hint: %s\n", detail.Hint)
-	}
-}
-
-func run(args []string, stdout, stderr io.Writer) (any, error) {
-	if filepath.Base(os.Args[0]) == "guardctl" {
-		return runPlatformCommand(append([]string{"bpf"}, args...), stdout, stderr)
+	if len(args) > 0 && args[0] == "__complete" {
+		_, _ = io.WriteString(stdout, runDynamicComplete(args[1:]))
+		return 0
 	}
 	if len(args) == 0 {
-		return nil, errUsage
+		_, _ = io.WriteString(stdout, renderRootHelp())
+		return 0
 	}
-	switch args[0] {
-	case "doctor":
-		return runDoctor(args[1:])
-	case "explain":
-		return runExplain(args[1:])
-	case "init":
-		return runInit(args[1:])
-	case "schema":
-		return runSchema(args[1:])
-	case "completion":
-		return runCompletion(args[1:])
-	case "upgrade":
-		return runUpgrade(args[1:])
+	if args[0] == "-v" || args[0] == "-V" || args[0] == "--version" {
+		rep, err := runVersion(args[1:])
+		return emitResult(rep, err, "version", stdout, stderr)
+	}
+	if args[0] == "-h" || args[0] == "--help" {
+		_, _ = io.WriteString(stdout, renderRootHelp())
+		return 0
+	}
+	if args[0] == "help" {
+		rep, err := runHelp(args[1:])
+		return emitResult(rep, err, "help", stdout, stderr)
+	}
+	if hasHelpFlag(args) {
+		topic := topicFor(args)
+		_, _ = io.WriteString(stdout, commandHelp(topic))
+		return 0
+	}
+
+	cmd, rest := args[0], args[1:]
+	topic := topicFor(args)
+	var (
+		rep inspection
+		err error
+	)
+	switch cmd {
 	case "version":
-		return runVersion(args[1:])
+		rep, err = runVersion(rest)
+	case "schema":
+		rep, err = runSchema(rest)
+	case "completion":
+		rep, err = runCompletion(rest)
+	case "init":
+		rep, err = runInit(rest)
 	case "config":
-		return runConfig(args[1:])
+		rep, err = runConfig(rest)
+	case "explain":
+		rep, err = runExplain(rest)
+	case "doctor":
+		rep, err = runDoctor(rest)
+	case "upgrade":
+		rep, err = runUpgrade(rest)
 	case "nft":
-		return runNFT(args[1:])
+		rep, err = runNFT(rest)
 	case "pf":
-		return runPF(args[1:], stdout, stderr)
+		rep, err = runPF(rest, stdout, stderr)
+	case "health":
+		rep, err = runHealth(rest)
+	case "status":
+		rep, err = runStatus(rest)
+	case "stats":
+		rep, err = runStats(rest)
+	case "guard":
+		rep, err = runGuard(rest)
+	case "reload":
+		rep, err = runReload(rest)
+	case "uninstall":
+		rep, err = runUninstall(rest)
+	case "watch":
+		rep, err = runWatch(rest, stdout)
+	case "whitelist":
+		rep, err = runWhitelist(rest)
+	case "install":
+		rep, err = runInstall(rest)
+	case "policy", "bpf", "native", "tproxy", "managed-tun":
+		rep, err = runLinuxLowLevel(cmd, rest)
 	default:
-		return runPlatformCommand(args, stdout, stderr)
+		err = usageError(fmt.Sprintf("unknown command %q (run `clatch --help`)", cmd))
+		rep.jsonMode = wantJSON(args)
 	}
+	if err != nil && !rep.jsonMode && wantJSON(args) {
+		rep.jsonMode = true
+	}
+	return emitResult(rep, err, topic, stdout, stderr)
+}
+
+func hasHelpFlag(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		if a == "-h" || a == "--help" {
+			return true
+		}
+	}
+	return false
+}
+
+func emitResult(rep inspection, err error, topic string, stdout, stderr io.Writer) int {
+	if err == nil {
+		if rep.jsonMode {
+			if rep.value != nil {
+				_ = encodeJSON(stdout, rep.value)
+			}
+		} else if rep.text != "" {
+			_, _ = io.WriteString(stdout, rep.text)
+		}
+		return rep.exitCode
+	}
+	detail := classifyError(err, topic)
+	code := 1
+	if detail.Code == "INVALID_ARGUMENTS" {
+		code = 2
+	}
+	if rep.exitCode != 0 {
+		code = rep.exitCode
+	}
+	if rep.jsonMode {
+		if rep.value != nil {
+			_ = encodeJSON(stdout, rep.value)
+		} else {
+			_ = encodeJSON(stdout, jsonErrorEnvelope{
+				OK: false, Passed: false, Command: topic, Error: err.Error(), Detail: detail,
+			})
+		}
+		if detail.Code != "INVALID_ARGUMENTS" && detail.Code != "UNSUPPORTED_PLATFORM" {
+			fmt.Fprintln(stderr, err.Error())
+		}
+		return code
+	}
+	if rep.text != "" {
+		_, _ = io.WriteString(stdout, rep.text)
+	}
+	fmt.Fprintln(stderr, err.Error())
+	if detail.Hint != "" && !strings.Contains(err.Error(), detail.Hint) {
+		fmt.Fprintln(stderr, detail.Hint)
+	}
+	return code
 }

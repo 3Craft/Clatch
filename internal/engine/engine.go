@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"os"
 	"runtime"
 	"strings"
 
@@ -39,16 +40,40 @@ func DefaultHostMode() policy.Mode {
 	return policy.ModeSingleArm
 }
 
+func (e *Engine) loadForCommand(cmd, configPath string, explicit bool) (policy.LoadedConfig, Driver, error) {
+	resolved, mode, exists := policy.ResolveConfigPath(configPath, explicit)
+	if !exists {
+		if !explicit {
+			mode = DefaultHostMode()
+		}
+		if _, err := e.Driver(cmd, mode); err != nil {
+			return policy.LoadedConfig{}, nil, err
+		}
+		return policy.LoadedConfig{}, nil, fmt.Errorf("config file not found: %s: %w", resolved, os.ErrNotExist)
+	}
+	cfg, err := policy.LoadConfig(resolved)
+	if err != nil {
+		// If file is readable (not permission error) and targets an unsupported OS, report platform error first.
+		if !os.IsPermission(err) {
+			if _, dErr := e.Driver(cmd, mode); dErr != nil {
+				return policy.LoadedConfig{}, nil, dErr
+			}
+		}
+		return policy.LoadedConfig{}, nil, err
+	}
+	d, err := e.Driver(cmd, cfg.Mode)
+	if err != nil {
+		return policy.LoadedConfig{}, nil, err
+	}
+	return cfg, d, nil
+}
+
 // Status returns unified runtime status, gracefully reporting "unconfigured" when the default config is absent.
 func (e *Engine) Status(ctx context.Context, configPath string, explicit bool) (StatusReport, error) {
 	resolved, mode, exists := policy.ResolveConfigPath(configPath, explicit)
 	if !exists {
-		hostMode := mode
 		if !explicit {
-			hostMode = DefaultHostMode()
-		}
-		if !explicit {
-			// Default config missing on a supported host OS: consistent unconfigured status!
+			hostMode := DefaultHostMode()
 			if d, ok := e.registry.DriverFor(hostMode); ok {
 				return StatusReport{
 					State:     "unconfigured",
@@ -61,16 +86,12 @@ func (e *Engine) Status(ctx context.Context, configPath string, explicit bool) (
 				}, nil
 			}
 		}
-		if _, ok := e.registry.DriverFor(hostMode); !ok {
-			return StatusReport{}, ErrUnsupportedPlatform{Command: "status", Required: RequiredPlatform(hostMode)}
+		if _, err := e.Driver("status", mode); err != nil {
+			return StatusReport{}, err
 		}
-		return StatusReport{}, fmt.Errorf("config file not found: %s", resolved)
+		return StatusReport{}, fmt.Errorf("config file not found: %s: %w", resolved, os.ErrNotExist)
 	}
-	cfg, err := policy.LoadConfig(resolved)
-	if err != nil {
-		return StatusReport{}, err
-	}
-	d, err := e.Driver("status", cfg.Mode)
+	cfg, d, err := e.loadForCommand("status", configPath, explicit)
 	if err != nil {
 		return StatusReport{}, err
 	}
@@ -92,69 +113,24 @@ func unconfiguredNextSteps(mode policy.Mode) []string {
 	}
 }
 
-// Verify runs live guard verification for the resolved config.
 func (e *Engine) Verify(ctx context.Context, configPath string, explicit bool) (VerifyReport, error) {
-	resolved, mode, exists := policy.ResolveConfigPath(configPath, explicit)
-	if !exists {
-		if !explicit {
-			mode = DefaultHostMode()
-		}
-		if _, err := e.Driver("guard verify", mode); err != nil {
-			return VerifyReport{}, err
-		}
-		return VerifyReport{}, fmt.Errorf("config file not found: %s", resolved)
-	}
-	cfg, err := policy.LoadConfig(resolved)
-	if err != nil {
-		return VerifyReport{}, err
-	}
-	d, err := e.Driver("guard verify", cfg.Mode)
+	cfg, d, err := e.loadForCommand("guard verify", configPath, explicit)
 	if err != nil {
 		return VerifyReport{}, err
 	}
 	return d.Verify(ctx, cfg)
 }
 
-// Stats returns unified allow/deny packet counters for the resolved config.
 func (e *Engine) Stats(ctx context.Context, configPath string, explicit bool) (StatsReport, error) {
-	resolved, mode, exists := policy.ResolveConfigPath(configPath, explicit)
-	if !exists {
-		if !explicit {
-			mode = DefaultHostMode()
-		}
-		if _, err := e.Driver("stats", mode); err != nil {
-			return StatsReport{}, err
-		}
-		return StatsReport{}, fmt.Errorf("config file not found: %s", resolved)
-	}
-	cfg, err := policy.LoadConfig(resolved)
-	if err != nil {
-		return StatsReport{}, err
-	}
-	d, err := e.Driver("stats", cfg.Mode)
+	cfg, d, err := e.loadForCommand("stats", configPath, explicit)
 	if err != nil {
 		return StatsReport{}, err
 	}
 	return d.Stats(ctx, cfg)
 }
 
-// Reload hot-reloads the live guard policy for any topology supporting reload.
 func (e *Engine) Reload(ctx context.Context, configPath string, explicit bool) (policy.ReloadResult, error) {
-	resolved, mode, exists := policy.ResolveConfigPath(configPath, explicit)
-	if !exists {
-		if !explicit {
-			mode = DefaultHostMode()
-		}
-		if _, err := e.Driver("reload", mode); err != nil {
-			return policy.ReloadResult{}, err
-		}
-		return policy.ReloadResult{}, fmt.Errorf("config file not found: %s", resolved)
-	}
-	cfg, err := policy.LoadConfig(resolved)
-	if err != nil {
-		return policy.ReloadResult{}, err
-	}
-	d, err := e.Driver("reload", cfg.Mode)
+	cfg, d, err := e.loadForCommand("reload", configPath, explicit)
 	if err != nil {
 		return policy.ReloadResult{}, err
 	}
@@ -165,7 +141,6 @@ func (e *Engine) Reload(ctx context.Context, configPath string, explicit bool) (
 	return rd.Reload(ctx, cfg)
 }
 
-// Uninstall previews or executes uninstall for the active platform/topology.
 func (e *Engine) Uninstall(ctx context.Context, opts UninstallOptions, explicit bool) (UninstallReport, error) {
 	resolved, mode, exists := policy.ResolveConfigPath(opts.ConfigPath, explicit)
 	var loaded *policy.LoadedConfig
@@ -174,6 +149,8 @@ func (e *Engine) Uninstall(ctx context.Context, opts UninstallOptions, explicit 
 		if err == nil {
 			loaded = &cfg
 			mode = cfg.Mode
+		} else if os.IsPermission(err) {
+			return UninstallReport{}, err
 		}
 	} else if !explicit {
 		mode = DefaultHostMode()
@@ -190,7 +167,6 @@ func (e *Engine) Uninstall(ctx context.Context, opts UninstallOptions, explicit 
 	return ud.Uninstall(ctx, loaded, opts)
 }
 
-// Explain evaluates an IP address offline (on any OS) and optionally verifies live kernel/PF enforcement.
 func (e *Engine) Explain(ctx context.Context, configPath string, explicit bool, ipStr string, live bool) (ExplainReport, error) {
 	addr, err := netip.ParseAddr(strings.TrimSpace(ipStr))
 	if err != nil {
@@ -234,25 +210,12 @@ func (e *Engine) Explain(ctx context.Context, configPath string, explicit bool, 
 		if cfg.Path != policy.DefaultConfigPath {
 			cfgArg = " --config " + cfg.Path
 		}
-		switch cfg.Mode {
-		case policy.ModeMacOS:
-			rep.NextSteps = []string{
-				fmt.Sprintf("To allow direct egress to this IP: sudo clatch whitelist add %s%s --apply", ip32, cfgArg),
-			}
-		case policy.ModeRouted:
-			rep.NextSteps = []string{
-				fmt.Sprintf("To allow direct egress to this IP: clatch whitelist add %s%s --apply", ip32, cfgArg),
-			}
-		case policy.ModeSingleArm:
-			if cfg.Single != nil && cfg.Single.IsNative() {
-				rep.NextSteps = []string{
-					fmt.Sprintf("To allow direct egress to this IP: clatch whitelist add %s%s --apply", ip32, cfgArg),
-				}
-			} else if cfg.Single != nil && cfg.Single.Proxy != nil {
-				rep.NextSteps = []string{
-					fmt.Sprintf("To allow direct egress to this IP: clatch whitelist add %s%s --apply", ip32, cfgArg),
-				}
-			}
+		prefix := "clatch"
+		if cfg.Mode == policy.ModeMacOS {
+			prefix = "sudo clatch"
+		}
+		rep.NextSteps = []string{
+			fmt.Sprintf("To allow direct egress to this IP: %s whitelist add %s%s --apply", prefix, ip32, cfgArg),
 		}
 	}
 	return rep, nil

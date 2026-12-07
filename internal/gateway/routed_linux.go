@@ -116,13 +116,17 @@ func VerifyRoutedUplink(path, logical, physical string) (guard.LinkInfo, error) 
 	return status, err
 }
 
-// VerifyRoutedAll validates all configured uplinks (caller must hold WithRoutedLock).
+// VerifyRoutedAll validates nftables once and all configured uplinks (caller must hold WithRoutedLock).
 func VerifyRoutedAll(cfg policy.RoutedConfig) error {
+	if err := verifyRoutedTable(cfg); err != nil {
+		return err
+	}
+	entries := guard.FromRuleSet(cfg.PolicyEntries())
 	for _, uplink := range cfg.Uplinks {
 		if err := checkRoutedNetwork(uplink); err != nil {
 			return err
 		}
-		if _, err := verifyRoutedUplink(cfg, uplink); err != nil {
+		if _, err := verifyRoutedUplinkTCX(entries, uplink); err != nil {
 			return err
 		}
 	}
@@ -250,8 +254,15 @@ func ReloadRouted(configPath string) (policy.ReloadResult, error) {
 		}
 		result.NFTApplied = true
 
+		if err := verifyRoutedTable(cfg); err != nil {
+			rbErr := errors.Join(rollbackBPF(), rollbackNFT())
+			if rbErr != nil {
+				return errors.Join(fmt.Errorf("verify nftables after reload: %w", err), fmt.Errorf("dual-layer rollback failed: %w", rbErr))
+			}
+			return fmt.Errorf("verify nftables after reload (eBPF and nftables rolled back): %w", err)
+		}
 		for _, t := range targets {
-			info, err := verifyRoutedUplink(cfg, t.uplink)
+			info, err := verifyRoutedUplinkTCX(entries, t.uplink)
 			if err != nil {
 				rbErr := errors.Join(rollbackBPF(), rollbackNFT())
 				if rbErr != nil {
@@ -291,6 +302,8 @@ func RoutedStatus(path string) (RoutedStatusReport, error) {
 	report.ProxyDevice = cfg.ProxyDevice
 	report.UnmanagedEgressDevices = cfg.UnmanagedEgressDevices
 	if err := WithRoutedLock(func() error {
+		tableErr := verifyRoutedTable(cfg)
+		entries := guard.FromRuleSet(cfg.PolicyEntries())
 		for _, u := range cfg.Uplinks {
 			item := UplinkStatus{Network: u.Network, Device: u.Device}
 			if err := checkRoutedNetwork(u); err != nil {
@@ -299,7 +312,10 @@ func RoutedStatus(path string) (RoutedStatusReport, error) {
 				report.Uplinks = append(report.Uplinks, item)
 				continue
 			}
-			info, err := verifyRoutedUplink(cfg, u)
+			info, err := verifyRoutedUplinkTCX(entries, u)
+			if err == nil && tableErr != nil {
+				err = tableErr
+			}
 			if err != nil {
 				item.Error = err.Error()
 				report.Issues = append(report.Issues, fmt.Sprintf("%s (%s): %v", u.Network, u.Device, err))
@@ -378,19 +394,7 @@ func applyRoutedTable(cfg policy.RoutedConfig) error {
 	return nil
 }
 
-func verifyRoutedUplink(cfg policy.RoutedConfig, uplink policy.Uplink) (guard.LinkInfo, error) {
-	pins, err := wanPinsFor(uplink.Device)
-	if err != nil {
-		return guard.LinkInfo{}, err
-	}
-	status, err := guard.VerifyWAN(uplink.Device, pins)
-	if err != nil {
-		return guard.LinkInfo{}, err
-	}
-	entries := guard.FromRuleSet(cfg.PolicyEntries())
-	if _, err := guard.CheckPolicy(pins, entries, wanSettings); err != nil {
-		return guard.LinkInfo{}, err
-	}
+func verifyRoutedTable(cfg policy.RoutedConfig) error {
 	fpPath := routedFingerprint
 	if _, statErr := os.Stat(fpPath); errors.Is(statErr, os.ErrNotExist) {
 		if _, legacyErr := os.Stat(legacyRoutedFingerprint); legacyErr == nil {
@@ -399,9 +403,32 @@ func verifyRoutedUplink(cfg policy.RoutedConfig, uplink policy.Uplink) (guard.Li
 	}
 	rules, err := firewall.RenderRoutedGuard(cfg)
 	if err != nil {
+		return err
+	}
+	return firewall.VerifyTable(firewall.RoutedTableName, rules, fpPath)
+}
+
+func verifyRoutedUplinkTCX(entries guard.Policy, uplink policy.Uplink) (guard.LinkInfo, error) {
+	pins, err := wanPinsFor(uplink.Device)
+	if err != nil {
 		return guard.LinkInfo{}, err
 	}
-	if err := firewall.VerifyTable(firewall.RoutedTableName, rules, fpPath); err != nil {
+	status, err := guard.VerifyWAN(uplink.Device, pins)
+	if err != nil {
+		return guard.LinkInfo{}, err
+	}
+	if _, err := guard.CheckPolicy(pins, entries, wanSettings); err != nil {
+		return guard.LinkInfo{}, err
+	}
+	return status, nil
+}
+
+func verifyRoutedUplink(cfg policy.RoutedConfig, uplink policy.Uplink) (guard.LinkInfo, error) {
+	status, err := verifyRoutedUplinkTCX(guard.FromRuleSet(cfg.PolicyEntries()), uplink)
+	if err != nil {
+		return guard.LinkInfo{}, err
+	}
+	if err := verifyRoutedTable(cfg); err != nil {
 		return guard.LinkInfo{}, err
 	}
 	return status, nil
