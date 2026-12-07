@@ -226,12 +226,12 @@ func Uninstall(opts UninstallOptions) (UninstallResult, error) {
 		_, _ = system.Command("", "systemctl", "disable", "--now", GuardUnit)
 
 		if plan.hasIfupPreUp {
-			if err := stripClatchPreUp(interfacesPath); err != nil {
+			if err := rewriteFileAtomic(interfacesPath, stripClatchPreUpLines); err != nil {
 				res.Warnings = append(res.Warnings, fmt.Sprintf("update %s: %v", interfacesPath, err))
 			}
 		}
 		if plan.hasV2RayAHook {
-			if err := stripV2RayAHook(v2rayADefaultEnvPath); err != nil {
+			if err := rewriteFileAtomic(v2rayADefaultEnvPath, func(s string) (string, bool) { return stripV2RayAHookLines(s, hookPath) }); err != nil {
 				res.Warnings = append(res.Warnings, fmt.Sprintf("update %s: %v", v2rayADefaultEnvPath, err))
 			}
 		}
@@ -273,7 +273,7 @@ func Uninstall(opts UninstallOptions) (UninstallResult, error) {
 	return res, err
 }
 
-func stripClatchPreUp(path string) error {
+func rewriteFileAtomic(path string, transform func(string) (string, bool)) error {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -282,23 +282,7 @@ func stripClatchPreUp(path string) error {
 	if err != nil {
 		return err
 	}
-	updated, changed := stripClatchPreUpLines(string(raw))
-	if !changed {
-		return nil
-	}
-	return system.WriteAtomic(path, []byte(updated), info.Mode().Perm())
-}
-
-func stripV2RayAHook(path string) error {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	updated, changed := stripV2RayAHookLines(string(raw), hookPath)
+	updated, changed := transform(string(raw))
 	if !changed {
 		return nil
 	}

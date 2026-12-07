@@ -32,162 +32,114 @@ type commandSpec struct {
 }
 
 type helpManifest struct {
-	Tool             string        `json:"tool"`
-	CLISchemaVersion int           `json:"cli_schema_version"`
-	Version          string        `json:"version"`
-	DefaultConfig    string        `json:"default_config"`
+	Tool             string            `json:"tool"`
+	CLISchemaVersion int               `json:"cli_schema_version"`
+	Version          string            `json:"version"`
+	DefaultConfig    string            `json:"default_config"`
 	ExitCodes        map[string]string `json:"exit_codes"`
-	Commands         []commandSpec `json:"commands"`
+	Commands         []commandSpec     `json:"commands"`
+}
+
+// fl builds a flagSpec from "name|type|default|desc|v1,v2" (trailing parts optional).
+func fl(spec string) flagSpec {
+	p := strings.Split(spec, "|")
+	get := func(i int) string {
+		if i < len(p) {
+			return p[i]
+		}
+		return ""
+	}
+	f := flagSpec{Name: get(0), Type: get(1), Default: get(2), Description: get(3), IsPath: get(1) == "path"}
+	if vals := get(4); vals != "" {
+		f.Values = strings.Split(vals, ",")
+	}
+	return f
+}
+
+func fls(base []flagSpec, specs ...string) []flagSpec {
+	out := make([]flagSpec, len(base), len(base)+len(specs))
+	copy(out, base)
+	for _, s := range specs {
+		out = append(out, fl(s))
+	}
+	return out
 }
 
 var (
-	allPlatforms  = []string{"linux", "darwin", "offline"}
-	hostPlatforms = []string{"linux", "darwin"}
-	linuxOnlyPlat = []string{"linux"}
-	macosOnlyPlat = []string{"darwin"}
-
-	fmtFlags = []flagSpec{
-		{Name: "--json", Type: "bool", Description: "Emit structured JSON output"},
-		{Name: "--format", Type: "string", Default: "text", Description: "Output format (text or json)", Values: []string{"text", "json"}},
-	}
-	cfgFlagSpec = flagSpec{Name: "--config", Type: "path", Default: policy.DefaultConfigPath, Description: "Path to config.json", IsPath: true}
+	allPlat   = []string{"linux", "darwin", "offline"}
+	hostPlat  = []string{"linux", "darwin"}
+	linuxPlat = []string{"linux"}
+	fmtFlags  = []flagSpec{fl("--json|bool||Emit structured JSON"), fl("--format|string|text|Output format (text or json)|text,json")}
+	cfgFlags  = fls(fmtFlags, "--config|path|/etc/clatch/config.json|Path to config.json")
 )
 
-func withFlags(base []flagSpec, extra ...flagSpec) []flagSpec {
-	out := make([]flagSpec, 0, len(base)+len(extra))
-	out = append(out, base...)
-	return append(out, extra...)
-}
-
 var commandCatalog = []commandSpec{
-	{Name: "status", Usage: "clatch status [CONFIG] [--config CONFIG] [--strict] [--json]", Summary: "Show local guard, policy, and service status", Category: "Inspect", Platforms: hostPlatforms,
-		Flags: withFlags(fmtFlags, cfgFlagSpec, flagSpec{Name: "--strict", Type: "bool", Description: "Exit 1 unless status is healthy"})},
-	{Name: "doctor", Usage: "clatch doctor [--config CONFIG] [--profile PROFILE] [--openwrt CONFIG] [--json]", Summary: "Run non-destructive host and config readiness checks", Category: "Inspect", Platforms: allPlatforms,
-		Flags: withFlags(fmtFlags, cfgFlagSpec,
-			flagSpec{Name: "--profile", Type: "path", Description: "Install profile JSON to validate", IsPath: true},
-			flagSpec{Name: "--openwrt", Type: "path", Description: "Legacy alias for routed config", IsPath: true})},
-	{Name: "explain", Usage: "clatch explain IP [--config CONFIG] [--live] [--json]", Summary: "Explain why an IP is allowed direct egress or blocked", Category: "Inspect", Platforms: allPlatforms,
-		Flags: withFlags(fmtFlags, cfgFlagSpec,
-			flagSpec{Name: "--openwrt", Type: "path", Description: "Legacy alias for routed config", IsPath: true},
-			flagSpec{Name: "--live", Type: "bool", Description: "Cross-check live kernel TCX or macOS PF state"})},
-	{Name: "stats", Usage: "clatch stats [CONFIG] [--config CONFIG] [--json]", Summary: "Show allow/deny packet counters across TCX or PF", Category: "Inspect", Platforms: hostPlatforms,
-		Flags: withFlags(fmtFlags, cfgFlagSpec, flagSpec{Name: "--openwrt", Type: "path", Description: "Legacy alias for routed config", IsPath: true})},
-	{Name: "health", Usage: "clatch health [CONFIG] [--config CONFIG] [--dns ADDR] [--conntrack] [--json]", Summary: "Run DNS and direct/proxied HTTPS health probes", Category: "Inspect", Platforms: hostPlatforms,
-		Flags: withFlags(fmtFlags, cfgFlagSpec,
-			flagSpec{Name: "--dns", Type: "string", Description: "DNS server IP[:PORT]"},
-			flagSpec{Name: "--direct-url", Type: "string", Description: "Direct HTTPS probe URL"},
-			flagSpec{Name: "--proxy-url", Type: "string", Description: "Proxied HTTPS probe URL"},
-			flagSpec{Name: "--expected-exit", Type: "string", Description: "Expected proxy exit IP"},
-			flagSpec{Name: "--conntrack", Type: "bool", Description: "Verify Linux conntrack flows"})},
-	{Name: "config", Usage: "clatch config check [CONFIG] [--config CONFIG] [--json]", Summary: "Validate configuration and policy files", Category: "Inspect", Platforms: allPlatforms, Subcommands: []string{"check"}, Flags: withFlags(fmtFlags, cfgFlagSpec)},
-	{Name: "config check", Usage: "clatch config check [CONFIG] [--config CONFIG] [--json]", Summary: "Validate configuration and approved policy capacity", Category: "Inspect", Platforms: allPlatforms, Flags: withFlags(fmtFlags, cfgFlagSpec)},
-	{Name: "guard", Usage: "clatch guard verify|ensure|prepare [CONFIG] [--config CONFIG] [--json]", Summary: "Verify or enforce live egress guard", Category: "Operate", Platforms: hostPlatforms, Subcommands: []string{"verify", "ensure", "prepare"}, Flags: withFlags(fmtFlags, cfgFlagSpec)},
-	{Name: "guard verify", Usage: "clatch guard verify [CONFIG] [--config CONFIG] [--json]", Summary: "Verify live nftables+TCX or macOS PF enforcement", Category: "Operate", Platforms: hostPlatforms, Flags: withFlags(fmtFlags, cfgFlagSpec)},
-	{Name: "whitelist", Usage: "clatch whitelist show|add|remove|import|refresh|restore|recover [CIDR...] [--apply] [--json]", Summary: "Inspect or update direct egress whitelist across all platforms", Category: "Operate", Mutating: true, Platforms: hostPlatforms,
+	{Name: "status", Usage: "clatch status [CONFIG] [--config CONFIG] [--strict] [--json]", Summary: "Show local guard, policy, and service status", Category: "Inspect", Platforms: hostPlat,
+		Flags: fls(cfgFlags, "--strict|bool||Exit 1 unless status is healthy")},
+	{Name: "doctor", Usage: "clatch doctor [--config CONFIG] [--profile PROFILE] [--openwrt CONFIG] [--json]", Summary: "Run non-destructive host and config readiness checks", Category: "Inspect", Platforms: allPlat,
+		Flags: fls(cfgFlags, "--profile|path||Install profile JSON to validate", "--openwrt|path||Legacy alias for routed config")},
+	{Name: "explain", Usage: "clatch explain IP [--config CONFIG] [--live] [--json]", Summary: "Explain why an IP is allowed direct egress or blocked", Category: "Inspect", Platforms: allPlat,
+		Flags: fls(cfgFlags, "--openwrt|path||Legacy alias for routed config", "--live|bool||Cross-check live kernel TCX or macOS PF state")},
+	{Name: "stats", Usage: "clatch stats [CONFIG] [--config CONFIG] [--json]", Summary: "Show allow/deny packet counters across TCX or PF", Category: "Inspect", Platforms: hostPlat,
+		Flags: fls(cfgFlags, "--openwrt|path||Legacy alias for routed config")},
+	{Name: "health", Usage: "clatch health [CONFIG] [--config CONFIG] [--dns ADDR] [--conntrack] [--json]", Summary: "Run DNS and direct/proxied HTTPS health probes", Category: "Inspect", Platforms: hostPlat,
+		Flags: fls(cfgFlags, "--dns|string||DNS server IP[:PORT]", "--direct-url|string||Direct HTTPS probe URL", "--proxy-url|string||Proxied HTTPS probe URL", "--expected-exit|string||Expected proxy exit IP", "--conntrack|bool||Verify Linux conntrack flows")},
+	{Name: "config", Usage: "clatch config check [CONFIG] [--config CONFIG] [--json]", Summary: "Validate configuration and policy files", Category: "Inspect", Platforms: allPlat, Subcommands: []string{"check"}, Flags: cfgFlags},
+	{Name: "config check", Usage: "clatch config check [CONFIG] [--config CONFIG] [--json]", Summary: "Validate configuration and approved policy capacity", Category: "Inspect", Platforms: allPlat, Flags: cfgFlags},
+	{Name: "guard", Usage: "clatch guard verify|ensure|prepare [CONFIG] [--config CONFIG] [--json]", Summary: "Verify or enforce live egress guard", Category: "Operate", Platforms: hostPlat, Subcommands: []string{"verify", "ensure", "prepare"}, Flags: cfgFlags},
+	{Name: "guard verify", Usage: "clatch guard verify [CONFIG] [--config CONFIG] [--json]", Summary: "Verify live nftables+TCX or macOS PF enforcement", Category: "Operate", Platforms: hostPlat, Flags: cfgFlags},
+	{Name: "whitelist", Usage: "clatch whitelist show|add|remove|import|refresh|restore|recover [CIDR...] [--apply] [--json]", Summary: "Inspect or update direct egress whitelist across all platforms", Category: "Operate", Mutating: true, Platforms: hostPlat,
 		Subcommands: []string{"show", "add", "remove", "import", "refresh", "restore", "recover"},
-		Flags: withFlags(fmtFlags, cfgFlagSpec,
-			flagSpec{Name: "--apply", Type: "bool", Description: "Persist changes and live-reload guard"},
-			flagSpec{Name: "--replace", Type: "bool", Description: "Replace existing entries on import"},
-			flagSpec{Name: "--all", Type: "bool", Description: "Display all direct CIDRs"},
-			flagSpec{Name: "--file", Type: "path", Description: "Read CIDRs from file", IsPath: true},
-			flagSpec{Name: "--from-mihomo", Type: "path", Description: "Import proxy nodes from Mihomo YAML", IsPath: true},
-			flagSpec{Name: "--resolve", Type: "bool", Description: "Resolve proxy domains to IPv4 /32"},
-			flagSpec{Name: "--dns", Type: "string", Description: "DNS server for domain resolution or checks"},
-			flagSpec{Name: "--dns-server", Type: "string", Description: "Native v2rayA DNS verification endpoint"},
-			flagSpec{Name: "--geoip", Type: "path", Description: "Path to geoip.dat", IsPath: true},
-			flagSpec{Name: "--geoip-code", Type: "string", Default: "CN", Description: "GeoIP country code(s) to extract"},
-			flagSpec{Name: "--backups", Type: "path", Description: "Native whitelist backup directory", IsPath: true},
-			flagSpec{Name: "--confdir", Type: "path", Description: "v2rayA configuration directory", IsPath: true},
-			flagSpec{Name: "--service", Type: "string", Description: "v2rayA systemd service name"})},
-	{Name: "reload", Usage: "clatch reload [CONFIG] [--config CONFIG] [--json]", Summary: "Atomically reload live guard policy across Linux, OpenWrt, or macOS", Category: "Operate", Mutating: true, RequiresRoot: true, Platforms: hostPlatforms, Flags: withFlags(fmtFlags, cfgFlagSpec)},
-	{Name: "watch", Usage: "clatch watch [CONFIG] [--config CONFIG] [--interval SECS] [--once] [--sync-mihomo] [--json]", Summary: "Continuously reconcile live guard drift and dynamic TUN/Mihomo state", Category: "Operate", Mutating: true, RequiresRoot: true, Platforms: hostPlatforms,
-		Flags: withFlags(fmtFlags, cfgFlagSpec,
-			flagSpec{Name: "--interval", Type: "int", Default: "3", Description: "Polling interval in seconds"},
-			flagSpec{Name: "--once", Type: "bool", Description: "Run a single reconciliation pass"},
-			flagSpec{Name: "--sync-mihomo", Type: "bool", Description: "Auto-import new Mihomo proxy nodes"},
-			flagSpec{Name: "--dns", Type: "string", Description: "DNS server for resolving Mihomo domains"})},
-	{Name: "install", Usage: "clatch install plan|apply|confirm|rollback|recover [PROFILE|CONFIG] [BACKUP] [--trial SECS] [--json]", Summary: "Plan, apply, confirm, or roll back Clatch guard installation", Category: "Lifecycle", Mutating: true, RequiresRoot: true, Platforms: hostPlatforms,
+		Flags: fls(cfgFlags,
+			"--apply|bool||Persist changes and live-reload guard", "--replace|bool||Replace existing entries on import",
+			"--all|bool||Display all direct CIDRs", "--file|path||Read CIDRs from file",
+			"--from-mihomo|path||Import proxy nodes from Mihomo YAML", "--resolve|bool||Resolve proxy domains to IPv4 /32",
+			"--dns|string||DNS server for resolution or checks", "--dns-server|string||Native v2rayA DNS verification endpoint",
+			"--geoip|path||Path to geoip.dat", "--geoip-code|string|CN|GeoIP country code(s)",
+			"--backups|path||Native whitelist backup directory", "--confdir|path||v2rayA config directory", "--service|string||v2rayA systemd service")},
+	{Name: "reload", Usage: "clatch reload [CONFIG] [--config CONFIG] [--json]", Summary: "Atomically reload live guard policy across Linux, OpenWrt, or macOS", Category: "Operate", Mutating: true, RequiresRoot: true, Platforms: hostPlat, Flags: cfgFlags},
+	{Name: "watch", Usage: "clatch watch [CONFIG] [--config CONFIG] [--interval SECS] [--once] [--sync-mihomo] [--json]", Summary: "Continuously reconcile live guard drift and dynamic TUN/Mihomo state", Category: "Operate", Mutating: true, RequiresRoot: true, Platforms: hostPlat,
+		Flags: fls(cfgFlags, "--interval|int|3|Polling interval in seconds", "--once|bool||Run a single pass", "--sync-mihomo|bool||Auto-import Mihomo proxy nodes", "--dns|string||DNS server for Mihomo resolution")},
+	{Name: "install", Usage: "clatch install plan|apply|confirm|rollback|recover [PROFILE|CONFIG] [BACKUP] [--trial SECS] [--json]", Summary: "Plan, apply, confirm, or roll back Clatch guard installation", Category: "Lifecycle", Mutating: true, RequiresRoot: true, Platforms: hostPlat,
 		Subcommands: []string{"plan", "apply", "confirm", "rollback", "recover"},
-		Flags: withFlags(fmtFlags, cfgFlagSpec,
-			flagSpec{Name: "--profile", Type: "path", Description: "Linux install profile path", IsPath: true},
-			flagSpec{Name: "--trial", Type: "int", Default: "600", Description: "Rollback trial window in seconds (macOS)"},
-			flagSpec{Name: "--proto-dir", Type: "path", Default: "/lib/netifd/proto", Description: "OpenWrt netifd proto script directory", IsPath: true})},
-	{Name: "uninstall", Usage: "clatch uninstall [--config CONFIG] [--keep-config] [--yes] [--json]", Summary: "Preview or remove Clatch guard cleanly on Linux, OpenWrt, or macOS", Category: "Lifecycle", Mutating: true, RequiresRoot: true, Platforms: hostPlatforms,
-		Flags: withFlags(fmtFlags, cfgFlagSpec,
-			flagSpec{Name: "--keep-config", Type: "bool", Description: "Retain /etc/clatch configuration files"},
-			flagSpec{Name: "--yes", Type: "bool", Description: "Apply uninstall instead of dry-run preview"})},
-	{Name: "upgrade", Usage: "clatch upgrade [--check] [--to VERSION] [--from FILE] [--proxy URL] [--json]", Summary: "Check or self-upgrade the Clatch binary with SHA-256 verification", Category: "Lifecycle", Mutating: true, Platforms: allPlatforms,
-		Flags: withFlags(fmtFlags, cfgFlagSpec,
-			flagSpec{Name: "--check", Type: "bool", Description: "Check latest release without installing"},
-			flagSpec{Name: "--to", Type: "string", Description: "Target release tag"},
-			flagSpec{Name: "--from", Type: "path", Description: "Local binary path for offline upgrade", IsPath: true},
-			flagSpec{Name: "--proxy", Type: "string", Description: "HTTP/HTTPS/SOCKS5 proxy URL"},
-			flagSpec{Name: "--target", Type: "path", Description: "Target binary path to replace", IsPath: true},
-			flagSpec{Name: "--backup-dir", Type: "path", Description: "Backup directory for previous binary", IsPath: true},
-			flagSpec{Name: "--force", Type: "bool", Description: "Reinstall even when SHA-256 matches"},
-			flagSpec{Name: "--skip-verify", Type: "bool", Description: "Skip live guard verification"})},
-	{Name: "init", Usage: "clatch init profile|policy|health|routed|openwrt|macos [--output PATH] [--force] [--json]", Summary: "Generate validated starter config, policy, or health files", Category: "Setup", Mutating: true, Platforms: allPlatforms,
+		Flags:       fls(cfgFlags, "--profile|path||Linux install profile path", "--trial|int|600|Rollback trial window (macOS)", "--proto-dir|path|/lib/netifd/proto|OpenWrt netifd proto dir")},
+	{Name: "uninstall", Usage: "clatch uninstall [--config CONFIG] [--keep-config] [--yes] [--json]", Summary: "Preview or remove Clatch guard cleanly on Linux, OpenWrt, or macOS", Category: "Lifecycle", Mutating: true, RequiresRoot: true, Platforms: hostPlat,
+		Flags: fls(cfgFlags, "--keep-config|bool||Retain /etc/clatch config files", "--yes|bool||Apply uninstall instead of preview")},
+	{Name: "upgrade", Usage: "clatch upgrade [--check] [--to VERSION] [--from FILE] [--proxy URL] [--json]", Summary: "Check or self-upgrade the Clatch binary with SHA-256 verification", Category: "Lifecycle", Mutating: true, Platforms: allPlat,
+		Flags: fls(cfgFlags, "--check|bool||Check latest release", "--to|string||Target release tag", "--from|path||Local binary path", "--proxy|string||Proxy URL", "--target|path||Target binary path", "--backup-dir|path||Backup directory", "--force|bool||Force reinstall", "--skip-verify|bool||Skip guard verification")},
+	{Name: "init", Usage: "clatch init profile|policy|health|routed|openwrt|macos [--output PATH] [--force] [--json]", Summary: "Generate validated starter config, policy, or health files", Category: "Setup", Mutating: true, Platforms: allPlat,
 		Subcommands: []string{"profile", "policy", "health", "routed", "openwrt", "macos"},
-		Flags: withFlags(fmtFlags,
-			flagSpec{Name: "--output", Type: "path", Description: "Output JSON file path", IsPath: true},
-			flagSpec{Name: "--force", Type: "bool", Description: "Overwrite existing output file"},
-			flagSpec{Name: "--backend", Type: "string", Default: "xray-core", Description: "Linux proxy backend", Values: []string{"xray-core", "v2ray-core", "mihomo", "v2raya"}},
-			flagSpec{Name: "--mode", Type: "string", Default: "tproxy", Description: "Interception mode", Values: []string{"tproxy", "tun"}},
-			flagSpec{Name: "--interface", Type: "string", Description: "Primary egress interface"},
-			flagSpec{Name: "--address", Type: "string", Description: "Static host IPv4 CIDR"},
-			flagSpec{Name: "--gateway", Type: "string", Description: "Default IPv4 gateway"},
-			flagSpec{Name: "--lan", Type: "string", Description: "Protected LAN CIDR(s)"},
-			flagSpec{Name: "--lan-device", Type: "string", Description: "Routed LAN bridge/device(s)"},
-			flagSpec{Name: "--uplink", Type: "string", Description: "Routed uplink network:device"},
-			flagSpec{Name: "--policy", Type: "path", Description: "Path to policy.json", IsPath: true},
-			flagSpec{Name: "--networks", Type: "string", Description: "Direct CIDR(s) for policy.json"},
-			flagSpec{Name: "--from-mihomo", Type: "path", Description: "Extract proxy nodes from Mihomo YAML", IsPath: true},
-			flagSpec{Name: "--proxy-config", Type: "path", Description: "Mihomo YAML path for macOS config", IsPath: true},
-			flagSpec{Name: "--resolve", Type: "bool", Description: "Resolve extracted domains to IPv4 /32"},
-			flagSpec{Name: "--dns", Type: "string", Description: "DNS server endpoint"},
-			flagSpec{Name: "--geoip", Type: "path", Description: "Path to geoip.dat", IsPath: true},
-			flagSpec{Name: "--geoip-code", Type: "string", Default: "CN", Description: "GeoIP country code(s)"},
-			flagSpec{Name: "--anchor", Type: "string", Default: policy.DefaultMacOSAnchor, Description: "macOS PF anchor name"},
-			flagSpec{Name: "--tun-device", Type: "string", Description: "Pinned macOS utun device"},
-			flagSpec{Name: "--tun-cidr", Type: "string", Description: "macOS TUN match CIDR(s)"},
-			flagSpec{Name: "--allow-awdl", Type: "bool", Description: "Allow macOS AirDrop/AWDL"},
-			flagSpec{Name: "--expected-exit", Type: "string", Description: "Expected proxy exit IP"},
-			flagSpec{Name: "--conntrack", Type: "bool", Description: "Enable Linux conntrack health check"},
-			flagSpec{Name: "--expect-empty-aaaa", Type: "bool", Description: "Require empty AAAA DNS reply"})},
-	{Name: "schema", Usage: "clatch schema [--list] [NAME] [--json]", Summary: "Export Draft 2020-12 JSON schemas for all Clatch files", Category: "Setup", Platforms: allPlatforms,
-		Flags: withFlags(fmtFlags, flagSpec{Name: "--list", Type: "bool", Description: "List all available schemas"})},
-	{Name: "completion", Usage: "clatch completion bash|zsh|fish [--json]", Summary: "Generate dynamic shell completion script", Category: "Setup", Platforms: allPlatforms, Subcommands: []string{"bash", "zsh", "fish"}, Flags: fmtFlags},
-	{Name: "version", Usage: "clatch version [--short] [--json]", Summary: "Show build version, target, and embedded BPF status", Category: "Setup", Platforms: allPlatforms,
-		Flags: withFlags(fmtFlags, flagSpec{Name: "--short", Type: "bool", Description: "Print version string only"})},
-	{Name: "nft", Usage: "clatch nft render CONFIG [TUN_IFINDEX] [--json]", Summary: "Render Linux or OpenWrt nftables ruleset offline", Category: "Low-Level", Platforms: allPlatforms, Subcommands: []string{"render"}, Flags: fmtFlags},
-	{Name: "pf", Usage: "clatch pf render|launchd|log [CONFIG] [--config CONFIG] [--json]", Summary: "Render macOS PF rules, LaunchDaemon plist, or stream pflog", Category: "Low-Level", Platforms: allPlatforms,
+		Flags: fls(fmtFlags,
+			"--output|path||Output JSON file path", "--force|bool||Overwrite existing file",
+			"--backend|string|xray-core|Linux proxy backend|xray-core,v2ray-core,mihomo,v2raya",
+			"--mode|string|tproxy|Interception mode|tproxy,tun",
+			"--interface|string||Primary egress interface", "--address|string||Static host IPv4 CIDR", "--gateway|string||Default IPv4 gateway",
+			"--lan|string||Protected LAN CIDR(s)", "--lan-device|string||Routed LAN device(s)", "--uplink|string||Routed uplink network:device",
+			"--policy|path||Path to policy.json", "--networks|string||Direct CIDR(s)",
+			"--from-mihomo|path||Extract proxy nodes from Mihomo YAML", "--proxy-config|path||Mihomo YAML path (macOS)",
+			"--resolve|bool||Resolve extracted domains", "--dns|string||DNS server endpoint",
+			"--geoip|path||Path to geoip.dat", "--geoip-code|string|CN|GeoIP country code(s)",
+			"--anchor|string|com.clatch.guard|macOS PF anchor", "--tun-device|string||Pinned macOS utun",
+			"--tun-cidr|string||macOS TUN match CIDR(s)", "--allow-awdl|bool||Allow AirDrop/AWDL",
+			"--expected-exit|string||Expected proxy exit IP", "--conntrack|bool||Enable conntrack check", "--expect-empty-aaaa|bool||Require empty AAAA reply")},
+	{Name: "schema", Usage: "clatch schema [--list] [NAME] [--json]", Summary: "Export Draft 2020-12 JSON schemas for all Clatch files", Category: "Setup", Platforms: allPlat,
+		Flags: fls(fmtFlags, "--list|bool||List available schemas")},
+	{Name: "completion", Usage: "clatch completion bash|zsh|fish [--json]", Summary: "Generate dynamic shell completion script", Category: "Setup", Platforms: allPlat, Subcommands: []string{"bash", "zsh", "fish"}, Flags: fmtFlags},
+	{Name: "version", Usage: "clatch version [--short] [--json]", Summary: "Show build version, target, and embedded BPF status", Category: "Setup", Platforms: allPlat, Flags: fls(fmtFlags, "--short|bool||Version string only")},
+	{Name: "nft", Usage: "clatch nft render CONFIG [TUN_IFINDEX] [--json]", Summary: "Render Linux or OpenWrt nftables ruleset offline", Category: "Low-Level", Platforms: allPlat, Subcommands: []string{"render"}, Flags: fmtFlags},
+	{Name: "pf", Usage: "clatch pf render|launchd|log [CONFIG] [--config CONFIG] [--json]", Summary: "Render macOS PF rules, LaunchDaemon plist, or stream pflog", Category: "Low-Level", Platforms: allPlat,
 		Subcommands: []string{"render", "launchd", "log"},
-		Flags: withFlags(fmtFlags, cfgFlagSpec,
-			flagSpec{Name: "--tun", Type: "string", Description: "Override utun device(s)"},
-			flagSpec{Name: "--main", Type: "bool", Description: "Render non-invasive main PF wrapper"},
-			flagSpec{Name: "--table-file", Type: "path", Description: "External PF direct table file", IsPath: true},
-			flagSpec{Name: "--label", Type: "string", Default: "com.clatch.guard", Description: "LaunchDaemon label"},
-			flagSpec{Name: "--output", Type: "path", Description: "Write output to file", IsPath: true},
-			flagSpec{Name: "--force", Type: "bool", Description: "Overwrite existing file"},
-			flagSpec{Name: "--sync-mihomo", Type: "bool", Description: "Enable Mihomo sync in LaunchDaemon"},
-			flagSpec{Name: "--interval", Type: "int", Default: "3", Description: "Watch interval in seconds"},
-			flagSpec{Name: "--dns", Type: "string", Description: "DNS server for Mihomo resolution"},
-			flagSpec{Name: "--interface", Type: "string", Default: "pflog0", Description: "PF log interface"},
-			flagSpec{Name: "--limit", Type: "int", Description: "Stop after N log lines"})},
-	{Name: "policy", Usage: "clatch policy stage|commit|rollback CONFIG TX_DIR [SOURCE]", Summary: "Run two-phase intersection policy transactions (Linux standalone)", Category: "Low-Level", Mutating: true, RequiresRoot: true, LinuxOnly: true, Platforms: linuxOnlyPlat, Subcommands: []string{"stage", "commit", "rollback"}, Flags: fmtFlags},
-	{Name: "diagnostic", Usage: "clatch diagnostic ping|traceroute ...", Summary: "Run restricted diagnostic probes under dedicated UID (Linux)", Category: "Low-Level", RequiresRoot: true, LinuxOnly: true, Platforms: linuxOnlyPlat, Subcommands: []string{"ping", "traceroute"}},
-	{Name: "bpf", Usage: "clatch bpf attach|attach-wan|prepare|verify|verify-wan|replace|detach|dump|update|stats|check|repin ...", Summary: "Low-level TCX eBPF map and link management (Linux)", Category: "Low-Level", Mutating: true, RequiresRoot: true, LinuxOnly: true, Platforms: linuxOnlyPlat},
-	{Name: "native", Usage: "clatch native inspect|bind|unbind|hook ...", Summary: "Low-level v2rayA transparent hook integration (Linux)", Category: "Low-Level", Mutating: true, RequiresRoot: true, LinuxOnly: true, Platforms: linuxOnlyPlat,
-		Subcommands: []string{"inspect", "bind", "unbind", "hook"},
-		Flags: []flagSpec{
-			cfgFlagSpec,
-			{Name: "--stage", Type: "string", Description: "v2rayA hook stage"},
-			{Name: "--transparent-type", Type: "string", Description: "Transparent proxy type"},
-			{Name: "--v2raya-confdir", Type: "path", Description: "v2rayA config directory", IsPath: true},
-			{Name: "--check", Type: "bool", Description: "Validate hook state without mutating"},
-		}},
-	{Name: "tproxy", Usage: "clatch tproxy start|stop [CONFIG] [PORT] [--json]", Summary: "Start or stop LAN TPROXY capture (Linux)", Category: "Low-Level", Mutating: true, RequiresRoot: true, LinuxOnly: true, Platforms: linuxOnlyPlat, Subcommands: []string{"start", "stop"}, Flags: fmtFlags},
-	{Name: "managed-tun", Usage: "clatch managed-tun start|stop CONFIG", Summary: "Start or stop managed TUN capture (Linux)", Category: "Low-Level", Mutating: true, RequiresRoot: true, LinuxOnly: true, Platforms: linuxOnlyPlat, Subcommands: []string{"start", "stop"}},
+		Flags: fls(cfgFlags, "--tun|string||Override utun device(s)", "--main|bool||Render main PF wrapper", "--table-file|path||External PF table file",
+			"--label|string|com.clatch.guard|LaunchDaemon label", "--output|path||Write output to file", "--force|bool||Overwrite output",
+			"--sync-mihomo|bool||Enable Mihomo sync", "--interval|int|3|Watch interval", "--dns|string||DNS server",
+			"--interface|string|pflog0|PF log interface", "--limit|int||Stop after N lines")},
+	{Name: "policy", Usage: "clatch policy stage|commit|rollback CONFIG TX_DIR [SOURCE]", Summary: "Two-phase intersection policy transactions (Linux)", Category: "Low-Level", Mutating: true, RequiresRoot: true, LinuxOnly: true, Platforms: linuxPlat, Subcommands: []string{"stage", "commit", "rollback"}, Flags: fmtFlags},
+	{Name: "diagnostic", Usage: "clatch diagnostic ping|traceroute ...", Summary: "Run restricted diagnostic probes under dedicated UID (Linux)", Category: "Low-Level", RequiresRoot: true, LinuxOnly: true, Platforms: linuxPlat, Subcommands: []string{"ping", "traceroute"}},
+	{Name: "bpf", Usage: "clatch bpf attach|attach-wan|prepare|verify|verify-wan|replace|detach|dump|update|stats|prune ...", Summary: "Low-level TCX eBPF map and link management (Linux)", Category: "Low-Level", Mutating: true, RequiresRoot: true, LinuxOnly: true, Platforms: linuxPlat},
+	{Name: "native", Usage: "clatch native inspect|bind|unbind|hook ...", Summary: "Low-level v2rayA transparent hook integration (Linux)", Category: "Low-Level", Mutating: true, RequiresRoot: true, LinuxOnly: true, Platforms: linuxPlat, Subcommands: []string{"inspect", "bind", "unbind", "hook"},
+		Flags: fls(nil, "--config|path|/etc/clatch/config.json|Config path", "--stage|string||v2rayA hook stage", "--transparent-type|string||Transparent proxy type", "--v2raya-confdir|path||v2rayA config dir", "--check|bool||Validate without mutating")},
+	{Name: "tproxy", Usage: "clatch tproxy start|stop [CONFIG] [PORT] [--json]", Summary: "Start or stop LAN TPROXY capture (Linux)", Category: "Low-Level", Mutating: true, RequiresRoot: true, LinuxOnly: true, Platforms: linuxPlat, Subcommands: []string{"start", "stop"}, Flags: fmtFlags},
+	{Name: "managed-tun", Usage: "clatch managed-tun start|stop [CONFIG]", Summary: "Start or stop managed TUN capture (Linux)", Category: "Low-Level", Mutating: true, RequiresRoot: true, LinuxOnly: true, Platforms: linuxPlat, Subcommands: []string{"start", "stop"}},
 }
 
 var (
@@ -234,9 +186,8 @@ func topicFor(args []string) string {
 		}
 	}
 	if len(words) >= 2 {
-		pair := words[0] + " " + words[1]
-		if _, ok := commandIndex[pair]; ok {
-			return pair
+		if _, ok := commandIndex[words[0]+" "+words[1]]; ok {
+			return words[0] + " " + words[1]
 		}
 	}
 	if len(words) >= 1 {
@@ -249,17 +200,13 @@ func topicFor(args []string) string {
 
 func renderRootHelp() string {
 	var b strings.Builder
-	b.WriteString("Usage: clatch <command> [args] [--json]\n\n")
-	b.WriteString("Fail-closed egress protection for Linux gateways, OpenWrt routers, and macOS hosts.\n")
-	b.WriteString("Default config: " + policy.DefaultConfigPath + " (override with --config).\n\n")
-	cats := []string{"Inspect", "Operate", "Lifecycle", "Setup", "Low-Level"}
-	for _, cat := range cats {
+	b.WriteString("Usage: clatch <command> [args] [--json]\n\nFail-closed egress protection for Linux gateways, OpenWrt routers, and macOS hosts.\nDefault config: " + policy.DefaultConfigPath + " (override with --config).\n\n")
+	for _, cat := range []string{"Inspect", "Operate", "Lifecycle", "Setup", "Low-Level"} {
 		fmt.Fprintf(&b, "%s:\n", cat)
 		for _, c := range commandCatalog {
-			if c.Category != cat || strings.Contains(c.Name, " ") {
-				continue
+			if c.Category == cat && !strings.Contains(c.Name, " ") {
+				fmt.Fprintf(&b, "  %-14s %s\n", c.Name, c.Summary)
 			}
-			fmt.Fprintf(&b, "  %-14s %s\n", c.Name, c.Summary)
 		}
 		b.WriteByte('\n')
 	}
@@ -282,7 +229,7 @@ func commandHelp(topic string) string {
 		for _, f := range spec.Flags {
 			def := ""
 			if f.Default != "" {
-				def = fmt.Sprintf(" (default: %s)", f.Default)
+				def = " (default: " + f.Default + ")"
 			}
 			fmt.Fprintf(&b, "  %-18s %s%s\n", f.Name, f.Description, def)
 		}
@@ -291,26 +238,18 @@ func commandHelp(topic string) string {
 }
 
 func runHelp(args []string) (inspection, error) {
-	var fmtOpts formatOptions
-	fs := newFlagSet("help")
-	fmtOpts.bind(fs)
-	fArgs, pos := splitMixedFlags(args, map[string]bool{"--format": true})
-	if err := fs.Parse(fArgs); err != nil {
-		return inspection{}, usageError(err.Error())
-	}
-	jsonMode, err := fmtOpts.resolve()
+	jsonMode, pos, err := parseFormatOnly("help", args)
 	if err != nil {
 		return inspection{}, err
 	}
 	topic := strings.Join(pos, " ")
 	if topic == "" {
-		manifest := helpManifest{
+		return inspection{jsonMode: jsonMode, value: helpManifest{
 			Tool: "clatch", CLISchemaVersion: cliSchemaVersion, Version: resolvedVersion().Version,
 			DefaultConfig: policy.DefaultConfigPath,
 			ExitCodes:     map[string]string{"0": "succeeded", "1": "operation or check failed", "2": "invalid arguments or unknown command"},
 			Commands:      commandCatalog,
-		}
-		return inspection{jsonMode: jsonMode, value: manifest, text: renderRootHelp()}, nil
+		}, text: renderRootHelp()}, nil
 	}
 	spec, ok := commandIndex[topic]
 	if !ok {
@@ -319,59 +258,39 @@ func runHelp(args []string) (inspection, error) {
 	return inspection{jsonMode: jsonMode, value: map[string]any{"command": spec}, text: commandHelp(topic)}, nil
 }
 
-// --- Completion (bash, zsh, fish, and __complete dynamic engine) ---
-
 var completionScripts = map[string]string{
 	"bash": `__clatch_complete() {
-  local cur="${COMP_WORDS[COMP_CWORD]}"
   local out dir line
   out="$(clatch __complete "${COMP_WORDS[@]:1:COMP_CWORD}" 2>/dev/null)" || return
-  dir="$(printf '%s\n' "$out" | tail -n1)"
-  COMPREPLY=()
-  while IFS= read -r line; do
-    [[ -z "$line" || "$line" == :* ]] && continue
-    COMPREPLY+=("${line%%$'\t'*}")
-  done <<< "$out"
+  dir="$(printf '%s\n' "$out" | tail -n1)"; COMPREPLY=()
+  while IFS= read -r line; do [[ -z "$line" || "$line" == :* ]] && continue; COMPREPLY+=("${line%%$'\t'*}"); done <<< "$out"
   [[ "$dir" == ":0" ]] && compopt -o default 2>/dev/null || true
 }
 complete -F __clatch_complete clatch
 `,
 	"zsh": `#compdef clatch
 _clatch() {
-  local -a lines completions
-  local out dir item val desc
-  out=("${(@f)$(clatch __complete "${words[@]:1}" 2>/dev/null)}")
-  dir="${out[-1]}"
+  local -a completions; local out dir item val desc
+  out=("${(@f)$(clatch __complete "${words[@]:1}" 2>/dev/null)}"); dir="${out[-1]}"
   for item in "${out[@]:0:-1}"; do
-    [[ -z "$item" ]] && continue
-    val="${item%%$'\t'*}"
-    desc="${item#*$'\t'}"
+    [[ -z "$item" ]] && continue; val="${item%%$'\t'*}"; desc="${item#*$'\t'}"
     if [[ "$item" == *$'\t'* ]]; then completions+=("${val}:${desc}"); else completions+=("${val}"); fi
   done
-  if (( ${#completions} )); then _describe 'clatch' completions; fi
+  (( ${#completions} )) && _describe 'clatch' completions
   [[ "$dir" == ":0" ]] && _files
 }
 compdef _clatch clatch
 `,
 	"fish": `function __clatch_complete
-  set -l tokens (commandline -opc)
-  set -e tokens[1]
-  set -l cur (commandline -ct)
-  clatch __complete $tokens $cur 2>/dev/null | string match -rv '^:'
+  set -l tokens (commandline -opc); set -e tokens[1]
+  clatch __complete $tokens (commandline -ct) 2>/dev/null | string match -rv '^:'
 end
 complete -c clatch -f -a '(__clatch_complete)'
 `,
 }
 
 func runCompletion(args []string) (inspection, error) {
-	var fmtOpts formatOptions
-	fs := newFlagSet("completion")
-	fmtOpts.bind(fs)
-	fArgs, pos := splitMixedFlags(args, map[string]bool{"--format": true})
-	if err := fs.Parse(fArgs); err != nil {
-		return inspection{}, usageError(err.Error())
-	}
-	jsonMode, err := fmtOpts.resolve()
+	jsonMode, pos, err := parseFormatOnly("completion", args)
 	if err != nil {
 		return inspection{}, err
 	}
@@ -389,27 +308,21 @@ func runDynamicComplete(args []string) string {
 	var cur string
 	var prev []string
 	if len(args) > 0 {
-		cur = args[len(args)-1]
-		prev = args[:len(args)-1]
+		cur, prev = args[len(args)-1], args[:len(args)-1]
 	}
-	// Handle bash split `--flag = val`.
 	if len(prev) >= 2 && prev[len(prev)-1] == "=" && strings.HasPrefix(prev[len(prev)-2], "-") {
 		return completeFlagValue(prev[:len(prev)-2], prev[len(prev)-2], "", cur)
 	}
-	// Handle `--flag=val` form (zsh/fish).
 	if strings.HasPrefix(cur, "-") {
 		if flagName, valPart, ok := strings.Cut(cur, "="); ok {
 			return completeFlagValue(prev, flagName, flagName+"=", valPart)
 		}
 	}
-	// Handle value for previous flag (`--flag <Tab>`).
 	if len(prev) > 0 && strings.HasPrefix(prev[len(prev)-1], "-") && !strings.Contains(prev[len(prev)-1], "=") {
 		if f, ok := findFlag(prev[:len(prev)-1], prev[len(prev)-1]); ok && f.Type != "" && f.Type != "bool" {
 			return completeFlagValue(prev[:len(prev)-1], f.Name, "", cur)
 		}
 	}
-
-	// Extract command + subcommand + --config path from prev.
 	var words []string
 	cfgPath := ""
 	for i := 0; i < len(prev); i++ {
@@ -417,21 +330,16 @@ func runDynamicComplete(args []string) string {
 		if tok == "--config" && i+1 < len(prev) {
 			cfgPath = prev[i+1]
 			i++
-			continue
-		}
-		if strings.HasPrefix(tok, "--config=") {
+		} else if strings.HasPrefix(tok, "--config=") {
 			cfgPath = strings.TrimPrefix(tok, "--config=")
-			continue
-		}
-		if strings.HasPrefix(tok, "-") {
+		} else if strings.HasPrefix(tok, "-") {
 			if !strings.Contains(tok, "=") && catalogValueFlags[tok] && i+1 < len(prev) {
 				i++
 			}
-			continue
+		} else {
+			words = append(words, tok)
 		}
-		words = append(words, tok)
 	}
-
 	var out []string
 	add := func(val, desc string) {
 		if strings.HasPrefix(val, cur) {
@@ -442,8 +350,6 @@ func runDynamicComplete(args []string) string {
 			}
 		}
 	}
-
-	// Top-level command completion.
 	if len(words) == 0 && !strings.HasPrefix(cur, "-") {
 		for _, c := range commandCatalog {
 			if !strings.Contains(c.Name, " ") {
@@ -452,22 +358,17 @@ func runDynamicComplete(args []string) string {
 		}
 		return formatComp(out, 4)
 	}
-
 	cmdName := ""
 	if len(words) > 0 {
 		cmdName = words[0]
 	}
 	spec, hasSpec := commandIndex[cmdName]
-
-	// Flag completion.
 	if strings.HasPrefix(cur, "-") && hasSpec {
 		for _, f := range spec.Flags {
 			add(f.Name, f.Description)
 		}
 		return formatComp(out, 4)
 	}
-
-	// Dynamic completions by command.
 	if cmdName == "schema" && len(words) == 1 {
 		for k, e := range schemaCatalog {
 			add(k, e.Description)
@@ -496,15 +397,11 @@ func runDynamicComplete(args []string) string {
 				if prefixes, err := loaded.DirectPrefixes(); err == nil {
 					typed := map[string]bool{}
 					for _, w := range words[2:] {
-						typed[w] = true
-						typed[w+"/32"] = true
+						typed[w], typed[w+"/32"] = true, true
 					}
 					for _, p := range prefixes {
-						if p.Addr().Is4() && p.Bits() == 32 {
-							s := p.String()
-							if !typed[s] && !typed[p.Addr().String()] {
-								add(s, "direct /32 entry")
-							}
+						if p.Addr().Is4() && p.Bits() == 32 && !typed[p.String()] && !typed[p.Addr().String()] {
+							add(p.String(), "direct /32 entry")
 						}
 					}
 					return formatComp(out, 4)
@@ -522,8 +419,7 @@ func runDynamicComplete(args []string) string {
 }
 
 func findFlag(prev []string, name string) (flagSpec, bool) {
-	topic := topicFor(prev)
-	if spec, ok := commandIndex[topic]; ok {
+	if spec, ok := commandIndex[topicFor(prev)]; ok {
 		for _, f := range spec.Flags {
 			if f.Name == name {
 				return f, true
@@ -542,14 +438,11 @@ func findFlag(prev []string, name string) (flagSpec, bool) {
 
 func completeFlagValue(prev []string, flagName, prefix, cur string) string {
 	f, ok := findFlag(prev, flagName)
-	if !ok {
+	if !ok || f.IsPath {
 		return ":0\n"
 	}
-	if f.IsPath {
-		return ":0\n"
-	}
+	var out []string
 	if flagName == "--interface" || flagName == "--lan-device" {
-		var out []string
 		if ifaces, err := net.Interfaces(); err == nil {
 			for _, iface := range ifaces {
 				if iface.Name != "lo" && strings.HasPrefix(iface.Name, cur) {
@@ -559,16 +452,12 @@ func completeFlagValue(prev []string, flagName, prefix, cur string) string {
 		}
 		return formatComp(out, 4)
 	}
-	if len(f.Values) > 0 {
-		var out []string
-		for _, v := range f.Values {
-			if strings.HasPrefix(v, cur) {
-				out = append(out, prefix+v)
-			}
+	for _, v := range f.Values {
+		if strings.HasPrefix(v, cur) {
+			out = append(out, prefix+v)
 		}
-		return formatComp(out, 4)
 	}
-	return ":4\n"
+	return formatComp(out, 4)
 }
 
 func formatComp(lines []string, directive int) string {

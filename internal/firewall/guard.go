@@ -94,6 +94,7 @@ func RenderGuard(config policy.Config, approved policy.Approved, tunIndex uint32
 	}
 
 	var output strings.Builder
+	output.Grow(len(rules.Direct4) + len(rules.Direct6) + 4096)
 	if err := guardTemplate.Execute(&output, rules); err != nil {
 		return "", err
 	}

@@ -46,14 +46,14 @@ func (e *Engine) Watch(ctx context.Context, opts WatchOptions, explicit bool, ou
 	}
 
 	var (
-		cachedCfg   policy.LoadedConfig
-		cfgSig      fileSig
-		polSig      fileSig
-		mihomoSig   fileSig
-		haveCached  bool
-		lastKey     string
-		tickCount   int
-		fullEvery   = 20 // full table reconciliation every 20 ticks (~60s) or on any config/policy change
+		cachedCfg  policy.LoadedConfig
+		cfgSig     fileSig
+		polSig     fileSig
+		mihomoSig  fileSig
+		haveCached bool
+		lastKey    string
+		tickCount  int
+		fullEvery  = 20 // full table reconciliation every 20 ticks (~60s) or on any config/policy change
 	)
 
 	loadCached := func() (policy.LoadedConfig, bool, error) {

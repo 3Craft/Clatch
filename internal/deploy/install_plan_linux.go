@@ -57,9 +57,7 @@ func makeInstallPlan(path string, test bool) (installPlan, error) {
 	if err != nil {
 		return p, err
 	}
-	for _, item := range []string{configPath, binaryPath, defaultPolicy, defaultRules,
-		defaultSource, defaultPins, defaultSysctl, filepath.Join("/etc/systemd/system", GuardUnit),
-		installState, retainedSysctl, nativePinsRecord} {
+	for _, item := range managedArtifactPaths() {
 		if _, err := os.Lstat(item); !errors.Is(err, os.ErrNotExist) {
 			return p, fmt.Errorf("an existing or inaccessible gateway artifact requires review at %s (use `clatch upgrade` or `clatch uninstall`)", item)
 		}

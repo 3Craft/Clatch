@@ -13,11 +13,11 @@ import (
 	"clatch-gateway/internal/policy"
 )
 
-func defaultEngine() *engine.Engine                       { return engine.New(nil) }
-func defaultHostMode() policy.Mode                        { return policy.ModeSingleArm }
-func detectDefaultMihomoConfig() string                   { return "" }
-func detectHostNetwork() (string, string, string, string) { return "", "", "", "" }
-func detectMacOSTUNDevices(_ policy.MacOSConfig) []string { return nil }
+func defaultEngine() *engine.Engine                           { return engine.New(nil) }
+func defaultHostMode() policy.Mode                            { return policy.ModeSingleArm }
+func detectDefaultMihomoConfig() string                       { return "" }
+func detectHostNetwork() (string, string, string, string)     { return "", "", "", "" }
+func detectMacOSTUNDevices(_ policy.MacOSConfig) []string     { return nil }
 func tryRunDiagnostic(_ []string, _, _ io.Writer) (bool, int) { return false, 1 }
 
 func runGuardVerifySingleUplink(_, _ []string) (inspection, error) {
