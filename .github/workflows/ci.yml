@@ -16,39 +16,19 @@ jobs:
           go-version-file: go.mod
 
       - name: Check Go formatting
-        run: |
-          unformatted="$(gofmt -l cmd internal)"
-          if [ -n "$unformatted" ]; then
-            echo "Unformatted Go files:"
-            echo "$unformatted"
-            exit 1
-          fi
+        run: make fmt-check
 
-      - name: Run Go vet (Linux multi-arch)
-        run: |
-          go vet ./...
-          GOOS=linux GOARCH=arm64 go vet ./...
-          GOOS=linux GOARCH=arm GOARM=7 go vet ./...
-          GOOS=linux GOARCH=riscv64 go vet ./...
+      - name: Run Go vet (all target platforms)
+        run: make vet-all
 
       - name: Run unit tests (Linux)
-        run: go test -race -v ./...
+        run: make test TEST_FLAGS="-race -v"
 
-      - name: Cross-check macOS, FreeBSD, and non-Unix builds
-        run: |
-          GOOS=darwin GOARCH=arm64 go vet ./...
-          GOOS=darwin GOARCH=amd64 go vet ./...
-          GOOS=darwin GOARCH=arm64 go build -o /dev/null ./cmd/clatch
-          GOOS=darwin GOARCH=amd64 go build -o /dev/null ./cmd/clatch
-          GOOS=freebsd GOARCH=amd64 go vet ./...
-          GOOS=freebsd GOARCH=amd64 go build -o /dev/null ./cmd/clatch
-          GOOS=windows GOARCH=amd64 go vet ./...
-          GOOS=windows GOARCH=amd64 go build -o /dev/null ./cmd/clatch
+      - name: Cross-check Linux, macOS, FreeBSD, and Windows builds
+        run: make check-cross
 
       - name: Check OpenWrt shell scripts syntax
-        run: |
-          sh -n deploy/openwrt/clatch_static.sh
-          sh -n deploy/openwrt/generate-dhcp.sh
+        run: make check-sh
 
       - name: Install BPF build headers
         run: |
@@ -57,12 +37,10 @@ jobs:
 
       - name: Build static Linux/OpenWrt & macOS binaries and verify embedded_bpf
         run: |
-          make -j4 release-binaries VERSION=ci COMMIT="${GITHUB_SHA::7}"
-          go vet -tags embedded_bpf ./...
-          go test -race -tags embedded_bpf ./internal/guard/...
-          ./dist/clatch-linux-amd64 version --json | python3 -c 'import json, sys; d = json.load(sys.stdin); assert d.get("embedded_bpf") is True, d'
-          ./dist/clatch-linux-amd64 help --json | python3 -m json.tool > /dev/null
-          ./dist/clatch-linux-amd64 schema --list --json | python3 -m json.tool > /dev/null
+          make -j4 release VERSION=ci COMMIT="${GITHUB_SHA::7}"
+          make vet-bpf test-bpf TEST_FLAGS="-race -v"
+          make smoke SMOKE_BIN=./dist/clatch-linux-amd64 SMOKE_EXPECT_BPF=1
+          make verify-checksums
 
   test-macos:
     runs-on: macos-latest
@@ -75,10 +53,7 @@ jobs:
 
       - name: Run Go vet, unit tests, and macOS binary smoke checks
         run: |
-          go vet ./...
-          go test -race -v ./...
-          make macos-all VERSION=ci COMMIT="${GITHUB_SHA::7}"
-          BIN="./dist/clatch-darwin-$(go env GOARCH)"
-          "$BIN" version --json | python3 -m json.tool > /dev/null
-          "$BIN" help --json | python3 -m json.tool > /dev/null
-          "$BIN" schema --list --json | python3 -m json.tool > /dev/null
+          make vet
+          make test TEST_FLAGS="-race -v"
+          make darwin VERSION=ci COMMIT="${GITHUB_SHA::7}"
+          make smoke SMOKE_BIN="./dist/clatch-darwin-$(go env GOARCH)"

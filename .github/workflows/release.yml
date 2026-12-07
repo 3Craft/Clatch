@@ -21,16 +21,12 @@ jobs:
       - name: Build eBPF object and static Linux/OpenWrt + macOS release binaries
         run: |
           BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          make bpf-container
-          make -j4 release-binaries VERSION="${GITHUB_REF_NAME}" COMMIT="${GITHUB_SHA::7}" BUILD_TIME="${BUILD_TIME}"
-          make checksums
+          make -j4 release BPF_MODE=container VERSION="${GITHUB_REF_NAME}" COMMIT="${GITHUB_SHA::7}" BUILD_TIME="${BUILD_TIME}"
 
-      - name: Smoke-test Linux release binary
+      - name: Smoke-test Linux release binary and verify checksums
         run: |
-          ./dist/clatch-linux-amd64 version --json | python3 -c 'import json, sys; d = json.load(sys.stdin); assert d.get("embedded_bpf") is True, d; print(json.dumps(d))'
-          ./dist/clatch-linux-amd64 help --json | python3 -m json.tool > /dev/null
-          ./dist/clatch-linux-amd64 schema --list --json | python3 -m json.tool > /dev/null
-          (cd dist && sha256sum -c SHA256SUMS)
+          make smoke SMOKE_BIN=./dist/clatch-linux-amd64 SMOKE_EXPECT_BPF=1
+          make verify-checksums
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

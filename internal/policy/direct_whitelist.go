@@ -292,18 +292,18 @@ func diffPrefixes(before, after []netip.Prefix) (added, removed []string) {
 			i++
 			j++
 		case cmp < 0:
-			removed = append(removed, before[i].String())
+			removed = append(removed, prefixString(before[i]))
 			i++
 		default:
-			added = append(added, after[j].String())
+			added = append(added, prefixString(after[j]))
 			j++
 		}
 	}
 	for ; i < len(before); i++ {
-		removed = append(removed, before[i].String())
+		removed = append(removed, prefixString(before[i]))
 	}
 	for ; j < len(after); j++ {
-		added = append(added, after[j].String())
+		added = append(added, prefixString(after[j]))
 	}
 	return added, removed
 }

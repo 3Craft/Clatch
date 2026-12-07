@@ -6,10 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -226,5 +231,104 @@ func TestHelpFormatFlagTopicAndPlatformContracts(t *testing.T) {
 	m, ok := rep.value.(map[string]any)
 	if !ok || m["ok"] != false || m["passed"] != false || m["error_detail"] == nil {
 		t.Fatalf("unexpected checkReport payload: %#v", rep.value)
+	}
+}
+
+// TestMainDispatchMatchesCommandCatalog parses main.go via go/ast so every
+// dispatched top-level command is guaranteed to exist in commandCatalog (and vice versa).
+func TestMainDispatchMatchesCommandCatalog(t *testing.T) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "main.go", nil, 0)
+	if err != nil {
+		t.Fatalf("parse main.go: %v", err)
+	}
+	dispatched := map[string]bool{
+		"diagnostic": true, // handled before switch in execute()
+	}
+	ast.Inspect(file, func(n ast.Node) bool {
+		sw, ok := n.(*ast.SwitchStmt)
+		if !ok {
+			return true
+		}
+		ident, ok := sw.Tag.(*ast.Ident)
+		if !ok || ident.Name != "cmd" {
+			return true
+		}
+		for _, stmt := range sw.Body.List {
+			cc, ok := stmt.(*ast.CaseClause)
+			if !ok {
+				continue
+			}
+			for _, expr := range cc.List {
+				lit, ok := expr.(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					continue
+				}
+				if name, err := strconv.Unquote(lit.Value); err == nil {
+					dispatched[name] = true
+				}
+			}
+		}
+		return false
+	})
+
+	catalogTop := make(map[string]bool)
+	seen := make(map[string]bool)
+	for _, spec := range commandCatalog {
+		if seen[spec.Name] {
+			t.Errorf("duplicate commandCatalog entry %q", spec.Name)
+		}
+		seen[spec.Name] = true
+		if spec.Usage == "" || spec.Summary == "" || spec.Category == "" || len(spec.Platforms) == 0 {
+			t.Errorf("commandCatalog entry %q has empty required metadata: %+v", spec.Name, spec)
+		}
+		wantLinuxOnly := len(spec.Platforms) == 1 && spec.Platforms[0] == "linux"
+		if spec.LinuxOnly != wantLinuxOnly {
+			t.Errorf("commandCatalog entry %q has LinuxOnly=%t but Platforms=%v", spec.Name, spec.LinuxOnly, spec.Platforms)
+		}
+		if !strings.Contains(spec.Name, " ") {
+			catalogTop[spec.Name] = true
+		}
+	}
+
+	for cmd := range dispatched {
+		if !catalogTop[cmd] {
+			t.Errorf("main.go dispatches %q but it is missing from commandCatalog (help --json / completion)", cmd)
+		}
+	}
+	for cmd := range catalogTop {
+		if !dispatched[cmd] {
+			t.Errorf("commandCatalog lists top-level command %q that is not dispatched in main.go", cmd)
+		}
+	}
+}
+
+// TestJSONErrorEnvelopeAcrossCatalog verifies that unknown flags or commands
+// under JSON mode always produce a single valid JSON error envelope on stdout.
+func TestJSONErrorEnvelopeAcrossCatalog(t *testing.T) {
+	for _, spec := range commandCatalog {
+		if strings.Contains(spec.Name, " ") {
+			continue
+		}
+		t.Run(spec.Name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			args := []string{spec.Name, "--definitely-invalid-flag-xyz", "--json"}
+			code := execute(args, &stdout, &stderr)
+			if code == 0 {
+				t.Fatalf("%v unexpectedly succeeded (stdout=%q)", args, stdout.String())
+			}
+			dec := json.NewDecoder(bytes.NewReader(stdout.Bytes()))
+			var env jsonErrorEnvelope
+			if err := dec.Decode(&env); err != nil {
+				t.Fatalf("%v did not emit valid JSON on stdout: %q (err=%v, stderr=%q)", args, stdout.String(), err, stderr.String())
+			}
+			var trailing any
+			if err := dec.Decode(&trailing); err != io.EOF {
+				t.Fatalf("%v emitted trailing data after JSON object on stdout: %q (err=%v)", args, stdout.String(), err)
+			}
+			if env.OK || env.Passed || env.Error == "" || env.Detail.Code == "" {
+				t.Fatalf("%v emitted incomplete JSON error envelope: %+v", args, env)
+			}
+		})
 	}
 }
