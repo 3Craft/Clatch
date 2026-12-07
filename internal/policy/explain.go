@@ -45,7 +45,7 @@ func Explain(addr netip.Addr, entries RuleSet) Verdict {
 }
 
 // ExplainFor evaluates longest-prefix match for addr against entries using
-// topology-aware enforcement descriptions.
+// topology-aware enforcement descriptions in O(bitlen) time.
 func ExplainFor(addr netip.Addr, entries RuleSet, opts ExplainOptions) Verdict {
 	addr = addr.Unmap()
 	verdict := Verdict{Address: addr.String()}
@@ -60,16 +60,12 @@ func ExplainFor(addr netip.Addr, entries RuleSet, opts ExplainOptions) Verdict {
 			verdict.Explanation = "Public IPv6 egress is disabled by Clatch PF policy; direct IPv6 traffic is dropped."
 			return verdict
 		}
-		// Match bpf/guard.bpf.c: when public_ipv6 is disabled, only ULA (fc00::/7)
-		// and link-local (fe80::/10) destinations can match approved IPv6 LPM entries.
 		if !addr.IsPrivate() && !addr.IsLinkLocalUnicast() {
 			verdict.Decision = "deny_ipv6"
 			verdict.Explanation = "Public IPv6 egress is disabled by Clatch policy; direct IPv6 traffic is dropped."
 			return verdict
 		}
-		best, bestMask, matched := matchLongestPrefix(addr, entries, func(p netip.Prefix, _ uint32) bool {
-			return p.Addr().Is6()
-		})
+		best, bestMask, matched := matchLongestPrefix(addr, entries, false)
 		if !matched {
 			verdict.Decision = "deny_ipv6"
 			verdict.Explanation = fmt.Sprintf("%s is local IPv6 (ULA/link-local) but does not match any approved IPv6 prefix; direct IPv6 traffic is dropped.", addr)
@@ -78,27 +74,7 @@ func ExplainFor(addr netip.Addr, entries RuleSet, opts ExplainOptions) Verdict {
 		return buildMatchedVerdict(addr, best, bestMask, opts)
 	}
 
-	var (
-		best     netip.Prefix
-		bestMask uint32
-		matched  bool
-	)
-	if opts.Enforcement == EnforcementMacOSPF {
-		// PF evaluates <clatch_lan4> quick rules (including block_lan_dns) before
-		// <clatch_direct4>, regardless of prefix length inside the direct table.
-		best, bestMask, matched = matchLongestPrefix(addr, entries, func(p netip.Prefix, flags uint32) bool {
-			return p.Addr().Is4() && flags&FlagLAN != 0
-		})
-		if !matched {
-			best, bestMask, matched = matchLongestPrefix(addr, entries, func(p netip.Prefix, _ uint32) bool {
-				return p.Addr().Is4()
-			})
-		}
-	} else {
-		best, bestMask, matched = matchLongestPrefix(addr, entries, func(p netip.Prefix, _ uint32) bool {
-			return p.Addr().Is4()
-		})
-	}
+	best, bestMask, matched := matchLongestPrefix(addr, entries, opts.Enforcement == EnforcementMacOSPF)
 	if !matched {
 		verdict.Decision = "deny_egress"
 		layer := "nftables and TCX"
@@ -114,21 +90,33 @@ func ExplainFor(addr netip.Addr, entries RuleSet, opts ExplainOptions) Verdict {
 	return buildMatchedVerdict(addr, best, bestMask, opts)
 }
 
-func matchLongestPrefix(addr netip.Addr, entries RuleSet, accept func(netip.Prefix, uint32) bool) (netip.Prefix, uint32, bool) {
-	var best netip.Prefix
-	var bestMask uint32
-	matched := false
-	for prefix, flags := range entries {
-		if !prefix.IsValid() || !accept(prefix, flags) || !prefix.Contains(addr) {
+// matchLongestPrefix probes entries directly from the most specific prefix length down to /1.
+// When preferLAN is true (macOS PF), any matching FlagLAN entry takes precedence over direct-only
+// entries because PF evaluates <clatch_lan4> quick rules before <clatch_direct4>.
+func matchLongestPrefix(addr netip.Addr, entries RuleSet, preferLAN bool) (netip.Prefix, uint32, bool) {
+	if len(entries) == 0 {
+		return netip.Prefix{}, 0, false
+	}
+	maxBits := addr.BitLen()
+	var fallback netip.Prefix
+	var fallbackMask uint32
+	hasFallback := false
+	for bits := maxBits; bits >= 1; bits-- {
+		p := netip.PrefixFrom(addr, bits).Masked()
+		flags, ok := entries[p]
+		if !ok {
 			continue
 		}
-		if !matched || prefix.Bits() > best.Bits() {
-			best = prefix
-			bestMask = flags
-			matched = true
+		if !preferLAN || flags&FlagLAN != 0 {
+			return p, flags, true
+		}
+		if !hasFallback {
+			fallback = p
+			fallbackMask = flags
+			hasFallback = true
 		}
 	}
-	return best, bestMask, matched
+	return fallback, fallbackMask, hasFallback
 }
 
 func buildMatchedVerdict(addr netip.Addr, best netip.Prefix, bestMask uint32, opts ExplainOptions) Verdict {

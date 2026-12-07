@@ -11,7 +11,7 @@ import (
 	"clatch-gateway/internal/system"
 )
 
-// DirectWhitelistRequest describes an inspection or edit against a routed gateway's direct policy.json.
+// DirectWhitelistRequest describes an inspection or edit against a direct policy.json.
 type DirectWhitelistRequest struct {
 	ConfigPath string
 	Action     string
@@ -70,7 +70,7 @@ func ParseIPv4Entries(values []string) ([]netip.Prefix, error) {
 			continue
 		}
 		var prefix netip.Prefix
-		if strings.Contains(value, "/") {
+		if strings.IndexByte(value, '/') >= 0 {
 			parsed, err := netip.ParsePrefix(value)
 			if err != nil {
 				return nil, fmt.Errorf("invalid IP or CIDR %q", value)
@@ -95,8 +95,7 @@ func ParseIPv4Entries(values []string) ([]netip.Prefix, error) {
 	return slices.Compact(out), nil
 }
 
-// ManageDirectWhitelist previews or atomically applies changes to a routed gateway's policy.json
-// and invokes reloadFn when Apply is true.
+// ManageDirectWhitelist previews or atomically applies changes to a routed gateway's policy.json.
 func ManageDirectWhitelist(req DirectWhitelistRequest, reloadFn LiveReloadFunc) (DirectWhitelistResult, error) {
 	if req.ConfigPath == "" {
 		req.ConfigPath = DefaultConfigPath
@@ -105,11 +104,10 @@ func ManageDirectWhitelist(req DirectWhitelistRequest, reloadFn LiveReloadFunc) 
 	if err != nil {
 		return DirectWhitelistResult{}, err
 	}
-	return managePolicyFileWhitelist(req, cfg.Policy, reloadFn)
+	return ManagePolicyFileWhitelist(req, cfg.Policy, reloadFn)
 }
 
-// ManageMacOSDirectWhitelist previews or atomically applies changes to a macOS host guard's policy.json
-// and invokes reloadFn when Apply is true.
+// ManageMacOSDirectWhitelist previews or atomically applies changes to a macOS host guard's policy.json.
 func ManageMacOSDirectWhitelist(req DirectWhitelistRequest, reloadFn LiveReloadFunc) (DirectWhitelistResult, error) {
 	if req.ConfigPath == "" {
 		req.ConfigPath = DefaultConfigPath
@@ -118,10 +116,11 @@ func ManageMacOSDirectWhitelist(req DirectWhitelistRequest, reloadFn LiveReloadF
 	if err != nil {
 		return DirectWhitelistResult{}, err
 	}
-	return managePolicyFileWhitelist(req, cfg.Policy, reloadFn)
+	return ManagePolicyFileWhitelist(req, cfg.Policy, reloadFn)
 }
 
-func managePolicyFileWhitelist(req DirectWhitelistRequest, policyPath string, reloadFn LiveReloadFunc) (DirectWhitelistResult, error) {
+// ManagePolicyFileWhitelist previews or atomically applies changes to any schema-1 policy.json.
+func ManagePolicyFileWhitelist(req DirectWhitelistRequest, policyPath string, reloadFn LiveReloadFunc) (DirectWhitelistResult, error) {
 	if !req.Apply {
 		return runPolicyFileWhitelist(req, policyPath, nil)
 	}
@@ -135,22 +134,26 @@ func managePolicyFileWhitelist(req DirectWhitelistRequest, policyPath string, re
 }
 
 func runPolicyFileWhitelist(req DirectWhitelistRequest, policyPath string, reloadFn LiveReloadFunc) (DirectWhitelistResult, error) {
-	source, err := ReadSource(policyPath)
+	oldBytes, err := os.ReadFile(policyPath)
 	if err != nil {
 		return DirectWhitelistResult{}, err
 	}
-	current := slices.Clone(source.Prefixes)
+	source, err := decodeSourceBytes(oldBytes)
+	if err != nil {
+		return DirectWhitelistResult{}, err
+	}
+	current := source.Prefixes
 
 	res := DirectWhitelistResult{
 		Action:        req.Action,
 		Config:        req.ConfigPath,
 		Policy:        policyPath,
 		TotalNetworks: len(current),
-		HostEntries:   hostEntries(current),
-		Networks:      Strings(current),
 	}
 
 	if req.Action == "show" {
+		res.HostEntries = hostEntries(current)
+		res.Networks = source.Networks
 		res.Unchanged = true
 		return res, nil
 	}
@@ -164,14 +167,15 @@ func runPolicyFileWhitelist(req DirectWhitelistRequest, policyPath string, reloa
 	}
 
 	var nextPrefixes []netip.Prefix
-	var added, removed, alreadyCovered []string
+	var alreadyCovered []string
 
 	switch req.Action {
 	case "add", "import":
 		if req.Action == "import" && req.Replace {
 			nextPrefixes = slices.Clone(inputs)
 		} else {
-			nextPrefixes = slices.Clone(current)
+			nextPrefixes = make([]netip.Prefix, len(current), len(current)+len(inputs))
+			copy(nextPrefixes, current)
 			for _, p := range inputs {
 				if cover, ok := CoveringPrefix(current, p); ok {
 					if cover == p {
@@ -185,21 +189,26 @@ func runPolicyFileWhitelist(req DirectWhitelistRequest, policyPath string, reloa
 			}
 		}
 	case "remove":
-		toRemove := make(map[netip.Prefix]bool, len(inputs))
 		for _, p := range inputs {
-			if !slices.Contains(current, p) {
+			if _, found := slices.BinarySearchFunc(current, p, comparePrefix); !found {
 				if cover, ok := CoveringPrefix(current, p); ok {
 					return DirectWhitelistResult{}, fmt.Errorf("no exact policy entry %s (covered by %s)", p, cover)
 				}
 				return DirectWhitelistResult{}, fmt.Errorf("no exact policy entry %s", p)
 			}
-			toRemove[p] = true
 		}
-		nextPrefixes = make([]netip.Prefix, 0, len(current))
+		// Two-pointer filter on two sorted slices.
+		nextPrefixes = make([]netip.Prefix, 0, len(current)-len(inputs))
+		j := 0
 		for _, p := range current {
-			if !toRemove[p] {
-				nextPrefixes = append(nextPrefixes, p)
+			for j < len(inputs) && comparePrefix(inputs[j], p) < 0 {
+				j++
 			}
+			if j < len(inputs) && inputs[j] == p {
+				j++
+				continue
+			}
+			nextPrefixes = append(nextPrefixes, p)
 		}
 		if len(nextPrefixes) == 0 {
 			return DirectWhitelistResult{}, fmt.Errorf("cannot remove all direct networks from policy")
@@ -208,7 +217,7 @@ func runPolicyFileWhitelist(req DirectWhitelistRequest, policyPath string, reloa
 		return DirectWhitelistResult{}, fmt.Errorf("unknown whitelist action %q", req.Action)
 	}
 
-	next, err := NormalizePrefixes(nextPrefixes)
+	next, err := finalizePrefixes(nextPrefixes)
 	if err != nil {
 		return DirectWhitelistResult{}, err
 	}
@@ -216,10 +225,11 @@ func runPolicyFileWhitelist(req DirectWhitelistRequest, policyPath string, reloa
 		return DirectWhitelistResult{}, fmt.Errorf("policy requires at least one approved IPv4 destination")
 	}
 
-	added, removed = diffPrefixes(current, next)
+	added, removed := diffPrefixes(current, next)
+	nextStrings := Strings(next)
 	res.TotalNetworks = len(next)
 	res.HostEntries = hostEntries(next)
-	res.Networks = Strings(next)
+	res.Networks = nextStrings
 	res.Added = added
 	res.Removed = removed
 	res.AlreadyCovered = alreadyCovered
@@ -232,10 +242,6 @@ func runPolicyFileWhitelist(req DirectWhitelistRequest, policyPath string, reloa
 		return res, nil
 	}
 
-	oldBytes, err := os.ReadFile(policyPath)
-	if err != nil {
-		return DirectWhitelistResult{}, err
-	}
 	mode := os.FileMode(0600)
 	if info, statErr := os.Stat(policyPath); statErr == nil {
 		mode = info.Mode().Perm()
@@ -243,7 +249,7 @@ func runPolicyFileWhitelist(req DirectWhitelistRequest, policyPath string, reloa
 
 	updatedSource := Source{
 		Schema:   1,
-		Networks: Strings(next),
+		Networks: nextStrings,
 		Metadata: source.Metadata,
 	}
 	if err := system.WriteJSONAtomic(policyPath, updatedSource, mode); err != nil {
@@ -253,7 +259,6 @@ func runPolicyFileWhitelist(req DirectWhitelistRequest, policyPath string, reloa
 	if reloadFn != nil {
 		reloadRes, err := reloadFn(req.ConfigPath)
 		if err != nil {
-			// Restore previous policy.json so disk state stays consistent with kernel state.
 			if rbErr := system.WriteAtomic(policyPath, oldBytes, mode); rbErr != nil {
 				return DirectWhitelistResult{}, errors.Join(
 					fmt.Errorf("reload failed: %w", err),
@@ -278,22 +283,27 @@ func hostEntries(prefixes []netip.Prefix) []string {
 	return out
 }
 
+// diffPrefixes computes added and removed prefixes between two sorted slices in O(N+M) time.
 func diffPrefixes(before, after []netip.Prefix) (added, removed []string) {
-	bSet := make(map[netip.Prefix]bool, len(before))
-	for _, p := range before {
-		bSet[p] = true
-	}
-	aSet := make(map[netip.Prefix]bool, len(after))
-	for _, p := range after {
-		aSet[p] = true
-		if !bSet[p] {
-			added = append(added, p.String())
+	i, j := 0, 0
+	for i < len(before) && j < len(after) {
+		switch cmp := comparePrefix(before[i], after[j]); {
+		case cmp == 0:
+			i++
+			j++
+		case cmp < 0:
+			removed = append(removed, before[i].String())
+			i++
+		default:
+			added = append(added, after[j].String())
+			j++
 		}
 	}
-	for _, p := range before {
-		if !aSet[p] {
-			removed = append(removed, p.String())
-		}
+	for ; i < len(before); i++ {
+		removed = append(removed, before[i].String())
+	}
+	for ; j < len(after); j++ {
+		added = append(added, after[j].String())
 	}
 	return added, removed
 }

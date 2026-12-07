@@ -44,11 +44,9 @@ func CheckRules(rules string) error {
 	return err
 }
 
-// ApplyRules validates and atomically loads an nftables ruleset from stdin.
+// ApplyRules atomically loads an nftables ruleset from stdin.
+// nft -f - executes as a single atomic netlink transaction, avoiding a redundant --check fork.
 func ApplyRules(rules string) error {
-	if err := CheckRules(rules); err != nil {
-		return err
-	}
 	_, err := system.Command(rules, "nft", "-f", "-")
 	return err
 }
@@ -119,31 +117,5 @@ func currentFingerprint(table string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var result struct {
-		Objects []map[string]any `json:"nftables"`
-	}
-	if err := json.Unmarshal(data, &result); err != nil {
-		return "", err
-	}
-	objects := make([]map[string]any, 0, len(result.Objects))
-	for _, obj := range result.Objects {
-		if _, isMeta := obj["metainfo"]; isMeta {
-			continue
-		}
-		for _, item := range obj {
-			if attributes, ok := item.(map[string]any); ok {
-				delete(attributes, "handle")
-			}
-		}
-		objects = append(objects, obj)
-	}
-	if len(objects) < 2 {
-		return "", fmt.Errorf("nft did not return the guard table and contents")
-	}
-	normalized, err := json.Marshal(objects)
-	if err != nil {
-		return "", err
-	}
-	digest := sha256.Sum256(normalized)
-	return hex.EncodeToString(digest[:]), nil
+	return FingerprintTableJSON(data)
 }

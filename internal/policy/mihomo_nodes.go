@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"go.yaml.in/yaml/v3"
@@ -24,6 +25,45 @@ type MihomoExtractResult struct {
 	ProxyDomains  []string `json:"proxy_domains"`
 	TUNMatchCIDRs []string `json:"tun_match_cidrs,omitempty"`
 	Nameservers   []string `json:"nameservers,omitempty"`
+}
+
+// filterMihomoSections retains only the top-level YAML sections relevant to proxy/DNS/TUN extraction,
+// skipping massive rules/rule-providers/proxy-groups blocks unless anchors or flow root maps are present.
+func filterMihomoSections(data []byte) []byte {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || trimmed[0] == '{' || bytes.Contains(data, []byte(" &")) || bytes.Contains(data, []byte("<<:")) {
+		return data
+	}
+	var out bytes.Buffer
+	out.Grow(min(len(data), 16384))
+	keep := false
+	for len(data) > 0 {
+		lineEnd := bytes.IndexByte(data, '\n')
+		var line []byte
+		if lineEnd < 0 {
+			line = data
+			data = nil
+		} else {
+			line = data[:lineEnd+1]
+			data = data[lineEnd+1:]
+		}
+		if len(line) > 0 && line[0] != ' ' && line[0] != '\t' && line[0] != '#' && line[0] != '\r' && line[0] != '\n' {
+			if bytes.HasPrefix(line, []byte("---")) || bytes.HasPrefix(line, []byte("...")) {
+				continue
+			}
+			keep = bytes.HasPrefix(line, []byte("proxies:")) ||
+				bytes.HasPrefix(line, []byte("proxy-providers:")) ||
+				bytes.HasPrefix(line, []byte("dns:")) ||
+				bytes.HasPrefix(line, []byte("tun:"))
+		}
+		if keep {
+			out.Write(line)
+		}
+	}
+	if out.Len() == 0 {
+		return data
+	}
+	return out.Bytes()
 }
 
 // ExtractMihomoNodes parses a Mihomo / Clash Verge YAML file (and any local proxy-provider YAML files)
@@ -49,9 +89,11 @@ func ExtractMihomoNodes(path string) (MihomoExtractResult, error) {
 			Inet4Address any `yaml:"inet4-address"`
 		} `yaml:"tun"`
 	}
-	decoder := yaml.NewDecoder(bytes.NewReader(data))
-	if err := decoder.Decode(&doc); err != nil {
-		return MihomoExtractResult{}, fmt.Errorf("parse mihomo YAML %s: %w", path, err)
+	filtered := filterMihomoSections(data)
+	if len(filtered) > 0 {
+		if err := yaml.NewDecoder(bytes.NewReader(filtered)).Decode(&doc); err != nil {
+			return MihomoExtractResult{}, fmt.Errorf("parse mihomo YAML %s: %w", path, err)
+		}
 	}
 
 	res := MihomoExtractResult{
@@ -88,7 +130,6 @@ func ExtractMihomoNodes(path string) (MihomoExtractResult, error) {
 		collectServer(p.Server)
 	}
 
-	// Also inspect local proxy-providers files relative to the Mihomo config directory.
 	baseDir := filepath.Dir(path)
 	for _, prov := range doc.ProxyProviders {
 		p := strings.TrimSpace(prov.Path)
@@ -122,7 +163,6 @@ func ExtractMihomoNodes(path string) (MihomoExtractResult, error) {
 	res.ProxyIPv4s = Strings(proxyPrefixes)
 	slices.Sort(res.ProxyDomains)
 
-	// Extract plain IPv4 DNS nameservers (helpful as fallback resolvers to bypass Fake-IP).
 	seenNS := map[string]bool{}
 	for _, rawNS := range append(doc.DNS.DefaultNS, doc.DNS.Nameserver...) {
 		ns := strings.TrimSpace(rawNS)
@@ -173,13 +213,12 @@ func ExtractMihomoNodes(path string) (MihomoExtractResult, error) {
 	return res, nil
 }
 
-// ResolveDomainsIPv4 resolves domain names to real public/routable IPv4 /32 CIDR entries.
-// When dnsServer is non-empty (e.g. "223.5.5.5" or "223.5.5.5:53"), it queries that UDP DNS
-// server directly to bypass Mihomo Fake-IP interception. Fake-IP (198.18.0.0/15) and loopback
-// responses are rejected and recorded in unresolved.
+// ResolveDomainsIPv4 resolves domain names concurrently to real public/routable IPv4 /32 CIDR entries.
 func ResolveDomainsIPv4(ctx context.Context, domains []string, dnsServer string) (resolved []string, unresolved map[string]string) {
 	unresolved = map[string]string{}
-	seen := map[netip.Addr]bool{}
+	if len(domains) == 0 {
+		return nil, unresolved
+	}
 
 	resolver := net.DefaultResolver
 	if dnsServer != "" {
@@ -196,42 +235,68 @@ func ResolveDomainsIPv4(ctx context.Context, domains []string, dnsServer string)
 		}
 	}
 
-	for _, domain := range domains {
-		lookupCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-		addrs, err := resolver.LookupNetIP(lookupCtx, "ip4", domain)
-		cancel()
-		if err != nil {
-			unresolved[domain] = err.Error()
-			continue
-		}
-		foundReal := false
-		sawFakeIP := false
-		for _, addr := range addrs {
-			addr = addr.Unmap()
-			if !addr.Is4() {
-				continue
-			}
-			if FakeIPPool.Contains(addr) {
-				sawFakeIP = true
-				continue
-			}
-			if addr.IsLoopback() || addr.IsUnspecified() || addr.IsLinkLocalUnicast() {
-				continue
-			}
-			foundReal = true
-			if !seen[addr] {
-				seen[addr] = true
-				resolved = append(resolved, netip.PrefixFrom(addr, 32).String())
-			}
-		}
-		if !foundReal {
-			if sawFakeIP {
-				unresolved[domain] = fmt.Sprintf("resolved to Fake-IP (%s); pass --dns 223.5.5.5 to query real A records", FakeIPPool)
-			} else {
-				unresolved[domain] = "no usable IPv4 A records found"
-			}
-		}
+	workers := min(len(domains), 16)
+	jobs := make(chan string, len(domains))
+	for _, d := range domains {
+		jobs <- d
 	}
+	close(jobs)
+
+	var mu sync.Mutex
+	seen := make(map[netip.Addr]bool, len(domains))
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for domain := range jobs {
+				lookupCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+				addrs, err := resolver.LookupNetIP(lookupCtx, "ip4", domain)
+				cancel()
+				if err != nil {
+					mu.Lock()
+					unresolved[domain] = err.Error()
+					mu.Unlock()
+					continue
+				}
+				foundReal := false
+				sawFakeIP := false
+				var local []netip.Addr
+				for _, addr := range addrs {
+					addr = addr.Unmap()
+					if !addr.Is4() {
+						continue
+					}
+					if FakeIPPool.Contains(addr) {
+						sawFakeIP = true
+						continue
+					}
+					if addr.IsLoopback() || addr.IsUnspecified() || addr.IsLinkLocalUnicast() {
+						continue
+					}
+					foundReal = true
+					local = append(local, addr)
+				}
+				mu.Lock()
+				if !foundReal {
+					if sawFakeIP {
+						unresolved[domain] = fmt.Sprintf("resolved to Fake-IP (%s); pass --dns 223.5.5.5 to query real A records", FakeIPPool)
+					} else {
+						unresolved[domain] = "no usable IPv4 A records found"
+					}
+				} else {
+					for _, addr := range local {
+						if !seen[addr] {
+							seen[addr] = true
+							resolved = append(resolved, netip.PrefixFrom(addr, 32).String())
+						}
+					}
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
 	slices.Sort(resolved)
 	return resolved, unresolved
 }

@@ -33,6 +33,10 @@ func decodeWhitelist(raw json.RawMessage) (whitelist, error) {
 // SameWhitelist compares two validated native whitelist JSON blobs preserving
 // v2rayA-owned fields and arbitrary-precision numbers.
 func SameWhitelist(a, b json.RawMessage) bool {
+	ta, tb := bytes.TrimSpace(a), bytes.TrimSpace(b)
+	if len(ta) > 0 && bytes.Equal(ta, tb) {
+		return json.Valid(ta)
+	}
 	canonical := func(value json.RawMessage) ([]byte, error) {
 		var decoded map[string]any
 		decoder := json.NewDecoder(bytes.NewReader(value))
@@ -65,7 +69,7 @@ func EditWhitelist(raw json.RawMessage, action string, values []string, replace 
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	after := slices.Clone(before)
+	var after []netip.Prefix
 	switch action {
 	case "show", "refresh":
 		return raw, []string{}, []string{}, nil
@@ -76,6 +80,8 @@ func EditWhitelist(raw json.RawMessage, action string, values []string, replace 
 		if replace {
 			after = input
 		} else {
+			after = make([]netip.Prefix, len(before), len(before)+len(input))
+			copy(after, before)
 			after = append(after, input...)
 			sortNetworks(after)
 			after = slices.Compact(after)
@@ -85,17 +91,28 @@ func EditWhitelist(raw json.RawMessage, action string, values []string, replace 
 			return nil, nil, nil, fmt.Errorf("no custom IPs supplied")
 		}
 		for _, item := range input {
-			if !slices.Contains(before, item) {
+			if _, ok := slices.BinarySearchFunc(before, item, compareNet); !ok {
 				return nil, nil, nil, fmt.Errorf("no exact custom entry %s", item)
 			}
 		}
-		after = slices.DeleteFunc(after, func(value netip.Prefix) bool { return slices.Contains(input, value) })
+		after = make([]netip.Prefix, 0, len(before)-len(input))
+		j := 0
+		for _, p := range before {
+			for j < len(input) && compareNet(input[j], p) < 0 {
+				j++
+			}
+			if j < len(input) && input[j] == p {
+				j++
+				continue
+			}
+			after = append(after, p)
+		}
 	case "restore":
 		after = input
 	default:
 		return nil, nil, nil, fmt.Errorf("unknown native whitelist action")
 	}
-	added, removed := difference(after, before), difference(before, after)
+	added, removed := diffSorted(before, after)
 	if len(added) == 0 && len(removed) == 0 {
 		return raw, added, removed, nil
 	}
@@ -103,11 +120,11 @@ func EditWhitelist(raw json.RawMessage, action string, values []string, replace 
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return nil, nil, nil, err
 	}
-	values = make([]string, 0, len(after))
-	for _, item := range after {
-		values = append(values, item.String())
+	encodedValues := make([]string, len(after))
+	for i, item := range after {
+		encodedValues[i] = item.String()
 	}
-	fields["customIps"], err = json.Marshal(values)
+	fields["customIps"], err = json.Marshal(encodedValues)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -124,13 +141,19 @@ func exactNetworks(values []string) ([]netip.Prefix, error) {
 	out := make([]netip.Prefix, 0, len(values))
 	for _, value := range values {
 		value = strings.TrimSpace(value)
-		p, err := netip.ParsePrefix(value)
-		if err != nil {
-			a, addrErr := netip.ParseAddr(value)
-			if addrErr != nil {
-				return nil, fmt.Errorf("invalid IP or CIDR %q", value)
+		var p netip.Prefix
+		var err error
+		if strings.IndexByte(value, '/') >= 0 {
+			p, err = netip.ParsePrefix(value)
+		} else {
+			var a netip.Addr
+			a, err = netip.ParseAddr(value)
+			if err == nil {
+				p = netip.PrefixFrom(a, a.BitLen())
 			}
-			p = netip.PrefixFrom(a, a.BitLen())
+		}
+		if err != nil {
+			return nil, fmt.Errorf("invalid IP or CIDR %q", value)
 		}
 		if !p.IsValid() || p.Masked() != p || p.Bits() == 0 {
 			return nil, fmt.Errorf("invalid or unrestricted CIDR %q", value)
@@ -141,21 +164,38 @@ func exactNetworks(values []string) ([]netip.Prefix, error) {
 	return slices.Compact(out), nil
 }
 
-func sortNetworks(values []netip.Prefix) {
-	slices.SortFunc(values, func(a, b netip.Prefix) int {
-		if c := a.Addr().Compare(b.Addr()); c != 0 {
-			return c
-		}
-		return a.Bits() - b.Bits()
-	})
+func compareNet(a, b netip.Prefix) int {
+	if c := a.Addr().Compare(b.Addr()); c != 0 {
+		return c
+	}
+	return a.Bits() - b.Bits()
 }
 
-func difference(a, b []netip.Prefix) []string {
-	out := []string{}
-	for _, item := range a {
-		if !slices.Contains(b, item) {
-			out = append(out, item.String())
+func sortNetworks(values []netip.Prefix) {
+	slices.SortFunc(values, compareNet)
+}
+
+func diffSorted(before, after []netip.Prefix) (added, removed []string) {
+	added, removed = []string{}, []string{}
+	i, j := 0, 0
+	for i < len(before) && j < len(after) {
+		switch cmp := compareNet(before[i], after[j]); {
+		case cmp == 0:
+			i++
+			j++
+		case cmp < 0:
+			removed = append(removed, before[i].String())
+			i++
+		default:
+			added = append(added, after[j].String())
+			j++
 		}
 	}
-	return out
+	for ; i < len(before); i++ {
+		removed = append(removed, before[i].String())
+	}
+	for ; j < len(after); j++ {
+		added = append(added, after[j].String())
+	}
+	return added, removed
 }

@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"clatch-gateway/internal/policy"
 
@@ -16,6 +17,13 @@ import (
 	"github.com/cilium/ebpf/link"
 	"golang.org/x/sys/unix"
 )
+
+var loadEmbeddedSpec = sync.OnceValues(func() (*ebpf.CollectionSpec, error) {
+	if len(embeddedObject) == 0 {
+		return nil, errors.New("build with embedded_bpf or supply an eBPF object path")
+	}
+	return ebpf.LoadCollectionSpecFromReader(bytes.NewReader(embeddedObject))
+})
 
 const (
 	programName = ProgramGateway
@@ -51,10 +59,11 @@ func loadCollection(path, name string) (*ebpf.Collection, error) {
 	var spec *ebpf.CollectionSpec
 	var err error
 	if path == EmbeddedObjectPath {
-		if len(embeddedObject) == 0 {
-			return nil, errors.New("build with embedded_bpf or supply an eBPF object path")
+		cached, err := loadEmbeddedSpec()
+		if err != nil {
+			return nil, err
 		}
-		spec, err = ebpf.LoadCollectionSpecFromReader(bytes.NewReader(embeddedObject))
+		spec = cached.Copy()
 	} else {
 		spec, err = ebpf.LoadCollectionSpec(path)
 	}
@@ -109,10 +118,22 @@ func newPolicy(entries Policy) (*ebpf.Map, error) {
 	if err != nil {
 		return nil, err
 	}
+	keys := make([]Key, 0, len(entries))
+	vals := make([]uint32, 0, len(entries))
 	for key, value := range entries {
-		if err := m.Update(&key, &value, ebpf.UpdateAny); err != nil {
+		keys = append(keys, key)
+		vals = append(vals, value)
+	}
+	if _, err := m.BatchUpdate(keys, vals, nil); err != nil {
+		if !errors.Is(err, ebpf.ErrNotSupported) {
 			m.Close()
 			return nil, fmt.Errorf("populate egress policy: %w", err)
+		}
+		for i := range keys {
+			if err := m.Update(&keys[i], &vals[i], ebpf.UpdateAny); err != nil {
+				m.Close()
+				return nil, fmt.Errorf("populate egress policy: %w", err)
+			}
 		}
 	}
 	return m, nil

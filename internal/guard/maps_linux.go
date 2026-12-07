@@ -7,34 +7,32 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"sort"
+	"slices"
 
 	"github.com/cilium/ebpf"
 )
 
-func readPolicy(dir string, legacy bool) (Settings, ebpf.MapID, Policy, error) {
-	outer, err := openMap(dir, MapPolicySets)
-	if err != nil {
-		return Settings{}, 0, nil, err
-	}
-	defer outer.Close()
+// ReadSettings reads only the 12-byte frozen guard settings map in a single syscall.
+func ReadSettings(dir string) (Settings, error) {
+	return readSettings(dir, false)
+}
+
+func readSettings(dir string, legacy bool) (Settings, error) {
 	config, err := openMap(dir, MapSettings)
 	if err != nil {
-		return Settings{}, 0, nil, err
+		return Settings{}, err
 	}
 	defer config.Close()
-
 	size := config.ValueSize()
 	if size != SettingsSize && !(legacy && size == LegacySettingsSize) {
-		return Settings{}, 0, nil, fmt.Errorf("unexpected settings size %d", size)
+		return Settings{}, fmt.Errorf("unexpected settings size %d", size)
 	}
-	zero := uint32(0)
-	raw, err := config.LookupBytes(zero)
+	raw, err := config.LookupBytes(uint32(0))
 	if err != nil {
-		return Settings{}, 0, nil, err
+		return Settings{}, err
 	}
 	if uint32(len(raw)) != size {
-		return Settings{}, 0, nil, errors.New("missing guard settings")
+		return Settings{}, errors.New("missing guard settings")
 	}
 	settings := Settings{
 		DiagnosticUID: binary.NativeEndian.Uint32(raw),
@@ -43,8 +41,22 @@ func readPolicy(dir string, legacy bool) (Settings, ebpf.MapID, Policy, error) {
 	if size == SettingsSize {
 		settings.TrustedTUNIfindex = binary.NativeEndian.Uint32(raw[8:])
 	}
+	return settings, nil
+}
+
+func readPolicy(dir string, legacy bool) (Settings, ebpf.MapID, Policy, error) {
+	settings, err := readSettings(dir, legacy)
+	if err != nil {
+		return Settings{}, 0, nil, err
+	}
+	outer, err := openMap(dir, MapPolicySets)
+	if err != nil {
+		return Settings{}, 0, nil, err
+	}
+	defer outer.Close()
+
 	var id ebpf.MapID
-	if err := outer.Lookup(zero, &id); err != nil {
+	if err := outer.Lookup(uint32(0), &id); err != nil {
 		return Settings{}, 0, nil, err
 	}
 	inner, err := ebpf.NewMapFromID(id)
@@ -56,14 +68,9 @@ func readPolicy(dir string, legacy bool) (Settings, ebpf.MapID, Policy, error) {
 		inner.ValueSize() != MapValueSize || inner.MaxEntries() != maxEntries {
 		return Settings{}, 0, nil, errors.New("active policy map has an incompatible ABI")
 	}
-	entries := make(Policy)
-	it := inner.Iterate()
-	var key Key
-	var value uint32
-	for it.Next(&key, &value) {
-		entries[key] = value
-	}
-	if err := it.Err(); err != nil {
+
+	entries, err := readLPMTrie(inner)
+	if err != nil {
 		return Settings{}, 0, nil, err
 	}
 	if err := entries.validate(); err != nil {
@@ -72,25 +79,76 @@ func readPolicy(dir string, legacy bool) (Settings, ebpf.MapID, Policy, error) {
 	return settings, id, entries, nil
 }
 
+func readLPMTrie(inner *ebpf.Map) (Policy, error) {
+	const batchSize = 1024
+	keys := make([]Key, batchSize)
+	vals := make([]uint32, batchSize)
+	var cursor ebpf.MapBatchCursor
+	entries := make(Policy, 256)
+	for {
+		n, err := inner.BatchLookup(&cursor, keys, vals, nil)
+		for i := range n {
+			entries[keys[i]] = vals[i]
+		}
+		if err == nil {
+			continue
+		}
+		if errors.Is(err, ebpf.ErrKeyNotExist) {
+			return entries, nil
+		}
+		if errors.Is(err, ebpf.ErrNotSupported) {
+			break
+		}
+		return nil, err
+	}
+	// Fallback for kernels lacking LPMTrie batch lookup.
+	entries = make(Policy, 256)
+	it := inner.Iterate()
+	var key Key
+	var value uint32
+	for it.Next(&key, &value) {
+		entries[key] = value
+	}
+	return entries, it.Err()
+}
+
 func Dump(dir string) (ActivePolicy, error) {
 	settings, id, policy, err := readPolicy(dir, false)
 	if err != nil {
 		return ActivePolicy{}, err
 	}
-	rows := make([][3]any, 0, len(policy))
+	type dumpRow struct {
+		family uint32
+		cidr   string
+		flags  uint32
+	}
+	typed := make([]dumpRow, 0, len(policy))
 	for key, flags := range policy {
 		prefix, err := key.Prefix()
 		if err != nil {
 			return ActivePolicy{}, err
 		}
-		rows = append(rows, [3]any{key.Family, prefix.String(), flags})
+		typed = append(typed, dumpRow{key.Family, prefix.String(), flags})
 	}
-	sort.Slice(rows, func(i, j int) bool {
-		if rows[i][0] != rows[j][0] {
-			return rows[i][0].(uint32) < rows[j][0].(uint32)
+	slices.SortFunc(typed, func(a, b dumpRow) int {
+		if a.family != b.family {
+			if a.family < b.family {
+				return -1
+			}
+			return 1
 		}
-		return rows[i][1].(string) < rows[j][1].(string)
+		if a.cidr < b.cidr {
+			return -1
+		}
+		if a.cidr > b.cidr {
+			return 1
+		}
+		return 0
 	})
+	rows := make([][3]any, len(typed))
+	for i, r := range typed {
+		rows[i] = [3]any{r.family, r.cidr, r.flags}
+	}
 	return ActivePolicy{Settings: settings, MapID: id, Entries: rows}, nil
 }
 
@@ -117,7 +175,6 @@ func UpdatePolicy(dir string, policy Policy) error {
 		return err
 	}
 	defer fresh.Close()
-	// Prepare the entire trie before changing the sole active reference.
 	return outer.Update(uint32(0), fresh, ebpf.UpdateAny)
 }
 
@@ -132,8 +189,8 @@ func Stats(dir string) (map[string]uint64, error) {
 		return nil, errors.New("invalid guard counters map")
 	}
 	totals := make(map[string]uint64, len(counterNames))
+	var values []uint64
 	for i, name := range counterNames {
-		var values []uint64
 		if err := counter.Lookup(uint32(i), &values); err != nil {
 			return nil, err
 		}

@@ -94,7 +94,11 @@ func previewWhitelist(config policy.Config, request WhitelistRequest) (map[strin
 	if err != nil {
 		return nil, err
 	}
-	current, err := native.Approval(config, before, request.GeoIP)
+	geoSnap, err := native.LoadGeoIP(config, request.GeoIP)
+	if err != nil {
+		return nil, err
+	}
+	current, err := native.ApprovalFromSnapshot(config, before, geoSnap)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +116,7 @@ func previewWhitelist(config policy.Config, request WhitelistRequest) (map[strin
 	if err != nil {
 		return nil, err
 	}
-	next, err := native.Approval(config, desired, current.GeoIP)
+	next, err := native.ApprovalFromSnapshot(config, desired, geoSnap)
 	if err != nil {
 		return nil, err
 	}
@@ -120,10 +124,7 @@ func previewWhitelist(config policy.Config, request WhitelistRequest) (map[strin
 	if err := json.Unmarshal(desired, &result); err != nil {
 		return nil, fmt.Errorf("invalid desired whitelist")
 	}
-	counts, err := native.GeoIPCounts(next)
-	if err != nil {
-		return nil, err
-	}
+	counts := geoSnap.Counts()
 	loaded := native.VerifyCapture(config, current) == nil
 	result["action"], result["add"], result["remove"], result["applied"] = request.Action, added, removed, false
 	result["geoip"], result["geoip_sha256"] = next.GeoIP, next.GeoIPSHA256

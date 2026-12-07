@@ -234,20 +234,25 @@ func children(pid int) (map[int]struct{}, error) {
 }
 
 func holdsTUN(pid int) (bool, error) {
-	base := filepath.Join(proc(pid), "fdinfo")
-	entries, err := os.ReadDir(base)
+	fdDir := filepath.Join(proc(pid), "fd")
+	fdInfoDir := filepath.Join(proc(pid), "fdinfo")
+	entries, err := os.ReadDir(fdDir)
 	if err != nil {
 		return false, err
 	}
 	for _, entry := range entries {
-		raw, err := os.ReadFile(filepath.Join(base, entry.Name()))
+		target, err := os.Readlink(filepath.Join(fdDir, entry.Name()))
+		if err != nil || target != "/dev/net/tun" {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(fdInfoDir, entry.Name()))
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return false, err
 		}
-		for _, line := range strings.Split(string(raw), "\n") {
+		for line := range strings.SplitSeq(string(raw), "\n") {
 			if slices.Equal(strings.Fields(line), []string{"iff:", tunName}) {
 				return true, nil
 			}

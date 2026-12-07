@@ -117,7 +117,7 @@ func ensure(path, iface string) (map[string]any, error) {
 			}
 			settings, err = gate.settings(false)
 		} else {
-			active, readErr := guard.Dump(gate.Config.Pins)
+			active, readErr := guard.ReadSettings(gate.Config.Pins)
 			if readErr != nil {
 				return nil, readErr
 			}

@@ -6,8 +6,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"clatch-gateway/internal/policy"
 )
 
 const tunRuleLabel = `label "allow_tun"`
@@ -68,16 +66,47 @@ func parseEnablePFToken(output string) string {
 }
 
 func parsePFTableEntries(output string) ([]netip.Prefix, error) {
-	var raw []string
-	for line := range strings.SplitSeq(output, "\n") {
-		if trimmed := strings.TrimSpace(line); trimmed != "" {
-			raw = append(raw, trimmed)
-		}
-	}
-	if len(raw) == 0 {
+	if strings.TrimSpace(output) == "" {
 		return nil, nil
 	}
-	return policy.ParseIPv4Entries(raw)
+	out := make([]netip.Prefix, 0, strings.Count(output, "\n")+1)
+	for line := range strings.SplitSeq(output, "\n") {
+		value := strings.TrimSpace(line)
+		if value == "" {
+			continue
+		}
+		var prefix netip.Prefix
+		var err error
+		if strings.IndexByte(value, '/') >= 0 {
+			prefix, err = netip.ParsePrefix(value)
+		} else {
+			var addr netip.Addr
+			addr, err = netip.ParseAddr(value)
+			if err == nil {
+				prefix = netip.PrefixFrom(addr, addr.BitLen())
+			}
+		}
+		if err != nil {
+			return nil, fmt.Errorf("invalid IP or CIDR %q", value)
+		}
+		if !prefix.IsValid() || prefix.Masked() != prefix || prefix.Bits() == 0 {
+			return nil, fmt.Errorf("invalid or unrestricted CIDR %q", value)
+		}
+		if !prefix.Addr().Is4() {
+			return nil, fmt.Errorf("direct policy is IPv4-only: %q", value)
+		}
+		out = append(out, prefix)
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	slices.SortFunc(out, func(a, b netip.Prefix) int {
+		if c := a.Addr().Compare(b.Addr()); c != 0 {
+			return c
+		}
+		return a.Bits() - b.Bits()
+	})
+	return slices.Compact(out), nil
 }
 
 func parseMainAnchorAttached(output, anchor string) bool {
@@ -150,7 +179,7 @@ func prefixSlicesEqual(a, b []netip.Prefix) bool {
 		return false
 	}
 	for i := range a {
-		if a[i].Masked() != b[i].Masked() {
+		if a[i] != b[i] && a[i].Masked() != b[i].Masked() {
 			return false
 		}
 	}
