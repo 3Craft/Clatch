@@ -1,0 +1,198 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"clatch-gateway/internal/policy"
+)
+
+type fileSig struct {
+	modTime int64
+	size    int64
+	ok      bool
+}
+
+func statSig(path string) fileSig {
+	if path == "" {
+		return fileSig{}
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return fileSig{}
+	}
+	return fileSig{modTime: info.ModTime().UnixNano(), size: info.Size(), ok: true}
+}
+
+// Watch runs a platform-agnostic, stat-cached reconciliation loop with optional Mihomo node sync.
+// Config and 18k-CIDR policy files are cached by (ModTime, Size) so steady-state ticks avoid
+// re-reading and re-parsing 18,000 CIDRs every few seconds.
+func (e *Engine) Watch(ctx context.Context, opts WatchOptions, explicit bool, out io.Writer) error {
+	resolved, _, exists := policy.ResolveConfigPath(opts.ConfigPath, explicit)
+	if !exists {
+		if _, err := e.Driver("watch", DefaultHostMode()); err != nil {
+			return err
+		}
+		return fmt.Errorf("config file not found: %s", resolved)
+	}
+	interval := time.Duration(opts.Interval) * time.Second
+	if interval <= 0 {
+		interval = 3 * time.Second
+	}
+
+	var (
+		cachedCfg   policy.LoadedConfig
+		cfgSig      fileSig
+		polSig      fileSig
+		mihomoSig   fileSig
+		haveCached  bool
+		lastKey     string
+		tickCount   int
+		fullEvery   = 20 // full table reconciliation every 20 ticks (~60s) or on any config/policy change
+	)
+
+	loadCached := func() (policy.LoadedConfig, bool, error) {
+		curCfgSig := statSig(resolved)
+		curPolSig := fileSig{}
+		if haveCached {
+			curPolSig = statSig(cachedCfg.PolicyPath())
+		}
+		if haveCached && curCfgSig == cfgSig && curPolSig == polSig {
+			return cachedCfg, false, nil
+		}
+		cfg, err := policy.LoadConfig(resolved)
+		if err != nil {
+			return policy.LoadedConfig{}, true, err
+		}
+		cachedCfg = cfg
+		cfgSig = curCfgSig
+		polSig = statSig(cfg.PolicyPath())
+		haveCached = true
+		return cfg, true, nil
+	}
+
+	reconcile := func() error {
+		cfg, changed, err := loadCached()
+		if err != nil {
+			ev := WatchEvent{
+				Timestamp: time.Now().UTC().Format(time.RFC3339),
+				Action:    "error",
+				Detail:    err.Error(),
+			}
+			emitWatchEvent(out, ev, opts.JSON)
+			return err
+		}
+		d, err := e.Driver("watch", cfg.Mode)
+		if err != nil {
+			return err
+		}
+		wd, ok := d.(WatchDriver)
+		if !ok {
+			return fmt.Errorf("watch is not supported for %s mode", cfg.Mode)
+		}
+
+		// Optional Mihomo node sync when proxy_config changes on disk.
+		if opts.SyncMihomo && cfg.Mode == policy.ModeMacOS && cfg.MacOS != nil && cfg.MacOS.ProxyConfig != "" {
+			curMSig := statSig(cfg.MacOS.ProxyConfig)
+			if curMSig.ok && curMSig != mihomoSig {
+				if synced, detail := syncMihomoNodes(ctx, e, cfg, opts.DNSServer); synced {
+					mihomoSig = curMSig
+					haveCached = false // force reload of updated policy
+					if reloaded, _, rErr := loadCached(); rErr == nil {
+						cfg = reloaded
+					}
+					ev := WatchEvent{
+						Timestamp: time.Now().UTC().Format(time.RFC3339),
+						Action:    "mihomo_synced",
+						Mode:      string(cfg.Mode),
+						Anchor:    cfg.MacOS.Anchor,
+						Detail:    detail,
+					}
+					emitWatchEvent(out, ev, opts.JSON)
+					lastKey = ""
+				} else if detail != "" {
+					mihomoSig = curMSig
+				}
+			}
+		}
+
+		fullVerify := changed || tickCount == 0 || tickCount%fullEvery == 0
+		tickCount++
+		ev := wd.ReconcileOnce(ctx, cfg, opts, fullVerify)
+		ev.Mode = string(cfg.Mode)
+		stateKey := fmt.Sprintf("%s|%s|%d|%s", ev.Action, strings.Join(ev.TUNDevices, ","), ev.DirectNetworks, ev.Detail)
+		if ev.Action != "steady" || stateKey != lastKey || opts.Once {
+			emitWatchEvent(out, ev, opts.JSON)
+			lastKey = stateKey
+		}
+		if ev.Action == "error" && opts.Once {
+			return fmt.Errorf("%s", ev.Detail)
+		}
+		return nil
+	}
+
+	if err := reconcile(); err != nil && opts.Once {
+		return err
+	}
+	if opts.Once {
+		return nil
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			_ = reconcile()
+		}
+	}
+}
+
+func syncMihomoNodes(ctx context.Context, e *Engine, cfg policy.LoadedConfig, dnsServer string) (bool, string) {
+	ext, err := policy.ExtractMihomoNodes(cfg.MacOS.ProxyConfig)
+	if err != nil {
+		return false, ""
+	}
+	inputs := append([]string(nil), ext.ProxyIPv4s...)
+	if len(ext.ProxyDomains) > 0 {
+		dns := dnsServer
+		if dns == "" && len(ext.Nameservers) > 0 {
+			dns = ext.Nameservers[0]
+		}
+		resolved, _ := policy.ResolveDomainsIPv4(ctx, ext.ProxyDomains, dns)
+		inputs = append(inputs, resolved...)
+	}
+	if len(inputs) == 0 {
+		return false, "no_nodes"
+	}
+	res, err := policy.ManageLoadedWhitelist(cfg, policy.DirectWhitelistRequest{
+		ConfigPath: cfg.Path,
+		Action:     "import",
+		Inputs:     inputs,
+		Apply:      true,
+	}, func(path string) (policy.ReloadResult, error) {
+		return e.Reload(ctx, path, true)
+	})
+	if err != nil || res.Unchanged || len(res.Added) == 0 {
+		return false, "unchanged"
+	}
+	return true, fmt.Sprintf("imported %d proxy node CIDR(s) from %s", len(res.Added), cfg.MacOS.ProxyConfig)
+}
+
+func emitWatchEvent(out io.Writer, ev WatchEvent, asJSON bool) {
+	if out == nil {
+		return
+	}
+	if asJSON {
+		_ = json.NewEncoder(out).Encode(ev)
+		return
+	}
+	fmt.Fprintf(out, "[%s] %-14s anchor=%s tun=%s networks=%d %s\n",
+		ev.Timestamp, ev.Action, ev.Anchor, strings.Join(ev.TUNDevices, ","), ev.DirectNetworks, ev.Detail)
+}

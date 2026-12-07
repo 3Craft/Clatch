@@ -94,7 +94,7 @@ func (c *RoutedConfig) Validate() error {
 	if err != nil {
 		return err
 	}
-	c.direct = slices.Clone(source.Prefixes)
+	c.direct = source.Prefixes
 	if !HasIPv4(c.direct) {
 		return fmt.Errorf("routed gateway requires approved IPv4 destinations")
 	}
