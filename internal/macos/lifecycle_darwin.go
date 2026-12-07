@@ -9,12 +9,12 @@ import (
 	"path/filepath"
 	"time"
 
+	"clatch-gateway/internal/engine"
 	"clatch-gateway/internal/firewall"
 	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/system"
 )
 
-// WithLock serializes macOS PF lifecycle, watchdog, and upgrade mutations under stateDir.
 func WithLock(stateDir string, action func() error) error {
 	if stateDir == "" {
 		stateDir = policy.DefaultMacOSStateDir
@@ -29,7 +29,6 @@ func requireRoot(action string) error {
 	return nil
 }
 
-// InstallPlan validates the config, detects active TUN interfaces, checks PF syntax, and previews actions.
 func InstallPlan(cfgPath string) (PlanReport, error) {
 	cfg, err := policy.ReadMacOSConfig(cfgPath)
 	if err != nil {
@@ -46,26 +45,16 @@ func InstallPlan(cfgPath string) (PlanReport, error) {
 	if err := CheckPFSyntax(inlineRules); err != nil {
 		return PlanReport{}, fmt.Errorf("rendered PF anchor failed syntax check: %w", err)
 	}
-	mainPF := firewall.RenderMacOSMainPF(cfg.Anchor, "")
-	if err := CheckPFSyntax(mainPF); err != nil {
+	if err := CheckPFSyntax(firewall.RenderMacOSMainPF(cfg.Anchor, "")); err != nil {
 		return PlanReport{}, fmt.Errorf("rendered PF main wrapper failed syntax check: %w", err)
 	}
-
+	count := cfg.DirectCount()
 	report := PlanReport{
-		Mode:           ModeName,
-		GuardMode:      GuardModeName,
-		Config:         cfgPath,
-		Policy:         cfg.Policy,
-		Anchor:         cfg.Anchor,
-		MainPF:         cfg.MainPF,
-		AnchorFile:     cfg.AnchorFile,
-		TableFile:      cfg.TableFile,
-		StateDir:       cfg.StateDir,
-		DirectNetworks: len(cfg.DirectPrefixes()),
-		TUNDevices:     nonNilStrings(tuns),
-		SyntaxValid:    true,
+		Mode: ModeName, GuardMode: GuardModeName, Config: cfgPath, Policy: cfg.Policy,
+		Anchor: cfg.Anchor, MainPF: cfg.MainPF, AnchorFile: cfg.AnchorFile, TableFile: cfg.TableFile,
+		StateDir: cfg.StateDir, DirectNetworks: count, TUNDevices: nonNilStrings(tuns), SyntaxValid: true,
 		Actions: []string{
-			fmt.Sprintf("Write %d approved IPv4 direct prefixes to %s", len(cfg.DirectPrefixes()), cfg.TableFile),
+			fmt.Sprintf("Write %d approved IPv4 direct prefixes to %s", count, cfg.TableFile),
 			fmt.Sprintf("Write PF anchor ruleset to %s (anchor %q)", cfg.AnchorFile, cfg.Anchor),
 			fmt.Sprintf("Write non-invasive main PF wrapper to %s (leaving %s untouched)", cfg.MainPF, appleSystemPFConf),
 			fmt.Sprintf("Load %s and enable PF reference token via `pfctl -E`", cfg.MainPF),
@@ -73,13 +62,11 @@ func InstallPlan(cfgPath string) (PlanReport, error) {
 		},
 	}
 	if len(tuns) == 0 {
-		report.Warnings = append(report.Warnings,
-			"No active Mihomo/proxy utun matched tun.match_cidrs; applying now will fail-closed to approved direct CIDRs and LAN only until `clatch reload` is run after starting TUN.")
+		report.Warnings = append(report.Warnings, "No active Mihomo/proxy utun matched tun.match_cidrs; applying now will fail-closed to approved direct CIDRs and LAN only until `clatch reload` is run after starting TUN.")
 	}
 	return report, nil
 }
 
-// InstallApply writes PF files, enables PF with a saved token, loads the anchor, and optionally arms rollback.
 func InstallApply(cfgPath string, trialSeconds int) (ApplyReport, error) {
 	if err := requireRoot("modify macOS PF rules"); err != nil {
 		return ApplyReport{}, err
@@ -91,7 +78,6 @@ func InstallApply(cfgPath string, trialSeconds int) (ApplyReport, error) {
 	if trialSeconds < 0 {
 		trialSeconds = defaultTrialSecs
 	}
-
 	var report ApplyReport
 	err = WithLock(cfg.StateDir, func() error {
 		tuns, err := DetectTUNDevices(cfg)
@@ -110,38 +96,25 @@ func InstallApply(cfgPath string, trialSeconds int) (ApplyReport, error) {
 		if cfg.LogDeniedEnabled() {
 			_ = EnsurePFLogInterface("pflog0")
 		}
-
 		token, err := ensurePFTokenLocked(cfg, false)
 		if err != nil {
 			_ = FlushAnchor(cfg.Anchor)
 			_ = LoadMainPF(appleSystemPFConf)
 			return err
 		}
-
 		report = ApplyReport{
-			Mode:            ModeName,
-			GuardMode:       GuardModeName,
-			Config:          cfgPath,
-			Policy:          cfg.Policy,
-			Anchor:          cfg.Anchor,
-			DirectNetworks:  len(cfg.DirectPrefixes()),
-			TUNDevices:      nonNilStrings(tuns),
-			PFToken:         token,
-			TrialSeconds:    trialSeconds,
+			Mode: ModeName, GuardMode: GuardModeName, Config: cfgPath, Policy: cfg.Policy,
+			Anchor: cfg.Anchor, DirectNetworks: cfg.DirectCount(), TUNDevices: nonNilStrings(tuns),
+			PFToken: token, TrialSeconds: trialSeconds,
 			RollbackCommand: fmt.Sprintf("sudo clatch install rollback --config %s", cfgPath),
 		}
-
 		if trialSeconds > 0 {
 			cancelExistingWatchdog(cfg.StateDir)
 			now := time.Now().UTC()
-			deadline := now.Add(time.Duration(trialSeconds) * time.Second)
 			nonce := randomNonce()
 			pending := PendingInstall{
-				Nonce:        nonce,
-				ConfigPath:   cfgPath,
-				Anchor:       cfg.Anchor,
-				AppliedAt:    now.Format(time.RFC3339),
-				RollbackAt:   deadline.Format(time.RFC3339),
+				Nonce: nonce, ConfigPath: cfgPath, Anchor: cfg.Anchor,
+				AppliedAt: now.Format(time.RFC3339), RollbackAt: now.Add(time.Duration(trialSeconds) * time.Second).Format(time.RFC3339),
 				TrialSeconds: trialSeconds,
 			}
 			pid, wErr := startRollbackWatchdog(cfgPath, nonce, trialSeconds)
@@ -171,8 +144,7 @@ func ensurePFTokenLocked(cfg policy.MacOSConfig, forceReenable bool) (string, er
 	if existing != "" && !forceReenable {
 		return existing, nil
 	}
-	if existing != "" && forceReenable {
-		// Release stale reference token before acquiring a new one to avoid leaking PF refs.
+	if existing != "" {
 		_ = DisablePFToken(existing)
 		_ = os.Remove(tokenPath)
 	}
@@ -189,7 +161,6 @@ func ensurePFTokenLocked(cfg policy.MacOSConfig, forceReenable bool) (string, er
 	return token, nil
 }
 
-// InstallConfirm disarms any active rollback timer and marks the current macOS PF guard as confirmed.
 func InstallConfirm(cfgPath string) (ConfirmReport, error) {
 	if err := requireRoot("confirm macOS PF guard installation"); err != nil {
 		return ConfirmReport{}, err
@@ -200,43 +171,30 @@ func InstallConfirm(cfgPath string) (ConfirmReport, error) {
 	}
 	var report ConfirmReport
 	err = WithLock(cfg.StateDir, func() error {
-		pendingPath := filepath.Join(cfg.StateDir, pendingFileName)
 		pending, ok := readPendingInstall(cfg.StateDir)
 		if !ok {
-			report = ConfirmReport{
-				Confirmed: true,
-				Anchor:    cfg.Anchor,
-				Message:   "No pending rollback timer found; guard is already confirmed.",
-			}
+			report = ConfirmReport{Confirmed: true, Anchor: cfg.Anchor, Message: "No pending rollback timer found; guard is already confirmed."}
 			return nil
 		}
-		if err := os.Remove(pendingPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := os.Remove(filepath.Join(cfg.StateDir, pendingFileName)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		if pending.WatchdogPID > 0 {
 			terminateWatchdogPID(pending.WatchdogPID)
 		}
-		report = ConfirmReport{
-			Confirmed:   true,
-			Anchor:      cfg.Anchor,
-			WatchdogPID: pending.WatchdogPID,
-			Message:     "Rollback timer disarmed; macOS PF guard confirmed.",
-		}
+		report = ConfirmReport{Confirmed: true, Anchor: cfg.Anchor, WatchdogPID: pending.WatchdogPID, Message: "Rollback timer disarmed; macOS PF guard confirmed."}
 		return nil
 	})
 	return report, err
 }
 
-// InstallRollback flushes the Clatch PF anchor, restores /etc/pf.conf, and releases the saved PF token.
 func InstallRollback(cfgPath string) (RollbackReport, error) {
 	if err := requireRoot("roll back macOS PF rules"); err != nil {
 		return RollbackReport{}, err
 	}
-	anchor := policy.DefaultMacOSAnchor
-	stateDir := policy.DefaultMacOSStateDir
+	anchor, stateDir := policy.DefaultMacOSAnchor, policy.DefaultMacOSStateDir
 	if cfg, err := policy.ReadMacOSConfig(cfgPath); err == nil {
-		anchor = cfg.Anchor
-		stateDir = cfg.StateDir
+		anchor, stateDir = cfg.Anchor, cfg.StateDir
 	}
 	var report RollbackReport
 	err := WithLock(stateDir, func() error {
@@ -250,10 +208,7 @@ func InstallRollback(cfgPath string) (RollbackReport, error) {
 func installRollbackLocked(anchor, stateDir string) (RollbackReport, error) {
 	cancelExistingWatchdog(stateDir)
 	_ = os.Remove(filepath.Join(stateDir, pendingFileName))
-
-	report := RollbackReport{
-		Anchor: anchor,
-	}
+	report := RollbackReport{Anchor: anchor}
 	var errs []error
 	if err := FlushAnchor(anchor); err == nil {
 		report.AnchorFlushed = true
@@ -283,7 +238,6 @@ func installRollbackLocked(anchor, stateDir string) (RollbackReport, error) {
 	return report, fmt.Errorf("rollback did not complete cleanly: %w", errors.Join(errs...))
 }
 
-// Reload atomically refreshes the PF direct table and updates the anchor if active utun devices changed.
 func Reload(cfgPath string) (policy.ReloadResult, error) {
 	if err := requireRoot("reload macOS PF guard"); err != nil {
 		return policy.ReloadResult{}, err
@@ -318,38 +272,29 @@ func reloadConfig(cfgPath string, cfg policy.MacOSConfig, reenablePF bool) (poli
 			if err := LoadMainPF(cfg.MainPF); err != nil {
 				return err
 			}
-		} else {
-			if err := LoadAnchor(cfg.Anchor, cfg.AnchorFile); err != nil {
-				return err
-			}
+		} else if err := LoadAnchor(cfg.Anchor, cfg.AnchorFile); err != nil {
+			return err
 		}
 		if err := ReplaceTable(cfg.Anchor, firewall.PFDirectTable, cfg.TableFile); err != nil {
 			return fmt.Errorf("replace PF table <%s>: %w", firewall.PFDirectTable, err)
 		}
 		res = policy.ReloadResult{
-			Config:         cfgPath,
-			Policy:         cfg.Policy,
-			DirectNetworks: len(cfg.DirectPrefixes()),
-			PFApplied:      true,
-			Anchor:         cfg.Anchor,
-			TUNDevices:     nonNilStrings(tuns),
+			Config: cfgPath, Policy: cfg.Policy, DirectNetworks: cfg.DirectCount(),
+			PFApplied: true, Anchor: cfg.Anchor, TUNDevices: nonNilStrings(tuns),
 		}
 		return nil
 	})
 	return res, err
 }
 
-// Uninstall previews or removes the macOS PF guard, restoring /etc/pf.conf.
-func Uninstall(cfgPath string, keepConfig, apply bool) (UninstallReport, error) {
+func Uninstall(cfgPath string, keepConfig, apply bool) (engine.UninstallReport, error) {
 	cfg, err := policy.ReadMacOSConfig(cfgPath)
 	if err != nil {
-		return UninstallReport{}, err
+		return engine.UninstallReport{}, err
 	}
-	report := UninstallReport{
-		Applied:    apply,
-		ConfigPath: cfgPath,
-		KeepConfig: keepConfig,
-		Anchor:     cfg.Anchor,
+	report := engine.UninstallReport{
+		Mode: ModeName, GuardMode: GuardModeName, Config: cfgPath, Anchor: cfg.Anchor,
+		Applied: apply, KeepConfig: keepConfig,
 		Actions: []string{
 			fmt.Sprintf("Flush PF anchor %q and restore %s", cfg.Anchor, appleSystemPFConf),
 			fmt.Sprintf("Release saved PF enable token in %s", filepath.Join(cfg.StateDir, tokenFileName)),
@@ -363,7 +308,7 @@ func Uninstall(cfgPath string, keepConfig, apply bool) (UninstallReport, error) 
 		return report, nil
 	}
 	if err := requireRoot("uninstall macOS PF guard"); err != nil {
-		return UninstallReport{}, err
+		return engine.UninstallReport{}, err
 	}
 	err = WithLock(cfg.StateDir, func() error {
 		if _, rbErr := installRollbackLocked(cfg.Anchor, cfg.StateDir); rbErr != nil {

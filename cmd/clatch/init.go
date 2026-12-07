@@ -5,508 +5,350 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"clatch-gateway/internal/deploy"
+	"clatch-gateway/internal/health"
 	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/system"
 )
 
-func runInit(args []string) (any, error) {
+func writeInitFile(path string, value any, force bool) error {
+	if !force {
+		if _, err := os.Stat(path); err == nil {
+			return fmt.Errorf("file already exists: %s (re-run with --force to overwrite)", path)
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
+	}
+	return system.WriteAtomic(path, append(data, '\n'), 0600)
+}
+
+func runInit(args []string) (inspection, error) {
 	if len(args) == 0 {
-		return nil, errUsage
+		return inspection{}, usageError("usage: clatch init profile|policy|health|routed|openwrt|macos [flags]")
 	}
-	switch args[0] {
+	target, rest := args[0], args[1:]
+	switch target {
 	case "profile":
-		return runInitProfile(args[1:])
+		return runInitProfile(rest)
 	case "policy":
-		return runInitPolicy(args[1:])
+		return runInitPolicy(rest)
 	case "health":
-		return runInitHealth(args[1:])
+		return runInitHealth(rest)
 	case "routed", "openwrt":
-		return runInitRouted(args[1:])
+		return runInitRouted(rest)
 	case "macos":
-		return runInitMacOS(args[1:])
+		return runInitMacOS(rest)
 	default:
-		return nil, usageError("unknown init target %q (expected profile, policy, health, routed, openwrt, or macos)", args[0])
+		return inspection{}, usageError(fmt.Sprintf("unknown init target %q (expected profile, policy, health, routed, openwrt, or macos)", target))
 	}
 }
 
-func runInitProfile(args []string) (any, error) {
-	var options formatOptions
-	flags := options.flags("init profile")
-	backend := flags.String("backend", "xray-core", "proxy backend: xray-core, mihomo, v2ray-core, or v2raya")
-	mode := flags.String("mode", "tproxy", "interception mode: tproxy or tun")
-	name := flags.String("name", "", "gateway profile name")
-	iface := flags.String("interface", "", "egress Ethernet interface")
-	address := flags.String("address", "", "static IPv4 host CIDR")
-	gw := flags.String("gateway", "", "upstream IPv4 gateway")
-	output := flags.String("output", "", "write generated JSON to path")
-	force := flags.Bool("force", false, "overwrite existing output file")
-	var lans []string
-	flags.Func("lan", "protected LAN IPv4 prefix (repeatable)", func(v string) error {
-		for item := range strings.SplitSeq(v, ",") {
-			if trimmed := strings.TrimSpace(item); trimmed != "" {
-				lans = append(lans, trimmed)
-			}
-		}
-		return nil
+func runInitProfile(args []string) (inspection, error) {
+	var fmtOpts formatOptions
+	var output, backend, mode, iface, addr, gw, policySrc string
+	var lan []string
+	var force bool
+	fs := newFlagSet("init profile")
+	fmtOpts.bind(fs)
+	fs.StringVar(&output, "output", "/root/gateway-profile.json", "output path")
+	fs.BoolVar(&force, "force", false, "overwrite")
+	fs.StringVar(&backend, "backend", "xray-core", "proxy backend")
+	fs.StringVar(&mode, "mode", "tproxy", "interception mode")
+	fs.StringVar(&iface, "interface", "", "egress interface")
+	fs.StringVar(&addr, "address", "", "host IPv4 CIDR")
+	fs.StringVar(&gw, "gateway", "", "gateway IPv4")
+	fs.StringVar(&policySrc, "policy", "/root/gateway-policy.json", "policy source path")
+	addCSVFlag(fs, "lan", "protected LAN CIDR(s)", &lan)
+	fArgs, pos := splitMixedFlags(args, map[string]bool{
+		"--format": true, "--output": true, "--backend": true, "--mode": true,
+		"--interface": true, "--address": true, "--gateway": true, "--lan": true, "--policy": true,
 	})
-	if err := flags.Parse(args); err != nil {
-		return nil, usageError("%v", err)
-	}
-	if flags.NArg() != 0 {
-		return nil, usageError("unexpected arguments")
-	}
-	if err := options.resolveFormat(flags); err != nil {
-		return nil, err
-	}
-
-	detectedIface, detectedAddr, detectedGW, detectedLAN := detectHostNetwork()
-	if *iface == "" {
-		*iface = detectedIface
-	}
-	if *address == "" {
-		*address = detectedAddr
-	}
-	if *gw == "" {
-		*gw = detectedGW
-	}
-	if len(lans) == 0 {
-		if detectedLAN != "" {
-			lans = []string{detectedLAN}
-		} else {
-			lans = []string{"192.0.2.0/24"}
-		}
-	}
-	if *iface == "" {
-		*iface = "eth0"
-	}
-	if *address == "" {
-		*address = "192.0.2.10/24"
-	}
-	if *gw == "" {
-		*gw = "192.0.2.1"
-	}
-	if *name == "" {
-		*name = fmt.Sprintf("clatch-%s-gateway", *backend)
-	}
-
-	doc := deploy.InstallProfile{
-		Schema:     1,
-		Name:       *name,
-		Interface:  *iface,
-		Address:    *address,
-		Gateway:    *gw,
-		LAN:        lans,
-		PublicIPv6: false,
-	}
-
-	switch *backend {
-	case "v2raya":
-		if *mode != "tproxy" && *mode != "tun" {
-			return nil, usageError("invalid --mode %q for v2raya (expected tproxy or tun)", *mode)
-		}
-		doc.NativeMode = *mode
-	case "xray-core":
-		if *mode != "tproxy" {
-			return nil, usageError("xray-core only supports --mode tproxy")
-		}
-		doc.Proxy = &policy.Proxy{
-			Kind:         "xray-core",
-			Mode:         "tproxy",
-			Service:      "xray.service",
-			Binary:       "/usr/local/bin/xray",
-			Config:       "/usr/local/etc/xray/config.json",
-			PolicySource: "/root/gateway-policy.json",
-			DNSAddress:   "127.0.0.1",
-			DNSPort:      53,
-		}
-	case "v2ray-core":
-		if *mode != "tproxy" {
-			return nil, usageError("v2ray-core only supports --mode tproxy")
-		}
-		doc.Proxy = &policy.Proxy{
-			Kind:         "v2ray-core",
-			Mode:         "tproxy",
-			Service:      "v2ray.service",
-			Binary:       "/usr/local/bin/v2ray",
-			Config:       "/usr/local/etc/v2ray/config.json",
-			PolicySource: "/root/gateway-policy.json",
-			DNSAddress:   "127.0.0.1",
-			DNSPort:      53,
-		}
-	case "mihomo":
-		if *mode != "tproxy" && *mode != "tun" {
-			return nil, usageError("invalid --mode %q for mihomo (expected tproxy or tun)", *mode)
-		}
-		doc.Proxy = &policy.Proxy{
-			Kind:         "mihomo",
-			Mode:         *mode,
-			Service:      "mihomo.service",
-			Binary:       "/usr/local/bin/mihomo",
-			Config:       "/etc/mihomo/config.yaml",
-			PolicySource: "/root/gateway-policy.json",
-			DNSAddress:   "127.0.0.1",
-			DNSPort:      53,
-		}
-	default:
-		return nil, usageError("unknown --backend %q (expected xray-core, mihomo, v2ray-core, or v2raya)", *backend)
-	}
-
-	next := []string{
-		fmt.Sprintf("clatch doctor --profile %s", fallbackPath(*output, "/root/gateway-profile.json")),
-		fmt.Sprintf("clatch install plan %s", fallbackPath(*output, "/root/gateway-profile.json")),
-	}
-	return writeInitOutput("install-profile", doc, *output, *force, options.json, next)
-}
-
-func runInitPolicy(args []string) (any, error) {
-	var options formatOptions
-	flags := options.flags("init policy")
-	output := flags.String("output", "", "write generated JSON to path")
-	force := flags.Bool("force", false, "overwrite existing output file")
-	fromMihomo := flags.String("from-mihomo", "", "extract proxy server IPv4s from a Mihomo / Clash Verge YAML file")
-	resolveDomains := flags.Bool("resolve", false, "resolve proxy server domains to IPv4 A records when --from-mihomo is set")
-	dnsServer := flags.String("dns", "", "IPv4 DNS server for --resolve to bypass Fake-IP (e.g. 223.5.5.5)")
-	geoipPath := flags.String("geoip", "", "extract direct IPv4 CIDRs from a V2Ray/Mihomo geoip.dat file")
-	var geoipCodes []string
-	flags.Func("geoip-code", "GeoIP country/group code to extract (repeatable, default CN)", func(v string) error {
-		for item := range strings.SplitSeq(v, ",") {
-			if trimmed := strings.TrimSpace(item); trimmed != "" {
-				geoipCodes = append(geoipCodes, trimmed)
-			}
-		}
-		return nil
-	})
-	var networks []string
-	flags.Func("networks", "direct IPv4 CIDR(s), comma-separated or repeatable", func(v string) error {
-		for item := range strings.SplitSeq(v, ",") {
-			if trimmed := strings.TrimSpace(item); trimmed != "" {
-				networks = append(networks, trimmed)
-			}
-		}
-		return nil
-	})
-	if err := flags.Parse(args); err != nil {
-		return nil, usageError("%v", err)
-	}
-	if flags.NArg() != 0 {
-		return nil, usageError("unexpected arguments")
-	}
-	if err := options.resolveFormat(flags); err != nil {
-		return nil, err
-	}
-	if *resolveDomains && *fromMihomo == "" {
-		return nil, usageError("--resolve requires --from-mihomo")
-	}
-	if *dnsServer != "" && !*resolveDomains {
-		return nil, usageError("--dns requires --resolve")
-	}
-	if len(geoipCodes) > 0 && *geoipPath == "" {
-		return nil, usageError("--geoip-code requires --geoip")
-	}
-	if *geoipPath != "" {
-		codes := geoipCodes
-		if len(codes) == 0 {
-			codes = []string{"CN"}
-		}
-		geoPrefixes, err := policy.ExtractGeoIPv4(*geoipPath, codes)
+	if err := fs.Parse(fArgs); err != nil || len(pos) > 0 {
 		if err != nil {
-			return nil, fmt.Errorf("extract GeoIP from %s: %w", *geoipPath, err)
+			return inspection{}, usageError(err.Error())
 		}
-		networks = append(networks, policy.Strings(geoPrefixes)...)
+		return inspection{}, usageError("init profile takes no positional arguments")
 	}
-	var unresolvedDomains map[string]string
-	if *fromMihomo != "" {
-		extracted, err := policy.ExtractMihomoNodes(*fromMihomo)
-		if err != nil {
-			return nil, err
-		}
-		networks = append(networks, extracted.ProxyIPv4s...)
-		if *resolveDomains && len(extracted.ProxyDomains) > 0 {
-			resolved, unresolved := policy.ResolveDomainsIPv4(context.Background(), extracted.ProxyDomains, *dnsServer)
-			networks = append(networks, resolved...)
-			if len(unresolved) > 0 {
-				unresolvedDomains = unresolved
-			}
-		}
-	}
-	if len(networks) == 0 {
-		_, _, _, detectedLAN := detectHostNetwork()
-		if detectedLAN != "" {
-			networks = append(networks, detectedLAN)
-		} else {
-			networks = append(networks, "192.0.2.0/24")
-		}
-		networks = append(networks, "198.51.100.10/32")
-	}
-	prefixes, err := policy.ParseIPv4Entries(networks)
+	jsonMode, err := fmtOpts.resolve()
 	if err != nil {
-		return nil, usageError("invalid --networks: %v", err)
+		return inspection{}, err
 	}
-	prefixes, err = policy.Parse(policy.Strings(prefixes))
-	if err != nil {
-		return nil, usageError("invalid --networks: %v", err)
+	if iface == "" || addr == "" || gw == "" || len(lan) == 0 {
+		dIface, dAddr, dGW, dLAN := detectHostNetwork()
+		if iface == "" {
+			iface = dIface
+		}
+		if addr == "" {
+			addr = dAddr
+		}
+		if gw == "" {
+			gw = dGW
+		}
+		if len(lan) == 0 && dLAN != "" {
+			lan = []string{dLAN}
+		}
 	}
-	metadata := map[string]any{
-		"note": "Include your approved direct CIDR(s) and every upstream proxy server IP/CIDR.",
+	if iface == "" {
+		iface = "eth0"
 	}
-	if len(unresolvedDomains) > 0 {
-		metadata["unresolved_domains"] = unresolvedDomains
+	if addr == "" {
+		addr = "192.168.1.2/24"
 	}
-	doc := policy.Source{
-		Schema:   1,
-		Networks: policy.Strings(prefixes),
-		Metadata: metadata,
+	if gw == "" {
+		gw = "192.168.1.1"
 	}
-	return writeInitOutput("policy-source", doc, *output, *force, options.json, nil)
+	if len(lan) == 0 {
+		lan = []string{"192.168.1.0/24"}
+	}
+
+	prof := deploy.InstallProfile{Schema: 1, Interface: iface, Address: addr, Gateway: gw, LAN: lan}
+	if backend == "v2raya" {
+		if mode != "tproxy" && mode != "tun" {
+			return inspection{}, usageError("v2raya mode must be tproxy or tun")
+		}
+		prof.NativeMode = mode
+	} else {
+		defaults := map[string][3]string{
+			"xray-core":  {"xray.service", "/usr/local/bin/xray", "/usr/local/etc/xray/config.json"},
+			"v2ray-core": {"v2ray.service", "/usr/local/bin/v2ray", "/usr/local/etc/v2ray/config.json"},
+			"mihomo":     {"mihomo.service", "/usr/local/bin/mihomo", "/etc/mihomo/config.yaml"},
+		}
+		d, ok := defaults[backend]
+		if !ok {
+			return inspection{}, usageError(fmt.Sprintf("unsupported backend %q", backend))
+		}
+		prof.Proxy = &policy.Proxy{
+			Kind: backend, Mode: mode, Service: d[0], Binary: d[1], Config: d[2],
+			PolicySource: policySrc, DNSAddress: "127.0.0.1", DNSPort: 53,
+		}
+	}
+	if err := writeInitFile(output, prof, force); err != nil {
+		return inspection{jsonMode: jsonMode}, err
+	}
+	return initDone(jsonMode, "profile", output, []string{"clatch doctor --profile " + output, "clatch install plan " + output})
 }
 
-func runInitHealth(args []string) (any, error) {
-	var options formatOptions
-	flags := options.flags("init health")
-	dnsAddr := flags.String("dns", "", "IPv4 resolver address or address:port")
-	conntrack := flags.Bool("conntrack", false, "enable conntrack verification")
-	emptyAAAA := flags.Bool("expect-empty-aaaa", false, "require empty AAAA replies")
-	directURL := flags.String("direct-url", "", "custom direct HTTPS probe URL")
-	proxyURL := flags.String("proxy-url", "", "custom proxy exit-IP HTTPS probe URL")
-	output := flags.String("output", "", "write generated JSON to path")
-	force := flags.Bool("force", false, "overwrite existing output file")
+func runInitPolicy(args []string) (inspection, error) {
+	var fmtOpts formatOptions
+	var output, mihomoPath, geoipPath, dnsServer string
+	var networks, geoipCodes []string
+	var force, resolve bool
+	fs := newFlagSet("init policy")
+	fmtOpts.bind(fs)
+	fs.StringVar(&output, "output", "/etc/clatch/policy.json", "output path")
+	fs.BoolVar(&force, "force", false, "overwrite")
+	addCSVFlag(fs, "networks", "approved direct CIDR(s)", &networks)
+	fs.StringVar(&mihomoPath, "from-mihomo", "", "Mihomo YAML path")
+	fs.BoolVar(&resolve, "resolve", false, "resolve proxy domains")
+	fs.StringVar(&dnsServer, "dns", "", "DNS server")
+	fs.StringVar(&geoipPath, "geoip", "", "geoip.dat path")
+	addCSVFlag(fs, "geoip-code", "GeoIP country code(s)", &geoipCodes)
+	fArgs, pos := splitMixedFlags(args, map[string]bool{
+		"--format": true, "--output": true, "--networks": true, "--from-mihomo": true,
+		"--dns": true, "--geoip": true, "--geoip-code": true,
+	})
+	if err := fs.Parse(fArgs); err != nil || len(pos) > 0 {
+		if err != nil {
+			return inspection{}, usageError(err.Error())
+		}
+		return inspection{}, usageError("init policy takes no positional arguments")
+	}
+	jsonMode, err := fmtOpts.resolve()
+	if err != nil {
+		return inspection{}, err
+	}
+	inputs, _, err := resolvePolicyInputs(context.Background(), networks, "", mihomoPath, geoipPath, geoipCodes, resolve, dnsServer)
+	if err != nil {
+		return inspection{jsonMode: jsonMode}, err
+	}
+	if len(inputs) == 0 {
+		inputs = []string{"192.0.2.0/24"}
+	}
+	prefixes, err := policy.ParseIPv4Entries(inputs)
+	if err != nil {
+		return inspection{jsonMode: jsonMode}, err
+	}
+	prefixes, err = policy.NormalizePrefixes(prefixes)
+	if err != nil {
+		return inspection{jsonMode: jsonMode}, err
+	}
+	src := policy.Source{Schema: 1, Networks: policy.Strings(prefixes)}
+	if err := writeInitFile(output, src, force); err != nil {
+		return inspection{jsonMode: jsonMode}, err
+	}
+	return initDone(jsonMode, "policy", output, []string{"clatch config check"})
+}
+
+func runInitHealth(args []string) (inspection, error) {
+	var fmtOpts formatOptions
+	var output, dns, directURL, proxyURL string
 	var exits []string
-	flags.Func("expected-exit", "expected proxy exit IPv4 address (repeatable)", func(v string) error {
-		addr, err := netip.ParseAddr(strings.TrimSpace(v))
-		if err != nil || !addr.Is4() {
-			return fmt.Errorf("invalid IPv4 address %q", v)
-		}
-		exits = append(exits, addr.String())
-		return nil
+	var force, conntrack, emptyAAAA bool
+	fs := newFlagSet("init health")
+	fmtOpts.bind(fs)
+	fs.StringVar(&output, "output", "/etc/clatch/health.json", "output path")
+	fs.BoolVar(&force, "force", false, "overwrite")
+	fs.StringVar(&dns, "dns", "", "default DNS endpoint")
+	fs.StringVar(&directURL, "direct-url", "", "direct probe URL")
+	fs.StringVar(&proxyURL, "proxy-url", "", "proxy probe URL")
+	addCSVFlag(fs, "expected-exit", "expected exit IP(s)", &exits)
+	fs.BoolVar(&conntrack, "conntrack", false, "enable conntrack")
+	fs.BoolVar(&emptyAAAA, "expect-empty-aaaa", false, "require empty AAAA")
+	fArgs, pos := splitMixedFlags(args, map[string]bool{
+		"--format": true, "--output": true, "--dns": true, "--direct-url": true, "--proxy-url": true, "--expected-exit": true,
 	})
-	if err := flags.Parse(args); err != nil {
-		return nil, usageError("%v", err)
-	}
-	if flags.NArg() != 0 {
-		return nil, usageError("unexpected arguments")
-	}
-	if err := options.resolveFormat(flags); err != nil {
-		return nil, err
-	}
-	if len(exits) == 0 {
-		exits = []string{"203.0.113.10"}
-	}
-	doc := map[string]any{
-		"expected_exits": exits,
-		"conntrack":      *conntrack,
-	}
-	if *dnsAddr != "" {
-		doc["dns"] = *dnsAddr
-	}
-	if *emptyAAAA {
-		doc["expect_empty_aaaa"] = true
-	}
-	if *directURL != "" {
-		doc["direct_url"] = *directURL
-	}
-	if *proxyURL != "" {
-		doc["proxy_url"] = *proxyURL
-	}
-	return writeInitOutput("health", doc, *output, *force, options.json, []string{"clatch health"})
-}
-
-func runInitRouted(args []string) (any, error) {
-	var options formatOptions
-	flags := options.flags("init routed")
-	policyPath := flags.String("policy", "/etc/clatch/policy.json", "approved policy file path")
-	output := flags.String("output", "", "write generated JSON to path")
-	force := flags.Bool("force", false, "overwrite existing output file")
-	var lanDevices, lans []string
-	var uplinks []policy.Uplink
-	flags.Func("lan-device", "LAN bridge/device name (repeatable)", func(v string) error {
-		if trimmed := strings.TrimSpace(v); trimmed != "" {
-			lanDevices = append(lanDevices, trimmed)
+	if err := fs.Parse(fArgs); err != nil || len(pos) > 0 {
+		if err != nil {
+			return inspection{}, usageError(err.Error())
 		}
-		return nil
-	})
-	flags.Func("lan", "protected LAN IPv4 prefix (repeatable)", func(v string) error {
-		if trimmed := strings.TrimSpace(v); trimmed != "" {
-			lans = append(lans, trimmed)
-		}
-		return nil
-	})
-	flags.Func("uplink", "logical:device uplink mapping, e.g. wan:eth1 (repeatable)", func(v string) error {
-		network, device, ok := strings.Cut(strings.TrimSpace(v), ":")
-		if !ok || network == "" || device == "" {
-			return fmt.Errorf("expected NETWORK:DEVICE (for example wan:eth1)")
-		}
-		uplinks = append(uplinks, policy.Uplink{Network: network, Device: device})
-		return nil
-	})
-	if err := flags.Parse(args); err != nil {
-		return nil, usageError("%v", err)
+		return inspection{}, usageError("init health takes no positional arguments")
 	}
-	if flags.NArg() != 0 {
-		return nil, usageError("unexpected arguments")
-	}
-	if err := options.resolveFormat(flags); err != nil {
-		return nil, err
-	}
-	if len(lanDevices) == 0 {
-		lanDevices = []string{"br-lan"}
-	}
-	if len(lans) == 0 {
-		lans = []string{"192.168.1.0/24"}
-	}
-	if len(uplinks) == 0 {
-		uplinks = []policy.Uplink{{Network: "wan", Device: "eth1"}}
-	}
-	doc := policy.RoutedConfig{
-		Schema:     1,
-		LANDevices: lanDevices,
-		LAN:        lans,
-		Uplinks:    uplinks,
-		Policy:     *policyPath,
-	}
-	return writeInitOutput("routed", doc, *output, *force, options.json, []string{
-		fmt.Sprintf("clatch config check --config %s", fallbackPath(*output, policy.DefaultConfigPath)),
-		fmt.Sprintf("clatch install apply --config %s", fallbackPath(*output, policy.DefaultConfigPath)),
-	})
-}
-
-func runInitMacOS(args []string) (any, error) {
-	var options formatOptions
-	flags := options.flags("init macos")
-	policyPath := flags.String("policy", "/etc/clatch/policy.json", "approved direct IPv4 CIDR/node policy file path")
-	anchor := flags.String("anchor", policy.DefaultMacOSAnchor, "PF anchor name")
-	tunDevice := flags.String("tun-device", "", "explicit utunN interface (leave empty to auto-detect by tun-cidr)")
-	proxyConfig := flags.String("proxy-config", "", "optional Mihomo / Clash Verge YAML path for node syncing")
-	allowLAN := flags.Bool("allow-lan", true, "allow access to RFC1918 LAN prefixes")
-	blockLANDNS := flags.Bool("block-lan-dns", true, "block direct TCP/UDP 53 and 853 to LAN addresses")
-	allowDHCP := flags.Bool("allow-dhcp", true, "allow DHCPv4 client traffic")
-	allowAWDL := flags.Bool("allow-awdl", false, "allow AirDrop / AWDL (awdl0, llw0)")
-	logDenied := flags.Bool("log-denied", true, "log denied egress packets to pflog0")
-	output := flags.String("output", "", "write generated JSON to path")
-	force := flags.Bool("force", false, "overwrite existing output file")
-	var tunCIDRs, lans []string
-	flags.Func("tun-cidr", "IPv4 CIDR used to auto-detect proxy utun (repeatable)", func(v string) error {
-		for item := range strings.SplitSeq(v, ",") {
-			if trimmed := strings.TrimSpace(item); trimmed != "" {
-				tunCIDRs = append(tunCIDRs, trimmed)
-			}
-		}
-		return nil
-	})
-	flags.Func("lan", "allowed LAN IPv4 prefix (repeatable)", func(v string) error {
-		for item := range strings.SplitSeq(v, ",") {
-			if trimmed := strings.TrimSpace(item); trimmed != "" {
-				lans = append(lans, trimmed)
-			}
-		}
-		return nil
-	})
-	if err := flags.Parse(args); err != nil {
-		return nil, usageError("%v", err)
-	}
-	if flags.NArg() != 0 {
-		return nil, usageError("unexpected arguments")
-	}
-	if err := options.resolveFormat(flags); err != nil {
-		return nil, err
-	}
-
-	if *proxyConfig == "" {
-		*proxyConfig = detectDefaultMihomoConfig()
-	}
-	if len(tunCIDRs) == 0 && *tunDevice == "" {
-		if *proxyConfig != "" {
-			if extracted, err := policy.ExtractMihomoNodes(*proxyConfig); err == nil && len(extracted.TUNMatchCIDRs) > 0 {
-				tunCIDRs = extracted.TUNMatchCIDRs
-			}
-		}
-		if len(tunCIDRs) == 0 {
-			tunCIDRs = policy.DefaultMacOSTUNMatchCIDRs()
-		}
-	}
-	if len(lans) == 0 && *allowLAN {
-		lans = policy.DefaultMacOSLAN()
-	}
-
-	doc := policy.MacOSConfig{
-		Schema:      1,
-		Platform:    "macos",
-		Policy:      *policyPath,
-		Anchor:      *anchor,
-		TUN:         policy.MacOSTUNConfig{Device: *tunDevice, MatchCIDRs: tunCIDRs},
-		AllowLAN:    policy.BoolPtr(*allowLAN),
-		LAN:         lans,
-		BlockLANDNS: policy.BoolPtr(*blockLANDNS),
-		AllowDHCP:   policy.BoolPtr(*allowDHCP),
-		AllowAWDL:   *allowAWDL,
-		PublicIPv6:  false,
-		LogDenied:   policy.BoolPtr(*logDenied),
-		ProxyConfig: *proxyConfig,
-	}
-	cfgTarget := fallbackPath(*output, policy.DefaultConfigPath)
-	geoipPath := detectDefaultGeoIPPath()
-	var nextSteps []string
-	var policyCmd strings.Builder
-	policyCmd.WriteString("clatch init policy")
-	if geoipPath != "" {
-		fmt.Fprintf(&policyCmd, " --geoip %q --geoip-code CN", geoipPath)
-	}
-	if *proxyConfig != "" {
-		fmt.Fprintf(&policyCmd, " --from-mihomo %q --resolve --dns 223.5.5.5", *proxyConfig)
-	}
-	fmt.Fprintf(&policyCmd, " --output %s", *policyPath)
-	nextSteps = append(nextSteps, policyCmd.String())
-	nextSteps = append(nextSteps,
-		fmt.Sprintf("clatch config check --config %s", cfgTarget),
-		fmt.Sprintf("clatch pf render %s", cfgTarget),
-		fmt.Sprintf("clatch install plan --config %s", cfgTarget),
-		fmt.Sprintf("sudo clatch install apply --config %s --trial 600", cfgTarget),
-	)
-	return writeInitOutput("macos", doc, *output, *force, options.json, nextSteps)
-}
-
-func writeInitOutput(schemaName string, doc any, output string, force, asJSON bool, nextSteps []string) (any, error) {
-	pretty, err := json.MarshalIndent(doc, "", "  ")
+	jsonMode, err := fmtOpts.resolve()
 	if err != nil {
-		return nil, err
+		return inspection{}, err
 	}
-	pretty = append(pretty, '\n')
-	if output == "" {
-		return inspection{
-			value: doc,
-			text:  string(pretty),
-		}, nil
-	}
-	if err := system.WriteAtomicExclusive(output, pretty, 0600, force); err != nil {
-		return nil, err
-	}
-	payload := map[string]any{
-		"written":    true,
-		"path":       output,
-		"schema":     schemaName,
-		"next_steps": nextSteps,
-	}
-	var out strings.Builder
-	fmt.Fprintf(&out, "Wrote %s template to %s\n", schemaName, output)
-	for i, step := range nextSteps {
-		if i == 0 {
-			fmt.Fprintf(&out, "Next step      %s\n", step)
-		} else {
-			fmt.Fprintf(&out, "               %s\n", step)
+	var exitAddrs []netip.Addr
+	for _, raw := range exits {
+		a, parseErr := netip.ParseAddr(raw)
+		if parseErr != nil {
+			return inspection{}, usageError(fmt.Sprintf("invalid --expected-exit IP %q", raw))
 		}
+		exitAddrs = append(exitAddrs, a)
 	}
-	res := inspection{value: payload}
-	if !asJSON {
-		res.text = out.String()
+	doc := health.Defaults{
+		DNS: dns, DirectURL: directURL, ProxyURL: proxyURL, ExpectedExits: exitAddrs,
+		Conntrack: conntrack, EmptyAAAA: emptyAAAA,
 	}
-	return res, nil
+	if err := writeInitFile(output, doc, force); err != nil {
+		return inspection{jsonMode: jsonMode}, err
+	}
+	return initDone(jsonMode, "health", output, []string{"clatch health"})
 }
 
-func fallbackPath(path, def string) string {
-	if path != "" {
-		return path
+func runInitRouted(args []string) (inspection, error) {
+	var fmtOpts formatOptions
+	var output, policyPath, proxyDev string
+	var lanDevs, lanCIDRs, uplinkSpecs, unmanaged []string
+	var force bool
+	fs := newFlagSet("init routed")
+	fmtOpts.bind(fs)
+	fs.StringVar(&output, "output", policy.DefaultConfigPath, "output path")
+	fs.BoolVar(&force, "force", false, "overwrite")
+	addCSVFlag(fs, "lan-device", "LAN bridge/device(s)", &lanDevs)
+	addCSVFlag(fs, "lan", "LAN CIDR(s)", &lanCIDRs)
+	addCSVFlag(fs, "uplink", "uplink network:device", &uplinkSpecs)
+	addCSVFlag(fs, "unmanaged-egress", "unmanaged egress device(s)", &unmanaged)
+	fs.StringVar(&policyPath, "policy", "/etc/clatch/policy.json", "policy.json path")
+	fs.StringVar(&proxyDev, "proxy-device", "", "optional proxy TUN device")
+	fArgs, pos := splitMixedFlags(args, map[string]bool{
+		"--format": true, "--output": true, "--lan-device": true, "--lan": true,
+		"--uplink": true, "--unmanaged-egress": true, "--policy": true, "--proxy-device": true,
+	})
+	if err := fs.Parse(fArgs); err != nil || len(pos) > 0 {
+		if err != nil {
+			return inspection{}, usageError(err.Error())
+		}
+		return inspection{}, usageError("init routed takes no positional arguments")
 	}
-	return def
+	jsonMode, err := fmtOpts.resolve()
+	if err != nil {
+		return inspection{}, err
+	}
+	if len(lanDevs) == 0 {
+		lanDevs = []string{"br-lan"}
+	}
+	if len(lanCIDRs) == 0 {
+		lanCIDRs = []string{"192.168.1.0/24"}
+	}
+	if len(uplinkSpecs) == 0 {
+		uplinkSpecs = []string{"wan:eth1"}
+	}
+	uplinks := make([]policy.Uplink, 0, len(uplinkSpecs))
+	for _, spec := range uplinkSpecs {
+		netName, dev, ok := strings.Cut(spec, ":")
+		if !ok || netName == "" || dev == "" {
+			return inspection{}, usageError(fmt.Sprintf("invalid --uplink %q (expected network:device)", spec))
+		}
+		uplinks = append(uplinks, policy.Uplink{Network: netName, Device: dev})
+	}
+	cfg := policy.RoutedConfig{
+		Schema: 1, LANDevices: lanDevs, LAN: lanCIDRs, Uplinks: uplinks,
+		Policy: policyPath, ProxyDevice: proxyDev, UnmanagedEgressDevices: unmanaged,
+	}
+	if err := writeInitFile(output, cfg, force); err != nil {
+		return inspection{jsonMode: jsonMode}, err
+	}
+	return initDone(jsonMode, "routed", output, []string{"clatch config check --config " + output, "clatch install plan --config " + output})
+}
+
+func runInitMacOS(args []string) (inspection, error) {
+	var fmtOpts formatOptions
+	var output, policyPath, anchor, tunDevice, proxyCfg string
+	var lan, tunCIDRs []string
+	var force, allowAWDL bool
+	fs := newFlagSet("init macos")
+	fmtOpts.bind(fs)
+	fs.StringVar(&output, "output", policy.DefaultConfigPath, "output path")
+	fs.BoolVar(&force, "force", false, "overwrite")
+	fs.StringVar(&policyPath, "policy", "/etc/clatch/policy.json", "policy.json path")
+	fs.StringVar(&anchor, "anchor", policy.DefaultMacOSAnchor, "PF anchor name")
+	fs.StringVar(&tunDevice, "tun-device", "", "pinned utun device")
+	addCSVFlag(fs, "tun-cidr", "TUN match CIDR(s)", &tunCIDRs)
+	addCSVFlag(fs, "lan", "LAN CIDR(s)", &lan)
+	fs.StringVar(&proxyCfg, "proxy-config", "", "Mihomo YAML path")
+	fs.BoolVar(&allowAWDL, "allow-awdl", false, "allow AirDrop/AWDL")
+	fArgs, pos := splitMixedFlags(args, map[string]bool{
+		"--format": true, "--output": true, "--policy": true, "--anchor": true,
+		"--tun-device": true, "--tun-cidr": true, "--lan": true, "--proxy-config": true,
+	})
+	if err := fs.Parse(fArgs); err != nil || len(pos) > 0 {
+		if err != nil {
+			return inspection{}, usageError(err.Error())
+		}
+		return inspection{}, usageError("init macos takes no positional arguments")
+	}
+	jsonMode, err := fmtOpts.resolve()
+	if err != nil {
+		return inspection{}, err
+	}
+	if proxyCfg == "" {
+		proxyCfg = detectDefaultMihomoConfig()
+	}
+	if tunDevice == "" && len(tunCIDRs) == 0 {
+		tunCIDRs = policy.DefaultMacOSTUNMatchCIDRs()
+	}
+	if len(lan) == 0 {
+		lan = policy.DefaultMacOSLAN()
+	}
+	cfg := policy.MacOSConfig{
+		Schema: 1, Platform: "macos", Policy: policyPath, Anchor: anchor,
+		TUN: policy.MacOSTUNConfig{Device: tunDevice, MatchCIDRs: tunCIDRs},
+		AllowLAN: policy.BoolPtr(true), LAN: lan, BlockLANDNS: policy.BoolPtr(true),
+		AllowDHCP: policy.BoolPtr(true), AllowAWDL: allowAWDL, LogDenied: policy.BoolPtr(true),
+		ProxyConfig: proxyCfg,
+	}
+	if err := writeInitFile(output, cfg, force); err != nil {
+		return inspection{jsonMode: jsonMode}, err
+	}
+	return initDone(jsonMode, "macos", output, []string{"clatch doctor --config " + output, "clatch install plan --config " + output})
+}
+
+func initDone(jsonMode bool, kind, path string, next []string) (inspection, error) {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Wrote %s template to %s\n", kind, path)
+	writeNextSteps(&b, next)
+	return inspection{
+		jsonMode: jsonMode,
+		value:    map[string]any{"ok": true, "kind": kind, "output": path, "next_steps": next},
+		text:     b.String(),
+	}, nil
 }

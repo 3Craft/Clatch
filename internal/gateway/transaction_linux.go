@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"time"
 
 	"clatch-gateway/internal/firewall"
@@ -380,11 +381,29 @@ func verifyDNSAt(service, address string, names []string) error {
 	if err != nil {
 		return err
 	}
+	type probeJob struct {
+		name    string
+		network string
+	}
+	jobs := make([]probeJob, 0, len(names)*2)
 	for _, name := range names {
-		for _, network := range []string{"udp4", "tcp4"} {
-			if _, err := health.DNS(context.Background(), server, network, name, dnsmessage.TypeA, false); err != nil {
-				return fmt.Errorf("proxy DNS is not ready for %s over %s: %w", name, network, err)
+		jobs = append(jobs, probeJob{name, "udp4"}, probeJob{name, "tcp4"})
+	}
+	errs := make([]error, len(jobs))
+	var wg sync.WaitGroup
+	wg.Add(len(jobs))
+	for i, job := range jobs {
+		go func(idx int, j probeJob) {
+			defer wg.Done()
+			if _, err := health.DNS(context.Background(), server, j.network, j.name, dnsmessage.TypeA, false); err != nil {
+				errs[idx] = fmt.Errorf("proxy DNS is not ready for %s over %s: %w", j.name, j.network, err)
 			}
+		}(i, job)
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return err
 		}
 	}
 	return nil

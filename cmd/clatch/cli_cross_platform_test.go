@@ -168,11 +168,11 @@ func TestCrossPlatformOfflineVerifier(t *testing.T) {
 	// 4. On non-Linux (e.g. macOS), Linux-only runtime commands give a friendly UNSUPPORTED_PLATFORM error.
 	if runtime.GOOS != "linux" {
 		for _, args := range [][]string{
-			{"status", "--json"},
-			{"guard", "verify", "--json"},
+			{"status", "--config", cfgPath, "--json"},
+			{"guard", "verify", "--config", cfgPath, "--json"},
 			{"install", "plan", profilePath, "--json"},
-			{"uninstall", "--json"},
-			{"stats", "--json"},
+			{"uninstall", "--config", cfgPath, "--json"},
+			{"stats", "--config", cfgPath, "--json"},
 			{"explain", "1.1.1.1", "--config", cfgPath, "--live", "--json"},
 			{"reload", "--config", owrtPath, "--json"},
 			{"whitelist", "add", "203.0.113.7", "--config", owrtPath, "--apply", "--json"},
@@ -191,7 +191,7 @@ func TestCrossPlatformOfflineVerifier(t *testing.T) {
 		// Human mode also prints a clear hint on stderr.
 		stdout.Reset()
 		stderr.Reset()
-		code := execute([]string{"guard", "verify"}, &stdout, &stderr)
+		code := execute([]string{"guard", "verify", "--config", cfgPath}, &stdout, &stderr)
 		if code != 1 || !strings.Contains(stderr.String(), "requires Linux") || !strings.Contains(stderr.String(), "Available offline") {
 			t.Fatalf("expected friendly Linux-only message on %s: code=%d stderr=%q", runtime.GOOS, code, stderr.String())
 		}

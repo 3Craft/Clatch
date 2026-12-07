@@ -3,7 +3,6 @@ package macos
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,7 +27,6 @@ func stageAndWritePFFiles(cfg policy.MacOSConfig, tuns []string, writeMain bool,
 	if err := os.WriteFile(stagedTable, []byte(tableContent), 0644); err != nil {
 		return fmt.Errorf("write staged PF table: %w", err)
 	}
-
 	stagedAnchorContent, err := firewall.RenderMacOSPF(cfg, tuns, stagedTable)
 	if err != nil {
 		return err
@@ -40,11 +38,9 @@ func stageAndWritePFFiles(cfg policy.MacOSConfig, tuns []string, writeMain bool,
 	if err := checkSyntax(stagedAnchor); err != nil {
 		return fmt.Errorf("anchor syntax check failed: %w", err)
 	}
-
 	if writeMain {
-		stagedMainContent := firewall.RenderMacOSMainPF(cfg.Anchor, stagedAnchor)
 		stagedMain := filepath.Join(stageDir, "main.conf")
-		if err := os.WriteFile(stagedMain, []byte(stagedMainContent), 0644); err != nil {
+		if err := os.WriteFile(stagedMain, []byte(firewall.RenderMacOSMainPF(cfg.Anchor, stagedAnchor)), 0644); err != nil {
 			return fmt.Errorf("write staged main PF wrapper: %w", err)
 		}
 		if err := checkSyntax(stagedMain); err != nil {
@@ -56,8 +52,8 @@ func stageAndWritePFFiles(cfg policy.MacOSConfig, tuns []string, writeMain bool,
 	if err != nil {
 		return err
 	}
-	for _, path := range []string{cfg.TableFile, cfg.AnchorFile} {
-		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+	for _, p := range []string{cfg.TableFile, cfg.AnchorFile} {
+		if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
 			return err
 		}
 	}
@@ -71,8 +67,7 @@ func stageAndWritePFFiles(cfg policy.MacOSConfig, tuns []string, writeMain bool,
 		if err := os.MkdirAll(filepath.Dir(cfg.MainPF), 0755); err != nil {
 			return err
 		}
-		mainContent := firewall.RenderMacOSMainPF(cfg.Anchor, cfg.AnchorFile)
-		if err := system.WriteAtomic(cfg.MainPF, []byte(mainContent), 0644); err != nil {
+		if err := system.WriteAtomic(cfg.MainPF, []byte(firewall.RenderMacOSMainPF(cfg.Anchor, cfg.AnchorFile)), 0644); err != nil {
 			return fmt.Errorf("write main PF wrapper %s: %w", cfg.MainPF, err)
 		}
 	}
@@ -98,10 +93,7 @@ func readPendingInstall(stateDir string) (PendingInstall, bool) {
 		return PendingInstall{}, false
 	}
 	var p PendingInstall
-	if err := json.Unmarshal(data, &p); err != nil {
-		return PendingInstall{}, false
-	}
-	return p, true
+	return p, json.Unmarshal(data, &p) == nil
 }
 
 func readTrimmedFile(path string) string {
@@ -110,16 +102,4 @@ func readTrimmedFile(path string) string {
 		return ""
 	}
 	return strings.TrimSpace(string(data))
-}
-
-func emitWatchEvent(out io.Writer, ev WatchEvent, asJSON bool) {
-	if out == nil {
-		return
-	}
-	if asJSON {
-		_ = json.NewEncoder(out).Encode(ev)
-		return
-	}
-	fmt.Fprintf(out, "[%s] %-14s anchor=%s tun=%s networks=%d %s\n",
-		ev.Timestamp, ev.Action, ev.Anchor, strings.Join(ev.TUNDevices, ","), ev.DirectNetworks, ev.Detail)
 }
