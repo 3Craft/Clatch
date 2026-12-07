@@ -3,10 +3,11 @@ package policy
 import (
 	"crypto/sha256"
 	"encoding/binary"
-	"encoding/json"
+	"encoding/hex"
 	"fmt"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -23,7 +24,7 @@ func Parse(values []string) ([]netip.Prefix, error) {
 		}
 		prefixes = append(prefixes, prefix)
 	}
-	return NormalizePrefixes(prefixes)
+	return finalizePrefixes(prefixes)
 }
 
 // NormalizePrefixes validates, sorts, and collapses parsed prefixes into canonical form,
@@ -36,7 +37,11 @@ func NormalizePrefixes(prefixes []netip.Prefix) ([]netip.Prefix, error) {
 		}
 		cloned = append(cloned, prefix)
 	}
-	result := collapse(cloned)
+	return finalizePrefixes(cloned)
+}
+
+func finalizePrefixes(prefixes []netip.Prefix) ([]netip.Prefix, error) {
+	result := collapse(prefixes)
 	if len(result) > MaxSourcePrefixes {
 		return nil, fmt.Errorf("too many CIDRs: %d", len(result))
 	}
@@ -55,6 +60,10 @@ func comparePrefix(a, b netip.Prefix) int {
 
 func collapse(prefixes []netip.Prefix) []netip.Prefix {
 	slices.SortFunc(prefixes, comparePrefix)
+	return collapseSorted(prefixes)
+}
+
+func collapseSorted(prefixes []netip.Prefix) []netip.Prefix {
 	stack := prefixes[:0]
 	for _, prefix := range prefixes {
 		covered := false
@@ -82,34 +91,98 @@ func collapse(prefixes []netip.Prefix) []netip.Prefix {
 }
 
 func Strings(prefixes []netip.Prefix) []string {
-	values := make([]string, 0, len(prefixes))
-	for _, prefix := range prefixes {
-		values = append(values, prefixString(prefix))
+	values := make([]string, len(prefixes))
+	for i, prefix := range prefixes {
+		values[i] = prefixString(prefix)
 	}
 	return values
 }
 
-func prefixString(prefix netip.Prefix) string {
+func appendPrefixString(dst []byte, prefix netip.Prefix) []byte {
 	// Python ipaddress represents IPv4-mapped IPv6 as hexadecimal hextets.
 	if prefix.Addr().Is4In6() {
 		addr := prefix.Addr().As16()
-		high := binary.BigEndian.Uint16(addr[12:14])
-		low := binary.BigEndian.Uint16(addr[14:])
-		return fmt.Sprintf("::ffff:%x:%x/%d", high, low, prefix.Bits())
+		dst = append(dst, "::ffff:"...)
+		dst = strconv.AppendUint(dst, uint64(binary.BigEndian.Uint16(addr[12:14])), 16)
+		dst = append(dst, ':')
+		dst = strconv.AppendUint(dst, uint64(binary.BigEndian.Uint16(addr[14:])), 16)
+		dst = append(dst, '/')
+		return strconv.AppendInt(dst, int64(prefix.Bits()), 10)
+	}
+	return prefix.AppendTo(dst)
+}
+
+func prefixString(prefix netip.Prefix) string {
+	if prefix.Addr().Is4In6() {
+		var buf [48]byte
+		return string(appendPrefixString(buf[:0], prefix))
 	}
 	return prefix.String()
 }
 
+// Digest computes the SHA-256 hex digest of the JSON-encoded canonical prefix array
+// without allocating intermediate string slices or JSON buffers.
 func Digest(prefixes []netip.Prefix) string {
-	data, _ := json.Marshal(Strings(prefixes))
-	return fmt.Sprintf("%x", sha256.Sum256(data))
+	h := sha256.New()
+	var buf [4096]byte
+	n := 0
+	flush := func() {
+		if n > 0 {
+			_, _ = h.Write(buf[:n])
+			n = 0
+		}
+	}
+	buf[0] = '['
+	n = 1
+	var tmp [64]byte
+	for i, prefix := range prefixes {
+		item := appendPrefixString(tmp[:0], prefix)
+		need := len(item) + 3 // optional ',' + '"' + item + '"'
+		if n+need >= len(buf) {
+			flush()
+		}
+		if i > 0 {
+			buf[n] = ','
+			n++
+		}
+		buf[n] = '"'
+		n++
+		n += copy(buf[n:], item)
+		buf[n] = '"'
+		n++
+	}
+	if n >= len(buf) {
+		flush()
+	}
+	buf[n] = ']'
+	n++
+	flush()
+	var sum [sha256.Size]byte
+	h.Sum(sum[:0])
+	return hex.EncodeToString(sum[:])
 }
 
-// CoveringPrefix returns the first prefix in prefixes that covers target.
+// CoveringPrefix returns the prefix in a canonical (sorted, non-overlapping) slice
+// that covers target in O(log N) time.
 func CoveringPrefix(prefixes []netip.Prefix, target netip.Prefix) (netip.Prefix, bool) {
-	for _, prefix := range prefixes {
-		if prefix.Bits() <= target.Bits() && prefix.Contains(target.Addr()) {
-			return prefix, true
+	if len(prefixes) == 0 {
+		return netip.Prefix{}, false
+	}
+	addr := target.Addr()
+	// Find first index i where prefixes[i].Addr() > addr.
+	lo, hi := 0, len(prefixes)
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if prefixes[mid].Addr().Compare(addr) <= 0 {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if lo > 0 {
+		p := prefixes[lo-1]
+		if p.Bits() <= target.Bits() && p.Contains(addr) {
+			return p, true
 		}
 	}
 	return netip.Prefix{}, false
@@ -147,15 +220,27 @@ func Intersect(a, b []netip.Prefix) []netip.Prefix {
 			b = b[1:]
 		}
 	}
-	return collapse(prefixes)
+	return collapseSorted(prefixes)
 }
 
 func Elements(prefixes []netip.Prefix, bits int) string {
-	var values []string
-	for _, prefix := range prefixes {
-		if prefix.Addr().BitLen() == bits {
-			values = append(values, prefixString(prefix))
-		}
+	var b strings.Builder
+	if bits == 32 {
+		b.Grow(len(prefixes) * 18)
+	} else {
+		b.Grow(len(prefixes) * 24)
 	}
-	return strings.Join(values, ", ")
+	var tmp [64]byte
+	first := true
+	for _, prefix := range prefixes {
+		if prefix.Addr().BitLen() != bits {
+			continue
+		}
+		if !first {
+			b.WriteString(", ")
+		}
+		first = false
+		b.Write(appendPrefixString(tmp[:0], prefix))
+	}
+	return b.String()
 }

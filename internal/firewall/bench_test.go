@@ -100,3 +100,25 @@ func BenchmarkRenderGuard_18k(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkFingerprintTableJSON_18k(b *testing.B) {
+	prefixes := makeFirewallBenchPrefixes(18000)
+	var sb strings.Builder
+	sb.WriteString(`{"nftables":[{"metainfo":{"version":"1.0.9"}},{"table":{"family":"inet","name":"clatch_guard","handle":1}},{"set":{"family":"inet","name":"direct4","table":"clatch_guard","type":"ipv4_addr","handle":2,"elem":[`)
+	for i, p := range prefixes {
+		if i > 0 {
+			sb.WriteByte(',')
+		}
+		fmt.Fprintf(&sb, `{"prefix":{"addr":%q,"len":%d}}`, p.Addr().String(), p.Bits())
+	}
+	sb.WriteString(`]}}]}`)
+	data := []byte(sb.String())
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		fp, err := FingerprintTableJSON(data)
+		if err != nil || len(fp) != 64 {
+			b.Fatalf("fp=%q err=%v", fp, err)
+		}
+	}
+}

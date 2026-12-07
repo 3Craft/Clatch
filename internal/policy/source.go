@@ -3,10 +3,12 @@ package policy
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/netip"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -54,7 +56,8 @@ func (c Config) CheckSource(approved Approved) error {
 	if err != nil {
 		return err
 	}
-	if !reflect.DeepEqual(current, expected) || !reflect.DeepEqual(current.Networks, Strings(approved.Prefixes)) {
+	if current.Schema != expected.Schema || !slices.Equal(current.Prefixes, expected.Prefixes) ||
+		!slices.Equal(current.Prefixes, approved.Prefixes) || !reflect.DeepEqual(current.Metadata, expected.Metadata) {
 		return fmt.Errorf("standalone source differs from the approved snapshot")
 	}
 	return nil
@@ -69,6 +72,44 @@ func ReadSource(path string) (Source, error) {
 		return Source{}, err
 	}
 	return current, nil
+}
+
+func decodeSourceBytes(data []byte) (Source, error) {
+	var current Source
+	if err := DecodeStrictJSON(data, &current, true); err != nil {
+		return Source{}, err
+	}
+	if err := current.normalize(); err != nil {
+		return Source{}, err
+	}
+	return current, nil
+}
+
+func sha256ASCIIEscaped(encoded []byte) string {
+	hasNonASCII := false
+	for _, b := range encoded {
+		if b >= 127 {
+			hasNonASCII = true
+			break
+		}
+	}
+	if !hasNonASCII {
+		sum := sha256.Sum256(encoded)
+		return hex.EncodeToString(sum[:])
+	}
+	var ascii strings.Builder
+	ascii.Grow(len(encoded) + 32)
+	for _, r := range string(encoded) {
+		if r >= 127 {
+			for _, code := range utf16.Encode([]rune{r}) {
+				fmt.Fprintf(&ascii, "\\u%04x", code)
+			}
+		} else {
+			ascii.WriteRune(r)
+		}
+	}
+	sum := sha256.Sum256([]byte(ascii.String()))
+	return hex.EncodeToString(sum[:])
 }
 
 func (c Config) ApprovalFor(source Source) (Approved, error) {
@@ -92,20 +133,9 @@ func (c Config) ApprovalFor(source Source) (Approved, error) {
 			return Approved{}, err
 		}
 	}
-	var ascii strings.Builder
-	for _, r := range string(encoded) {
-		if r >= 127 {
-			for _, code := range utf16.Encode([]rune{r}) {
-				fmt.Fprintf(&ascii, "\\u%04x", code)
-			}
-		} else {
-			ascii.WriteRune(r)
-		}
-	}
-	digest := sha256.Sum256([]byte(ascii.String()))
 	return c.ValidateApproved(Approved{
 		Schema: 2, Created: time.Now().Format(time.RFC3339Nano), Networks: source.Networks,
 		NetworkSHA256: Digest(prefixes), ProxyKind: c.Proxy.Kind, ProxyMode: c.Proxy.Mode,
-		SourcePolicy: encoded, SourceSHA256: fmt.Sprintf("%x", digest),
+		SourcePolicy: encoded, SourceSHA256: sha256ASCIIEscaped(encoded),
 	})
 }

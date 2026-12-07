@@ -137,7 +137,7 @@ func (g *Gate) switchNative(candidate native.Snapshot) error {
 	if err != nil {
 		return err
 	}
-	active, err := guard.Dump(g.Config.Pins)
+	active, err := guard.ReadSettings(g.Config.Pins)
 	if err != nil {
 		return err
 	}

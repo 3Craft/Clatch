@@ -9,12 +9,20 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
 )
 
 const dnsTimeout = 4 * time.Second
+
+var udpDNSBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 4096)
+		return &b
+	},
+}
 
 func DNS(ctx context.Context, server netip.AddrPort, transport, domain string, kind dnsmessage.Type, empty bool) (int, error) {
 	name, err := dnsmessage.NewName(strings.TrimSuffix(domain, ".") + ".")
@@ -45,33 +53,37 @@ func DNS(ctx context.Context, server netip.AddrPort, transport, domain string, k
 	if err := conn.SetDeadline(deadline); err != nil {
 		return 0, err
 	}
-	payload, err := exchangeDNS(conn, transport, request)
+	if transport == "tcp4" {
+		payload, err := exchangeTCPDNS(conn, request)
+		if err != nil {
+			return 0, err
+		}
+		return validateReply(payload, query, empty)
+	}
+	if _, err := conn.Write(request); err != nil {
+		return 0, err
+	}
+	bufPtr := udpDNSBufPool.Get().(*[]byte)
+	defer udpDNSBufPool.Put(bufPtr)
+	n, err := conn.Read(*bufPtr)
 	if err != nil {
 		return 0, err
 	}
-	return validateReply(payload, query, empty)
+	return validateReply((*bufPtr)[:n], query, empty)
 }
 
-func exchangeDNS(conn net.Conn, transport string, request []byte) ([]byte, error) {
+func exchangeTCPDNS(conn net.Conn, request []byte) ([]byte, error) {
 	var length [2]byte
-	if transport == "tcp4" {
-		binary.BigEndian.PutUint16(length[:], uint16(len(request)))
-		request = append(length[:], request...)
-	}
-	if _, err := conn.Write(request); err != nil {
+	binary.BigEndian.PutUint16(length[:], uint16(len(request)))
+	if _, err := conn.Write(append(length[:], request...)); err != nil {
 		return nil, err
 	}
-	if transport == "tcp4" {
-		if _, err := io.ReadFull(conn, length[:]); err != nil {
-			return nil, err
-		}
-		payload := make([]byte, binary.BigEndian.Uint16(length[:]))
-		_, err := io.ReadFull(conn, payload)
-		return payload, err
+	if _, err := io.ReadFull(conn, length[:]); err != nil {
+		return nil, err
 	}
-	payload := make([]byte, 65535)
-	n, err := conn.Read(payload)
-	return payload[:n], err
+	payload := make([]byte, binary.BigEndian.Uint16(length[:]))
+	_, err := io.ReadFull(conn, payload)
+	return payload, err
 }
 
 func validateReply(payload []byte, query dnsmessage.Message, empty bool) (int, error) {

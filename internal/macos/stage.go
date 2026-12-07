@@ -25,7 +25,7 @@ func stageAndWritePFFiles(cfg policy.MacOSConfig, tuns []string, writeMain bool,
 
 	tableContent := firewall.RenderPFTable(cfg.DirectPrefixes())
 	stagedTable := filepath.Join(stageDir, "table.conf")
-	if err := system.WriteAtomic(stagedTable, []byte(tableContent), 0644); err != nil {
+	if err := os.WriteFile(stagedTable, []byte(tableContent), 0644); err != nil {
 		return fmt.Errorf("write staged PF table: %w", err)
 	}
 
@@ -34,7 +34,7 @@ func stageAndWritePFFiles(cfg policy.MacOSConfig, tuns []string, writeMain bool,
 		return err
 	}
 	stagedAnchor := filepath.Join(stageDir, "anchor.conf")
-	if err := system.WriteAtomic(stagedAnchor, []byte(stagedAnchorContent), 0644); err != nil {
+	if err := os.WriteFile(stagedAnchor, []byte(stagedAnchorContent), 0644); err != nil {
 		return fmt.Errorf("write staged PF anchor: %w", err)
 	}
 	if err := checkSyntax(stagedAnchor); err != nil {
@@ -44,7 +44,7 @@ func stageAndWritePFFiles(cfg policy.MacOSConfig, tuns []string, writeMain bool,
 	if writeMain {
 		stagedMainContent := firewall.RenderMacOSMainPF(cfg.Anchor, stagedAnchor)
 		stagedMain := filepath.Join(stageDir, "main.conf")
-		if err := system.WriteAtomic(stagedMain, []byte(stagedMainContent), 0644); err != nil {
+		if err := os.WriteFile(stagedMain, []byte(stagedMainContent), 0644); err != nil {
 			return fmt.Errorf("write staged main PF wrapper: %w", err)
 		}
 		if err := checkSyntax(stagedMain); err != nil {

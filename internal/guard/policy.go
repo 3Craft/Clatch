@@ -33,15 +33,16 @@ type Key struct {
 	Address   [16]byte
 }
 
-// KeyFromPrefix encodes a canonical netip.Prefix into an eBPF LPM trie Key.
+// KeyFromPrefix encodes a canonical netip.Prefix into an eBPF LPM trie Key without heap allocations.
 func KeyFromPrefix(prefix netip.Prefix) Key {
-	family := uint32(6)
-	if prefix.Addr().Is4() {
-		family = 4
+	addr := prefix.Addr()
+	if addr.Is4() {
+		a4 := addr.As4()
+		key := Key{PrefixLen: uint32(32 + prefix.Bits()), Family: 4}
+		copy(key.Address[:4], a4[:])
+		return key
 	}
-	key := Key{PrefixLen: uint32(32 + prefix.Bits()), Family: family}
-	copy(key.Address[:], prefix.Addr().AsSlice())
-	return key
+	return Key{PrefixLen: uint32(32 + prefix.Bits()), Family: 6, Address: addr.As16()}
 }
 
 func (k Key) Prefix() (netip.Prefix, error) {
@@ -125,13 +126,44 @@ func ParsePolicy(input io.Reader) (Policy, error) {
 	return entries, entries.validate()
 }
 
+func (k Key) validateFast() (int, error) {
+	bits := int(k.PrefixLen) - 32
+	switch k.Family {
+	case 4:
+		if bits <= 0 || bits > 32 {
+			return 0, fmt.Errorf("invalid key prefix length %d", k.PrefixLen)
+		}
+		if [12]byte(k.Address[4:]) != [12]byte{} {
+			return 0, fmt.Errorf("IPv4 key has nonzero padding")
+		}
+		if bits < 32 {
+			v := uint32(k.Address[0])<<24 | uint32(k.Address[1])<<16 | uint32(k.Address[2])<<8 | uint32(k.Address[3])
+			if v&(uint32(1)<<(32-bits)-1) != 0 {
+				_, err := k.Prefix()
+				return 0, err
+			}
+		}
+		return bits, nil
+	case 6:
+		if bits <= 0 || bits > 128 {
+			return 0, fmt.Errorf("invalid key prefix length %d", k.PrefixLen)
+		}
+		if _, err := k.Prefix(); err != nil {
+			return 0, err
+		}
+		return bits, nil
+	default:
+		return 0, fmt.Errorf("unknown address family %d", k.Family)
+	}
+}
+
 func (p Policy) validate() error {
 	if len(p) < 1 || len(p) > maxEntries {
 		return fmt.Errorf("policy must have between 1 and %d entries", maxEntries)
 	}
 	var clients, destinations int
 	for key, flags := range p {
-		prefix, err := key.Prefix()
+		bits, err := key.validateFast()
 		if err != nil {
 			return err
 		}
@@ -139,21 +171,25 @@ func (p Policy) validate() error {
 			flags&(Direct|DiagnosticDestination) == 0 ||
 			flags&LAN != 0 && flags&Direct == 0 ||
 			flags&Local != 0 && flags&(Direct|LAN) != Direct|LAN {
+			prefix, _ := key.Prefix()
 			return fmt.Errorf("invalid policy flags %d for %s", flags, prefix)
 		}
 		switch flags & (DiagnosticClient | DiagnosticDestination) {
 		case 0:
 		case DiagnosticClient:
-			if key.Family != 4 || prefix.Bits() != 32 || flags != Direct|LAN|DiagnosticClient {
+			if key.Family != 4 || bits != 32 || flags != Direct|LAN|DiagnosticClient {
+				prefix, _ := key.Prefix()
 				return fmt.Errorf("invalid diagnostic client %s", prefix)
 			}
 			clients++
 		case DiagnosticDestination:
-			if key.Family != 4 || prefix.Bits() != 32 || flags&(LAN|Local) != 0 {
+			if key.Family != 4 || bits != 32 || flags&(LAN|Local) != 0 {
+				prefix, _ := key.Prefix()
 				return fmt.Errorf("invalid diagnostic destination %s", prefix)
 			}
 			destinations++
 		default:
+			prefix, _ := key.Prefix()
 			return fmt.Errorf("conflicting diagnostic roles for %s", prefix)
 		}
 	}

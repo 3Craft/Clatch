@@ -1,6 +1,8 @@
 package native
 
 import (
+	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"net/netip"
@@ -16,12 +18,29 @@ type interval struct {
 
 func prefixInterval(prefix netip.Prefix) interval {
 	first := prefix.Masked().Addr()
-	raw := first.AsSlice()
-	for bit := prefix.Bits(); bit < first.BitLen(); bit++ {
-		raw[bit/8] |= byte(1 << (7 - bit%8))
+	bits := prefix.Bits()
+	if first.Is4() {
+		a4 := first.As4()
+		if bits < 32 {
+			v := binary.BigEndian.Uint32(a4[:]) | (uint32(1)<<(32-bits) - 1)
+			binary.BigEndian.PutUint32(a4[:], v)
+		}
+		return interval{first, netip.AddrFrom4(a4)}
 	}
-	last, _ := netip.AddrFromSlice(raw)
-	return interval{first, last}
+	a16 := first.As16()
+	if bits < 128 {
+		hi := binary.BigEndian.Uint64(a16[:8])
+		lo := binary.BigEndian.Uint64(a16[8:])
+		if bits < 64 {
+			hi |= (uint64(1) << (64 - bits)) - 1
+			lo = ^uint64(0)
+		} else {
+			lo |= (uint64(1) << (128 - bits)) - 1
+		}
+		binary.BigEndian.PutUint64(a16[:8], hi)
+		binary.BigEndian.PutUint64(a16[8:], lo)
+	}
+	return interval{first, netip.AddrFrom16(a16)}
 }
 
 func coalesce(input []interval) []interval {
@@ -43,8 +62,12 @@ func coalesce(input []interval) []interval {
 }
 
 func decodeInterval(raw json.RawMessage, bits int) (interval, error) {
-	var endpoint string
-	if json.Unmarshal(raw, &endpoint) == nil {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) > 0 && trimmed[0] == '"' {
+		var endpoint string
+		if err := json.Unmarshal(trimmed, &endpoint); err != nil {
+			return interval{}, fmt.Errorf("invalid address in native nft set")
+		}
 		addr, err := netip.ParseAddr(endpoint)
 		if err != nil || addr.BitLen() != bits {
 			return interval{}, fmt.Errorf("invalid address in native nft set")
@@ -58,7 +81,7 @@ func decodeInterval(raw json.RawMessage, bits int) (interval, error) {
 			Length  int        `json:"len"`
 		} `json:"prefix"`
 	}
-	if err := json.Unmarshal(raw, &entry); err != nil {
+	if err := json.Unmarshal(trimmed, &entry); err != nil {
 		return interval{}, err
 	}
 	if entry.Prefix != nil && entry.Range == nil {
@@ -74,12 +97,77 @@ func decodeInterval(raw json.RawMessage, bits int) (interval, error) {
 	return interval{}, fmt.Errorf("invalid interval in native nft set")
 }
 
+// fastParseNFTElements parses a JSON array of nftables set elements without per-element
+// reflection unmarshaling, falling back to decodeInterval if an element has non-standard formatting.
+func fastParseNFTElements(raw []byte, bits int, dst []interval) ([]interval, error) {
+	b := bytes.TrimSpace(raw)
+	if len(b) == 0 || bytes.Equal(b, []byte("null")) {
+		return dst, nil
+	}
+	if b[0] != '[' || b[len(b)-1] != ']' {
+		return nil, fmt.Errorf("invalid elem array in native nft set")
+	}
+	b = b[1 : len(b)-1]
+	skipWS := func(s []byte) []byte {
+		for len(s) > 0 && (s[0] == ' ' || s[0] == '\t' || s[0] == '\n' || s[0] == '\r') {
+			s = s[1:]
+		}
+		return s
+	}
+	for {
+		b = skipWS(b)
+		if len(b) == 0 {
+			return dst, nil
+		}
+		if bytes.HasPrefix(b, []byte(`{"prefix":{"addr":"`)) {
+			rest := b[len(`{"prefix":{"addr":"`):]
+			endQ := bytes.IndexByte(rest, '"')
+			if endQ > 0 && bytes.HasPrefix(rest[endQ:], []byte(`","len":`)) {
+				addr, err := netip.ParseAddr(string(rest[:endQ]))
+				if err == nil && addr.BitLen() == bits {
+					numStart := rest[endQ+len(`","len":`):]
+					n, i := 0, 0
+					for i < len(numStart) && numStart[i] >= '0' && numStart[i] <= '9' {
+						n = n*10 + int(numStart[i]-'0')
+						i++
+					}
+					if i > 0 && bytes.HasPrefix(numStart[i:], []byte("}}")) {
+						prefix := netip.PrefixFrom(addr, n)
+						if prefix.IsValid() {
+							dst = append(dst, prefixInterval(prefix))
+							b = skipWS(numStart[i+2:])
+							if len(b) > 0 && b[0] == ',' {
+								b = b[1:]
+							}
+							continue
+						}
+					}
+				}
+			}
+		}
+		// Fallback: decode remaining array via encoding/json.
+		var elems []json.RawMessage
+		if err := json.Unmarshal(raw, &elems); err != nil {
+			return nil, err
+		}
+		dst = make([]interval, 0, len(elems))
+		for _, elem := range elems {
+			iv, err := decodeInterval(elem, bits)
+			if err != nil {
+				return nil, err
+			}
+			dst = append(dst, iv)
+		}
+		return dst, nil
+	}
+}
+
 func verifyCapturedNFTJSON(data []byte, approved policy.Approved, ipv4Set, ipv6Set string) error {
 	var result struct {
 		Objects []struct {
 			Set *struct {
-				Name     string            `json:"name"`
-				Elements []json.RawMessage `json:"elem"`
+				Name     string          `json:"name"`
+				Elements json.RawMessage `json:"elem"`
 			} `json:"set"`
 		} `json:"nftables"`
 	}
@@ -91,24 +179,23 @@ func verifyCapturedNFTJSON(data []byte, approved policy.Approved, ipv4Set, ipv6S
 		if bits == 128 {
 			name = ipv6Set
 		}
-		var want, got []interval
+		want := make([]interval, 0, len(approved.Prefixes))
 		found := false
 		for _, p := range approved.Prefixes {
 			if p.Addr().BitLen() == bits {
 				want = append(want, prefixInterval(p))
 			}
 		}
+		got := make([]interval, 0, len(want))
 		for _, obj := range result.Objects {
 			if obj.Set == nil || obj.Set.Name != name {
 				continue
 			}
 			found = true
-			for _, elem := range obj.Set.Elements {
-				range_, err := decodeInterval(elem, bits)
-				if err != nil {
-					return err
-				}
-				got = append(got, range_)
+			var err error
+			got, err = fastParseNFTElements(obj.Set.Elements, bits, got)
+			if err != nil {
+				return err
 			}
 		}
 		if !found || !slices.Equal(coalesce(want), coalesce(got)) {
