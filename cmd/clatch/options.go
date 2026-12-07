@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"clatch-gateway/internal/engine"
+	"clatch-gateway/internal/pause"
 	"clatch-gateway/internal/policy"
 )
 
@@ -236,6 +237,9 @@ func classifyError(err error, topic string) errorDetail {
 			Message: fmt.Sprintf("command %q requires %s (current host is %s/%s)", eup.Command, eup.Required, runtime.GOOS, runtime.GOARCH),
 			Hint:    fmt.Sprintf("Available offline on %s: config check, nft render, pf render, explain, init, schema, completion, doctor, upgrade, version, help.", runtime.GOOS),
 		}
+	}
+	if errors.Is(err, pause.ErrPaused) {
+		return errorDetail{Code: "GUARD_PAUSED", Message: msg, Hint: "Run `clatch resume` to re-enable guard protection."}
 	}
 	if errors.Is(err, os.ErrPermission) ||
 		strings.Contains(msg, "root privileges are required") ||

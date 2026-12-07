@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"clatch-gateway/internal/engine"
 	"clatch-gateway/internal/policy"
 )
 
@@ -105,6 +106,12 @@ func TestMacOSRootErrorsWrapPermission(t *testing.T) {
 	if _, err := Reload("/nonexistent.json"); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("Reload expected os.ErrPermission, got: %v", err)
 	}
+	if _, err := Pause("/nonexistent.json", engine.PauseOptions{}); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("Pause expected os.ErrPermission, got: %v", err)
+	}
+	if _, err := Resume("/nonexistent.json", engine.ResumeOptions{}); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("Resume expected os.ErrPermission, got: %v", err)
+	}
 	if _, err := Watch(context.Background(), WatchOptions{ConfigPath: "/nonexistent.json", Once: true}); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("Watch expected os.ErrPermission, got: %v", err)
 	}
@@ -152,5 +159,46 @@ func TestRunWatchdogLockedChecksNonceAtomically(t *testing.T) {
 	}
 	if !rolledBack {
 		t.Fatal("watchdog should roll back when pending nonce matches")
+	}
+}
+
+func TestUninstallPreviewIncludesLaunchDaemonWhenPresent(t *testing.T) {
+	dir := t.TempDir()
+	polPath := filepath.Join(dir, "policy.json")
+	cfgPath := filepath.Join(dir, "macos.json")
+	if err := os.WriteFile(polPath, []byte(`{"schema":1,"networks":["198.51.100.0/24"]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfgPath, []byte(`{"schema":1,"platform":"macos","policy":"`+polPath+`","anchor":"com.clatch.test"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	ldDir := t.TempDir()
+	prevDir := launchDaemonDir
+	launchDaemonDir = ldDir
+	defer func() { launchDaemonDir = prevDir }()
+
+	// Without plist -> no LaunchDaemon action.
+	rep, err := Uninstall(cfgPath, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, act := range rep.Actions {
+		if strings.Contains(act, "LaunchDaemon") {
+			t.Fatalf("unexpected LaunchDaemon action when plist absent: %v", rep.Actions)
+		}
+	}
+
+	// With plist -> LaunchDaemon unload/remove appears first.
+	plistPath := filepath.Join(ldDir, "com.clatch.test.plist")
+	if err := os.WriteFile(plistPath, []byte("<plist/>"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	rep, err = Uninstall(cfgPath, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Actions) == 0 || !strings.Contains(rep.Actions[0], plistPath) {
+		t.Fatalf("expected LaunchDaemon cleanup as first uninstall action, got: %v", rep.Actions)
 	}
 }

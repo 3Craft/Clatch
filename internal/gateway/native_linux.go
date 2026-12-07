@@ -14,6 +14,7 @@ import (
 	"clatch-gateway/internal/firewall"
 	"clatch-gateway/internal/guard"
 	"clatch-gateway/internal/native"
+	"clatch-gateway/internal/pause"
 	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/system"
 )
@@ -65,6 +66,13 @@ func nativeLifecycle(path, confdir, mode string, bind, hook, check bool) (map[st
 			port, err := native.ConfigureDNS(gate.Config, bind, true)
 			result = map[string]any{"checked": true, "dns_port": port}
 			return err
+		}
+		if hook {
+			locs := pause.LocationsFor(policy.ModeSingleArm, path, "")
+			if insp, pErr := pause.Inspect(locs, time.Now()); pErr == nil && insp.Active {
+				result = map[string]any{"paused": true, "expires_at": insp.State.ExpiresAt}
+				return nil
+			}
 		}
 		if !gate.Config.NativeTUN {
 			if bind {

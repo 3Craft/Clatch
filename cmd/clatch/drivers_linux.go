@@ -33,6 +33,7 @@ var initLinuxEngine = sync.OnceValue(func() *engine.Engine {
 		UninstallFn: func(opts engine.UninstallOptions) (engine.UninstallReport, error) {
 			res, err := deploy.Uninstall(deploy.UninstallOptions{
 				ConfigPath: opts.ConfigPath, KeepConfig: opts.KeepConfig, Apply: opts.Apply,
+				StopCaptureFn: capture.StopActiveSingleArm,
 			})
 			return engine.UninstallReport{
 				Mode: string(policy.ModeSingleArm), GuardMode: "tcx+nftables",
@@ -46,8 +47,17 @@ var initLinuxEngine = sync.OnceValue(func() *engine.Engine {
 			}
 			return nil
 		},
+		Capture: gateway.CaptureHooks{
+			Stop:    capture.StopActiveSingleArm,
+			Restore: capture.RestoreSingleArm,
+		},
 	})
-	reg.Register(gateway.RoutedDriver{})
+	reg.Register(gateway.RoutedDriver{
+		Capture: gateway.CaptureHooks{
+			Stop:    capture.StopActiveRouted,
+			Restore: capture.RestoreRouted,
+		},
+	})
 	return engine.New(reg)
 })
 
@@ -178,7 +188,21 @@ func runInstall(args []string) (inspection, error) {
 			if err != nil {
 				return inspection{jsonMode: jsonMode}, err
 			}
-			return inspection{jsonMode: jsonMode, value: res, text: fmt.Sprintf("OpenWrt netifd %s completed (%s)\n", sub, protoDir)}, nil
+			var b strings.Builder
+			if res.Applied {
+				fmt.Fprintf(&b, "OpenWrt netifd protocols installed (%s)\n", res.ProtoDir)
+			} else {
+				fmt.Fprintf(&b, "OpenWrt netifd install plan (dry run) [%s]\n", res.ProtoDir)
+			}
+			fmt.Fprintf(&b, "Config: %s\n", res.Config)
+			for _, f := range res.Files {
+				fmt.Fprintf(&b, "  - %s\n", f)
+			}
+			for _, w := range res.Warnings {
+				fmt.Fprintf(&b, "Warning: %s\n", w)
+			}
+			writeNextSteps(&b, res.NextSteps)
+			return inspection{jsonMode: jsonMode, value: res, text: b.String()}, nil
 		}
 	}
 

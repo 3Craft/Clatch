@@ -7,7 +7,9 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"time"
 
+	"clatch-gateway/internal/pause"
 	"clatch-gateway/internal/policy"
 )
 
@@ -95,7 +97,70 @@ func (e *Engine) Status(ctx context.Context, configPath string, explicit bool) (
 	if err != nil {
 		return StatusReport{}, err
 	}
+	if insp, pErr := pause.Inspect(pause.LocationsForConfig(cfg), time.Now()); pErr == nil && insp.Active {
+		return pausedStatusReport(cfg, d, insp), nil
+	} else if pErr == nil && insp.Expired {
+		rep, err := d.Status(ctx, cfg)
+		if err != nil {
+			return rep, err
+		}
+		rep.Issues = append(rep.Issues, fmt.Sprintf("pause lease expired at %s; run `%s` to restore guard", insp.State.ExpiresAt, ResumeCommandFor(cfg)))
+		rep.State = "degraded"
+		rep.Healthy = false
+		return rep, nil
+	}
 	return d.Status(ctx, cfg)
+}
+
+// ResumeCommandFor formats the operator command to resume guard enforcement for cfg.
+func ResumeCommandFor(cfg policy.LoadedConfig) string {
+	prefix := "clatch"
+	if cfg.Mode == policy.ModeMacOS {
+		prefix = "sudo clatch"
+	}
+	if cfg.Path != "" && cfg.Path != policy.DefaultConfigPath {
+		return fmt.Sprintf("%s resume --config %s", prefix, cfg.Path)
+	}
+	return prefix + " resume"
+}
+
+func pausedStatusReport(cfg policy.LoadedConfig, d Driver, insp pause.Inspection) StatusReport {
+	resumeCmd := ResumeCommandFor(cfg)
+	summary := fmt.Sprintf("Guard is paused until manual resume (%s / %s)", cfg.Mode, d.GuardMode())
+	if insp.State.ExpiresAt != "" {
+		summary = fmt.Sprintf("Guard is paused (remaining %s, until %s)", pause.FormatRemaining(insp.Remaining), insp.State.ExpiresAt)
+	}
+	if insp.State.Reason != "" {
+		summary += " — " + insp.State.Reason
+	}
+	warnings := []string{"Fail-closed egress protection is temporarily suspended while paused."}
+	if insp.State.Persist {
+		warnings = append(warnings, "Persistent pause is enabled (--persist); protection will stay paused across reboots until resumed or expired.")
+	}
+	details := map[string]any{
+		"pause": map[string]any{
+			"paused_at":       insp.State.PausedAt,
+			"expires_at":      insp.State.ExpiresAt,
+			"remaining":       pause.FormatRemaining(insp.Remaining),
+			"persist":         insp.State.Persist,
+			"reason":          insp.State.Reason,
+			"stop_capture":    insp.State.StopCapture,
+			"saved_capture":   insp.State.SavedCapture,
+			"watchdog_pid":    insp.State.WatchdogPID,
+			"pause_file_path": insp.Path,
+		},
+	}
+	return StatusReport{
+		State:     "paused",
+		Healthy:   false,
+		Mode:      string(cfg.Mode),
+		GuardMode: d.GuardMode(),
+		Config:    cfg.Path,
+		Summary:   summary,
+		Warnings:  warnings,
+		NextSteps: []string{resumeCmd},
+		Details:   details,
+	}
 }
 
 func unconfiguredNextSteps(mode policy.Mode) []string {
@@ -118,6 +183,25 @@ func (e *Engine) Verify(ctx context.Context, configPath string, explicit bool) (
 	if err != nil {
 		return VerifyReport{}, err
 	}
+	if insp, pErr := pause.Inspect(pause.LocationsForConfig(cfg), time.Now()); pErr == nil && insp.Active {
+		pErr := pause.ActiveError(insp)
+		return VerifyReport{
+			OK:        false,
+			Passed:    false,
+			Mode:      string(cfg.Mode),
+			GuardMode: d.GuardMode(),
+			Config:    cfg.Path,
+			Summary:   pErr.Error(),
+			Issues:    []string{fmt.Sprintf("%s; run `%s` to re-enable", pErr.Error(), ResumeCommandFor(cfg))},
+			Details: map[string]any{
+				"paused":     true,
+				"paused_at":  insp.State.PausedAt,
+				"expires_at": insp.State.ExpiresAt,
+				"persist":    insp.State.Persist,
+				"reason":     insp.State.Reason,
+			},
+		}, pErr
+	}
 	return d.Verify(ctx, cfg)
 }
 
@@ -134,11 +218,49 @@ func (e *Engine) Reload(ctx context.Context, configPath string, explicit bool) (
 	if err != nil {
 		return policy.ReloadResult{}, err
 	}
+	if insp, pErr := pause.Inspect(pause.LocationsForConfig(cfg), time.Now()); pErr == nil && insp.Active {
+		return policy.ReloadResult{}, fmt.Errorf("%w; run `%s` before reloading", pause.ActiveError(insp), ResumeCommandFor(cfg))
+	}
 	rd, ok := d.(ReloadDriver)
 	if !ok {
 		return policy.ReloadResult{}, fmt.Errorf("reload is not supported for %s mode", cfg.Mode)
 	}
 	return rd.Reload(ctx, cfg)
+}
+
+// Pause temporarily suspends guard enforcement across Linux, OpenWrt, or macOS.
+func (e *Engine) Pause(ctx context.Context, opts PauseOptions, explicit bool) (PauseReport, error) {
+	cfg, d, err := e.loadForCommand("pause", opts.ConfigPath, explicit)
+	if err != nil {
+		return PauseReport{}, err
+	}
+	pd, ok := d.(PauseDriver)
+	if !ok {
+		return PauseReport{}, fmt.Errorf("pause is not supported for %s mode", cfg.Mode)
+	}
+	if !opts.UntilResume && opts.Duration <= 0 {
+		opts.Duration = pause.DefaultDuration
+	}
+	opts.ConfigPath = cfg.Path
+	rep, err := pd.Pause(ctx, cfg, opts)
+	if err == nil && rep.ResumeCommand == "" {
+		rep.ResumeCommand = ResumeCommandFor(cfg)
+	}
+	return rep, err
+}
+
+// Resume restores guard enforcement after a pause (or verifies/re-arms guard idempotently).
+func (e *Engine) Resume(ctx context.Context, opts ResumeOptions, explicit bool) (ResumeReport, error) {
+	cfg, d, err := e.loadForCommand("resume", opts.ConfigPath, explicit)
+	if err != nil {
+		return ResumeReport{}, err
+	}
+	pd, ok := d.(PauseDriver)
+	if !ok {
+		return ResumeReport{}, fmt.Errorf("resume is not supported for %s mode", cfg.Mode)
+	}
+	opts.ConfigPath = cfg.Path
+	return pd.Resume(ctx, cfg, opts)
 }
 
 func (e *Engine) Uninstall(ctx context.Context, opts UninstallOptions, explicit bool) (UninstallReport, error) {

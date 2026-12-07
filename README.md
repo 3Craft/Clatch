@@ -110,7 +110,13 @@ clatch config check                 # Validate config.json and approved policy c
 clatch explain 1.1.1.1 --live       # Explain why an IP is allowed direct egress or blocked
 clatch stats                        # Show TCX allow/deny packet counters
 clatch health                       # Run UDP/TCP DNS and direct/proxied HTTPS probes
+clatch pause                        # Temporarily pause guard for 15m (auto-resumes; resets on reboot)
+clatch pause --for 1h --reason "debug"
+clatch pause --until-resume --persist --stop-capture
+clatch resume                       # Restore guard enforcement (and any paused capture) immediately
 ```
+
+`clatch pause` works uniformly across Linux systemd gateways, OpenWrt routed routers, and macOS hosts without breaking `systemd` dependencies, UCI `netifd` protocols, or `launchd` watch loops. By default it pauses only the egress guard for 15 minutes (stored in ephemeral runtime state so a reboot returns to fail-closed). Pass `--for <duration>` to adjust the auto-resume timer, `--until-resume` to pause indefinitely, `--persist` to keep the pause across reboots, and `--stop-capture` to also stop Clatch-managed TPROXY/TUN capture and restore it on `clatch resume`.
 
 ### Health probes (`health.json`)
 

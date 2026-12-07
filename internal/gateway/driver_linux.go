@@ -16,7 +16,9 @@ import (
 	"clatch-gateway/internal/firewall"
 	"clatch-gateway/internal/guard"
 	"clatch-gateway/internal/native"
+	"clatch-gateway/internal/pause"
 	"clatch-gateway/internal/policy"
+	"clatch-gateway/internal/system"
 )
 
 func sumAllowDeny(counters map[string]uint64) (allow, deny uint64) {
@@ -34,6 +36,7 @@ func sumAllowDeny(counters map[string]uint64) (allow, deny uint64) {
 type SingleArmDriver struct {
 	UninstallFn func(opts engine.UninstallOptions) (engine.UninstallReport, error)
 	LocalInfoFn func(cfg policy.Config) map[string]any
+	Capture     CaptureHooks
 }
 
 func (SingleArmDriver) Mode() policy.Mode { return policy.ModeSingleArm }
@@ -187,8 +190,18 @@ func (d SingleArmDriver) Uninstall(_ context.Context, _ *policy.LoadedConfig, op
 	return d.UninstallFn(opts)
 }
 
+func (d SingleArmDriver) Pause(_ context.Context, cfg policy.LoadedConfig, opts engine.PauseOptions) (engine.PauseReport, error) {
+	return PauseSingleArm(*cfg.Single, cfg.Path, opts, d.Capture)
+}
+
+func (d SingleArmDriver) Resume(_ context.Context, cfg policy.LoadedConfig, opts engine.ResumeOptions) (engine.ResumeReport, error) {
+	return ResumeSingleArm(*cfg.Single, cfg.Path, opts, d.Capture)
+}
+
 // RoutedDriver adapts OpenWrt / Linux routed-WAN gateways to internal/engine.
-type RoutedDriver struct{}
+type RoutedDriver struct {
+	Capture CaptureHooks
+}
 
 func (RoutedDriver) Mode() policy.Mode { return policy.ModeRouted }
 func (RoutedDriver) GuardMode() string { return "tcx+nftables" }
@@ -297,8 +310,9 @@ func (RoutedDriver) Reload(_ context.Context, cfg policy.LoadedConfig) (policy.R
 	return ReloadRouted(cfg.Path)
 }
 
-// Uninstall cleanly removes OpenWrt netifd hooks, detaches WAN TCX pins, and removes the routed nftables table.
-func (RoutedDriver) Uninstall(_ context.Context, cfg *policy.LoadedConfig, opts engine.UninstallOptions) (engine.UninstallReport, error) {
+// Uninstall cleanly restores OpenWrt UCI uplink protocols, stops active routed TPROXY,
+// removes netifd hooks, detaches WAN TCX pins, and removes the routed nftables table.
+func (d RoutedDriver) Uninstall(_ context.Context, cfg *policy.LoadedConfig, opts engine.UninstallOptions) (engine.UninstallReport, error) {
 	if os.Geteuid() != 0 {
 		return engine.UninstallReport{}, fmt.Errorf("uninstall requires root: %w", os.ErrPermission)
 	}
@@ -309,6 +323,32 @@ func (RoutedDriver) Uninstall(_ context.Context, cfg *policy.LoadedConfig, opts 
 		Applied:    opts.Apply,
 		KeepConfig: opts.KeepConfig,
 	}
+
+	type uciRestore struct {
+		network string
+		from    string
+		to      string
+	}
+	var uciRestores []uciRestore
+	if cfg != nil && cfg.Routed != nil && hasNetifdUCI() {
+		for _, u := range cfg.Routed.Uplinks {
+			if raw, err := system.Command("", "uci", "-q", "get", "network."+u.Network+".proto"); err == nil {
+				switch proto := strings.TrimSpace(string(raw)); proto {
+				case "clatch_dhcp":
+					uciRestores = append(uciRestores, uciRestore{network: u.Network, from: proto, to: "dhcp"})
+				case "clatch_static":
+					uciRestores = append(uciRestores, uciRestore{network: u.Network, from: proto, to: "static"})
+				}
+			}
+		}
+	}
+	for _, r := range uciRestores {
+		rep.Actions = append(rep.Actions, fmt.Sprintf("restore UCI network.%s.proto from %s to %s", r.network, r.from, r.to))
+	}
+	if len(uciRestores) > 0 {
+		rep.Actions = append(rep.Actions, "commit UCI network configuration and reload /etc/init.d/network")
+	}
+
 	protoScripts := []string{"/lib/netifd/proto/clatch_static.sh", "/lib/netifd/proto/clatch_dhcp.sh"}
 	for _, p := range protoScripts {
 		if _, err := os.Lstat(p); err == nil {
@@ -333,12 +373,36 @@ func (RoutedDriver) Uninstall(_ context.Context, cfg *policy.LoadedConfig, opts 
 	if !opts.Apply {
 		return rep, nil
 	}
+
+	// Stop active routed TPROXY outside WithRoutedLock so ip rules, routes, and state file are cleaned without lock nesting.
+	if d.Capture.Stop != nil {
+		if sc, err := d.Capture.Stop(); err != nil {
+			rep.Warnings = append(rep.Warnings, fmt.Sprintf("stop routed TPROXY capture: %v", err))
+		} else if sc != nil {
+			rep.Actions = append(rep.Actions, fmt.Sprintf("stopped %s capture (port %d)", sc.Kind, sc.Port))
+		}
+	}
+
 	err := WithRoutedLock(func() error {
+		clearPauseNoLock(pause.LocationsFor(policy.ModeRouted, opts.ConfigPath, ""))
+		uciChanged := false
+		for _, r := range uciRestores {
+			if _, err := system.Command("", "uci", "set", fmt.Sprintf("network.%s.proto=%s", r.network, r.to)); err != nil {
+				rep.Warnings = append(rep.Warnings, fmt.Sprintf("restore UCI network.%s.proto: %v", r.network, err))
+			} else {
+				uciChanged = true
+			}
+		}
+		if uciChanged {
+			if _, err := system.Command("", "uci", "commit", "network"); err != nil {
+				rep.Warnings = append(rep.Warnings, fmt.Sprintf("uci commit network: %v", err))
+			}
+		}
 		if cfg != nil && cfg.Routed != nil {
 			for _, u := range cfg.Routed.Uplinks {
 				if pins, err := wanPinsFor(u.Device); err == nil {
 					if _, statErr := os.Lstat(filepath.Join(pins, "link")); statErr == nil {
-						if err := guard.Detach(u.Device, pins); err != nil {
+						if err := guard.DetachWAN(u.Device, pins); err != nil {
 							rep.Warnings = append(rep.Warnings, fmt.Sprintf("detach %s: %v", u.Device, err))
 						}
 					}
@@ -352,6 +416,11 @@ func (RoutedDriver) Uninstall(_ context.Context, cfg *policy.LoadedConfig, opts 
 				rep.Warnings = append(rep.Warnings, fmt.Sprintf("remove %s: %v", p, err))
 			}
 		}
+		if uciChanged {
+			if _, err := system.Command("", "/etc/init.d/network", "reload"); err != nil {
+				rep.Warnings = append(rep.Warnings, fmt.Sprintf("reload /etc/init.d/network: %v", err))
+			}
+		}
 		if !opts.KeepConfig && opts.ConfigPath != "" {
 			if err := os.Remove(opts.ConfigPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 				rep.Warnings = append(rep.Warnings, fmt.Sprintf("remove %s: %v", opts.ConfigPath, err))
@@ -360,6 +429,14 @@ func (RoutedDriver) Uninstall(_ context.Context, cfg *policy.LoadedConfig, opts 
 		return nil
 	})
 	return rep, err
+}
+
+func (d RoutedDriver) Pause(_ context.Context, cfg policy.LoadedConfig, opts engine.PauseOptions) (engine.PauseReport, error) {
+	return PauseRouted(*cfg.Routed, cfg.Path, opts, d.Capture)
+}
+
+func (d RoutedDriver) Resume(_ context.Context, cfg policy.LoadedConfig, opts engine.ResumeOptions) (engine.ResumeReport, error) {
+	return ResumeRouted(*cfg.Routed, cfg.Path, opts, d.Capture)
 }
 
 func (RoutedDriver) ReconcileOnce(_ context.Context, cfg policy.LoadedConfig, _ engine.WatchOptions, _ bool) engine.WatchEvent {

@@ -10,9 +10,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"clatch-gateway/internal/firewall"
 	"clatch-gateway/internal/guard"
+	"clatch-gateway/internal/pause"
 	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/system"
 )
@@ -55,6 +57,8 @@ type RoutedStatusReport struct {
 }
 
 // PrepareRouted installs nftables and TCX WAN guard before an uplink publishes an address or route.
+// While an active pause lease exists, it returns cleanly without re-attaching rules so netifd DHCP
+// setup/renew and static uplinks continue operating uninterrupted.
 func PrepareRouted(path, logical, physical string) (guard.LinkInfo, error) {
 	cfg, err := policy.ReadRoutedConfig(path)
 	if err != nil {
@@ -66,33 +70,47 @@ func PrepareRouted(path, logical, physical string) (guard.LinkInfo, error) {
 	}
 	var status guard.LinkInfo
 	err = WithRoutedLock(func() error {
-		if err := checkRoutedNetwork(uplink); err != nil {
-			return err
-		}
-		if err := system.MountBPF(); err != nil {
-			return err
-		}
-		// Install the independent guard before authorizing the protocol to
-		// publish a WAN address, route or DHCP lease.
-		if err := applyRoutedTable(cfg); err != nil {
-			return err
-		}
-		pins, err := wanPinsFor(uplink.Device)
-		if err != nil {
-			return err
-		}
-		entries := guard.FromRuleSet(cfg.PolicyEntries())
-		if _, err := os.Lstat(filepath.Join(pins, "link")); errors.Is(err, os.ErrNotExist) {
-			if _, err := guard.AttachWAN(uplink.Device, "-", pins, entries, wanSettings); err != nil {
-				return err
+		locs := pause.LocationsFor(policy.ModeRouted, path, "")
+		if insp, pErr := pause.Inspect(locs, time.Now()); pErr == nil {
+			if insp.Active {
+				return nil
 			}
-		} else if err != nil {
-			return err
+			if insp.Expired {
+				clearPauseNoLock(locs)
+			}
 		}
-		status, err = verifyRoutedUplink(cfg, uplink)
-		return err
+		var pErr error
+		status, pErr = prepareRoutedLocked(cfg, uplink)
+		return pErr
 	})
 	return status, err
+}
+
+func prepareRoutedLocked(cfg policy.RoutedConfig, uplink policy.Uplink) (guard.LinkInfo, error) {
+	if err := checkRoutedNetwork(uplink); err != nil {
+		return guard.LinkInfo{}, err
+	}
+	if err := system.MountBPF(); err != nil {
+		return guard.LinkInfo{}, err
+	}
+	// Install the independent guard before authorizing the protocol to
+	// publish a WAN address, route or DHCP lease.
+	if err := applyRoutedTable(cfg); err != nil {
+		return guard.LinkInfo{}, err
+	}
+	pins, err := wanPinsFor(uplink.Device)
+	if err != nil {
+		return guard.LinkInfo{}, err
+	}
+	entries := guard.FromRuleSet(cfg.PolicyEntries())
+	if _, err := os.Lstat(filepath.Join(pins, "link")); errors.Is(err, os.ErrNotExist) {
+		if _, err := guard.AttachWAN(uplink.Device, "-", pins, entries, wanSettings); err != nil {
+			return guard.LinkInfo{}, err
+		}
+	} else if err != nil {
+		return guard.LinkInfo{}, err
+	}
+	return verifyRoutedUplink(cfg, uplink)
 }
 
 // VerifyRoutedUplink checks network prerequisites, TCX program/map state, and nftables for one uplink.

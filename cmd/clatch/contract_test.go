@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"clatch-gateway/internal/pause"
 )
 
 func TestClassifyErrorAllCodes(t *testing.T) {
@@ -29,6 +31,7 @@ func TestClassifyErrorAllCodes(t *testing.T) {
 		{"usage", usageError("bad flag"), "INVALID_ARGUMENTS", false},
 		{"unsupported_linux", unsupportedPlatformError("bpf"), "UNSUPPORTED_PLATFORM", false},
 		{"unsupported_macos", unsupportedPlatformFor("watch", "macOS"), "UNSUPPORTED_PLATFORM", false},
+		{"guard_paused", fmt.Errorf("reload: %w", pause.ErrPaused), "GUARD_PAUSED", false},
 		{"schema_unknown_field", errors.New(`json: unknown field "bogus"`), "INVALID_CONFIG_SCHEMA", false},
 	}
 	for _, tc := range cases {
@@ -46,7 +49,7 @@ func TestHelpAndCompletionContractAlignment(t *testing.T) {
 	requiredCmds := []string{
 		"status", "health", "doctor", "explain", "stats", "guard", "config",
 		"init", "schema", "completion", "install", "upgrade", "uninstall",
-		"whitelist", "reload", "watch", "policy", "diagnostic", "pf", "nft", "bpf", "version",
+		"whitelist", "reload", "pause", "resume", "watch", "policy", "diagnostic", "pf", "nft", "bpf", "version",
 	}
 	for _, name := range requiredCmds {
 		if _, ok := commandIndex[name]; !ok {
@@ -55,7 +58,7 @@ func TestHelpAndCompletionContractAlignment(t *testing.T) {
 	}
 
 	// Verify macOS-capable commands are not marked LinuxOnly.
-	for _, name := range []string{"status", "health", "stats", "guard", "guard verify", "install", "uninstall", "whitelist", "reload"} {
+	for _, name := range []string{"status", "health", "stats", "guard", "guard verify", "install", "uninstall", "whitelist", "reload", "pause", "resume"} {
 		spec := commandIndex[name]
 		if spec.LinuxOnly {
 			t.Fatalf("command %q must not be marked linux_only now that macOS is supported", name)
@@ -80,6 +83,8 @@ func TestHelpAndCompletionContractAlignment(t *testing.T) {
 		"init":       {"--policy", "--from-mihomo", "--resolve", "--anchor", "--tun-cidr", "--expect-empty-aaaa"},
 		"pf":         {"--tun", "--main", "--label", "--force", "--sync-mihomo", "--interface", "--limit"},
 		"watch":      {"--interval", "--once", "--sync-mihomo", "--dns"},
+		"pause":      {"--for", "--until-resume", "--persist", "--stop-capture", "--reason", "--config"},
+		"resume":     {"--config", "--json", "--format"},
 		"schema":     {"--list", "--json", "--format"},
 		"completion": {"--json", "--format"},
 		"nft":        {"--json", "--format"},
@@ -105,7 +110,7 @@ func TestHelpAndCompletionContractAlignment(t *testing.T) {
 
 	// Verify root help lists pf and watch.
 	rootHelp := renderRootHelp()
-	for _, needle := range []string{"pf", "watch", "completion", "upgrade"} {
+	for _, needle := range []string{"pf", "watch", "pause", "resume", "completion", "upgrade"} {
 		if !strings.Contains(rootHelp, needle) {
 			t.Fatalf("root help missing %q", needle)
 		}
@@ -145,6 +150,9 @@ func TestHelpFormatFlagTopicAndPlatformContracts(t *testing.T) {
 	for _, args := range [][]string{
 		{"version", "--json", "--format=text"},
 		{"version", "--format=text", "--json"},
+		{"pause", "--for", "10m", "--until-resume", "--json"},
+		{"pause", "--for", "-5m", "--json"},
+		{"pause", "--for", "bogus", "--json"},
 	} {
 		stdout.Reset()
 		stderr.Reset()

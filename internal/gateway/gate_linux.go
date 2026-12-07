@@ -10,11 +10,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"clatch-gateway/internal/device"
 	"clatch-gateway/internal/firewall"
 	"clatch-gateway/internal/guard"
 	"clatch-gateway/internal/native"
+	"clatch-gateway/internal/pause"
 	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/proxy"
 	"clatch-gateway/internal/system"
@@ -68,6 +70,32 @@ func Ensure(path, iface string) (map[string]any, error) {
 	}
 	var result map[string]any
 	err := WithLock(func() error {
+		locs := pause.LocationsFor(policy.ModeSingleArm, path, "")
+		if insp, pErr := pause.Inspect(locs, time.Now()); pErr == nil {
+			if insp.Active {
+				config, err := policy.ReadConfig(path)
+				if err != nil {
+					return err
+				}
+				if config.Interface != iface {
+					return fmt.Errorf("configured interface differs from trusted gate")
+				}
+				// Keep IPv4 forwarding open during persistent cross-reboot pause so LAN traffic is not blackholed.
+				if err := openGate(iface, config.IsTUN()); err != nil {
+					return err
+				}
+				result = map[string]any{
+					"paused":     true,
+					"paused_at":  insp.State.PausedAt,
+					"expires_at": insp.State.ExpiresAt,
+					"persist":    insp.State.Persist,
+				}
+				return nil
+			}
+			if insp.Expired {
+				clearPauseNoLock(locs)
+			}
+		}
 		var err error
 		result, err = ensure(path, iface)
 		if err != nil {

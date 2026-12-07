@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"clatch-gateway/internal/pause"
 	"clatch-gateway/internal/policy"
 )
 
@@ -94,6 +95,59 @@ func (e *Engine) Watch(ctx context.Context, opts WatchOptions, explicit bool, ou
 		wd, ok := d.(WatchDriver)
 		if !ok {
 			return fmt.Errorf("watch is not supported for %s mode", cfg.Mode)
+		}
+
+		// Respect active pause leases so `watch` / LaunchDaemon never fights an intentional pause,
+		// and automatically restore enforcement if a timed pause lease has expired.
+		if insp, pErr := pause.Inspect(pause.LocationsForConfig(cfg), time.Now()); pErr == nil {
+			anchor := ""
+			if cfg.MacOS != nil {
+				anchor = cfg.MacOS.Anchor
+			}
+			if insp.Active {
+				detail := "guard is paused until manual resume"
+				if insp.State.ExpiresAt != "" {
+					detail = fmt.Sprintf("guard is paused (remaining %s, until %s)", pause.FormatRemaining(insp.Remaining), insp.State.ExpiresAt)
+				}
+				ev := WatchEvent{
+					Timestamp: time.Now().UTC().Format(time.RFC3339),
+					Action:    "paused",
+					Mode:      string(cfg.Mode),
+					Anchor:    anchor,
+					Detail:    detail,
+				}
+				stateKey := "paused|" + insp.State.Nonce
+				if stateKey != lastKey || opts.Once {
+					emitWatchEvent(out, ev, opts.JSON)
+					lastKey = stateKey
+				}
+				return nil
+			}
+			if insp.Expired {
+				if pd, ok := d.(PauseDriver); ok {
+					res, rErr := pd.Resume(ctx, cfg, ResumeOptions{ConfigPath: cfg.Path})
+					ev := WatchEvent{
+						Timestamp: time.Now().UTC().Format(time.RFC3339),
+						Mode:      string(cfg.Mode),
+						Anchor:    anchor,
+					}
+					if rErr != nil {
+						ev.Action = "error"
+						ev.Detail = fmt.Sprintf("auto-resume after expired pause failed: %v", rErr)
+						emitWatchEvent(out, ev, opts.JSON)
+						lastKey = ""
+						if opts.Once {
+							return rErr
+						}
+						return nil
+					}
+					ev.Action = "resumed"
+					ev.Detail = fmt.Sprintf("pause lease expired; guard restored (capture_restored=%t)", res.CaptureRestored)
+					emitWatchEvent(out, ev, opts.JSON)
+					lastKey = ""
+					return nil
+				}
+			}
 		}
 
 		// Optional Mihomo node sync when proxy_config changes on disk.

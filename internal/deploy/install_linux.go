@@ -18,6 +18,7 @@ import (
 	"clatch-gateway/internal/firewall"
 	"clatch-gateway/internal/gateway"
 	"clatch-gateway/internal/guard"
+	"clatch-gateway/internal/pause"
 	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/system"
 )
@@ -61,6 +62,13 @@ func Install(action, profile, backup string) (map[string]any, error) {
 			"network_stack": p.NetworkStack, "files": paths, "backend_active": p.ProxyActive,
 			"diagnostic_uid": p.Config.DiagnosticUID,
 		}, nil
+	}
+	if (action == "confirm" || action == "rollback") && backup == "" {
+		current, err := readInstallState()
+		if err != nil {
+			return nil, fmt.Errorf("resolve active install backup from %s: %w", installState, err)
+		}
+		backup = current.Backup
 	}
 	if !filepath.IsAbs(backup) || filepath.Clean(backup) != backup || backup == "/" {
 		return nil, fmt.Errorf("install backup must be a canonical absolute path")
@@ -269,6 +277,7 @@ func (m installManifest) apply(createAccount bool) (map[string]any, error) {
 	if err := system.WriteJSONAtomic(defaultPolicy, m.Approval, 0600); err != nil {
 		return nil, err
 	}
+	clearDeployPause(configPath)
 	if _, err := gateway.Ensure(configPath, m.Interface); err != nil {
 		return nil, err
 	}
@@ -429,6 +438,7 @@ func rollbackInstall(backup string, automatic bool) (map[string]any, error) {
 	if err := m.restore(); err != nil {
 		return nil, err
 	}
+	clearDeployPause(configPath)
 	if err := m.disarm(); err != nil {
 		return nil, err
 	}
@@ -618,6 +628,14 @@ func (m installManifest) pruneNativePins() error {
 		}
 	}
 	return nil
+}
+
+func clearDeployPause(cfgPath string) {
+	locs := pause.LocationsFor(policy.ModeSingleArm, cfgPath, "")
+	if prev, err := pause.Inspect(locs, time.Now()); err == nil && prev.State.WatchdogPID > 0 {
+		pause.CancelWatchdog(prev.State.WatchdogPID)
+	}
+	_ = pause.Clear(locs)
 }
 
 func waitBackendDNS(config policy.Config) error {
