@@ -51,3 +51,46 @@ func TestIntersectionOfCanonicalPolicies(t *testing.T) {
 		t.Fatalf("intersection %v, want %v", got, want)
 	}
 }
+
+func TestParseHostsPreservesAdjacentHosts(t *testing.T) {
+	got, err := ParseHosts([]string{
+		"192.0.2.11/32",
+		"192.0.2.10/32",
+		"192.0.2.10/32",
+		"fe80::1/128",
+		"fe80::/128",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"192.0.2.10/32", "192.0.2.11/32", "fe80::/128", "fe80::1/128"}
+	if !reflect.DeepEqual(Strings(got), want) {
+		t.Fatalf("host prefixes %v, want %v", Strings(got), want)
+	}
+
+	for _, bad := range [][]string{
+		{"192.0.2.10/31"},
+		{"192.0.2.0/24"},
+		{"192.0.2.1/24"},
+		{"0.0.0.0/0"},
+	} {
+		if _, err := ParseHosts(bad); err == nil {
+			t.Errorf("non-host CIDR accepted: %v", bad)
+		}
+	}
+
+	cfg := Config{
+		Interface:      "eth0",
+		DiagnosticUID:  999,
+		Pins:           "/sys/fs/bpf/test",
+		ApprovedPolicy: "/etc/clatch/approved.json",
+		LAN:            []string{"192.0.2.0/24"},
+		Local:          []string{"192.0.2.10/32", "192.0.2.11/32"},
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Config.Validate rejected adjacent local hosts: %v", err)
+	}
+	if gotLocal := Strings(cfg.LocalPrefixes); !reflect.DeepEqual(gotLocal, []string{"192.0.2.10/32", "192.0.2.11/32"}) {
+		t.Fatalf("LocalPrefixes = %v, want [192.0.2.10/32 192.0.2.11/32]", gotLocal)
+	}
+}

@@ -108,7 +108,7 @@ func (c *Config) Validate() error {
 	if c.LANPrefixes, err = Parse(c.LAN); err != nil {
 		return err
 	}
-	if c.LocalPrefixes, err = Parse(c.Local); err != nil {
+	if c.LocalPrefixes, err = ParseHosts(c.Local); err != nil {
 		return err
 	}
 	if !HasIPv4(c.LANPrefixes) || !HasIPv4(c.LocalPrefixes) {
