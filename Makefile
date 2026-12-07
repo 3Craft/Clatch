@@ -4,6 +4,7 @@ CC ?= cc
 VERSION ?= $(shell git describe --tags --exact-match 2>/dev/null || echo dev)
 COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || true)
 BUILD_TIME ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+HOST_OS := $(shell uname -s)
 BPF_IMAGE ?= clatch-bpf-builder
 BPF_OBJECT := internal/guard/gateway_bpfel.o
 BPF_CFLAGS := -O2 -g -Wall -Werror -target bpfel
@@ -29,7 +30,11 @@ dist/clatch-darwin-%: $(BUILD_SOURCES)
 
 bpf: $(BPF_OBJECT)
 $(BPF_OBJECT): bpf/guard.bpf.c bpf/guard.h
+ifeq ($(HOST_OS),Linux)
 	$(CLANG) $(BPF_CFLAGS) -I$(BPF_HEADERS) -c $< -o $@
+else
+	$(MAKE) bpf-container
+endif
 
 bpf-container:
 	docker build -f Dockerfile.build -t $(BPF_IMAGE) .

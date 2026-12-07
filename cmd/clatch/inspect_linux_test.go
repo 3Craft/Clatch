@@ -92,7 +92,8 @@ func TestHealthReadsSavedExitAndLocalDNS(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
 	config := `{"interface":"eth0","diagnostic_uid":123,"pins":"/sys/fs/bpf/test",
-		"policy":"/test/approved.json","lan":["192.0.2.0/24"],"local":["192.0.2.1/32","192.0.2.2/32"]}`
+		"policy":"/test/approved.json","lan":["192.0.2.0/24"],"local":["192.0.2.1/32","192.0.2.2/32"],
+		"proxy":{"kind":"generic","mode":"tproxy","service":"proxy.service","tproxy_port":12345,"policy_source":"/test/source.json","dns_address":"127.0.0.1","dns_port":53}}`
 	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
