@@ -56,8 +56,7 @@ func RenderMacOSMainPF(anchor, anchorFile string) string {
 // If tableFile is non-empty, <clatch_direct4> loads its entries from tableFile (suitable for
 // large CIDR sets and atomic `pfctl -T replace`). Otherwise entries are rendered inline.
 func RenderMacOSPF(cfg policy.MacOSConfig, tunDevices []string, tableFile string) (string, error) {
-	direct := cfg.DirectPrefixes()
-	if !policy.HasIPv4(direct) {
+	if !cfg.HasDirectIPv4() {
 		return "", fmt.Errorf("macOS PF guard requires at least one approved IPv4 direct prefix")
 	}
 
@@ -82,7 +81,7 @@ func RenderMacOSPF(cfg policy.MacOSConfig, tunDevices []string, tableFile string
 	if tableFile != "" {
 		out.Grow(2048)
 	} else {
-		out.Grow(len(direct)*18 + 2048)
+		out.Grow(cfg.DirectCount()*18 + 2048)
 	}
 	out.WriteString("# Clatch macOS fail-closed egress guard (single-layer PF)\n")
 	fmt.Fprintf(&out, "# Anchor: %s\n", cfg.Anchor)
@@ -96,7 +95,7 @@ func RenderMacOSPF(cfg policy.MacOSConfig, tunDevices []string, tableFile string
 	if tableFile != "" {
 		fmt.Fprintf(&out, "table <%s> persist file %q\n", PFDirectTable, tableFile)
 	} else {
-		fmt.Fprintf(&out, "table <%s> persist { %s }\n", PFDirectTable, policy.Elements(direct, 32))
+		fmt.Fprintf(&out, "table <%s> persist { %s }\n", PFDirectTable, policy.Elements(cfg.DirectPrefixes(), 32))
 	}
 
 	hasLAN := false

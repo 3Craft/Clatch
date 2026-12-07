@@ -175,7 +175,7 @@ func (c *MacOSConfig) Validate() error {
 	if err != nil {
 		return err
 	}
-	c.direct = slices.Clone(source.Prefixes)
+	c.direct = source.Prefixes
 	if !HasIPv4(c.direct) {
 		return fmt.Errorf("macOS host guard requires at least one approved IPv4 direct destination")
 	}
@@ -200,6 +200,16 @@ func (c MacOSConfig) AllowDHCPEnabled() bool {
 // LogDeniedEnabled returns whether denied egress rules emit pflog entries (defaults to true).
 func (c MacOSConfig) LogDeniedEnabled() bool {
 	return c.LogDenied == nil || *c.LogDenied
+}
+
+// HasDirectIPv4 reports whether at least one approved IPv4 direct prefix is loaded without cloning.
+func (c MacOSConfig) HasDirectIPv4() bool {
+	return HasIPv4(c.direct)
+}
+
+// DirectCount returns the number of loaded direct prefixes without cloning.
+func (c MacOSConfig) DirectCount() int {
+	return len(c.direct)
 }
 
 // DirectPrefixes returns the canonical direct IPv4 prefixes loaded from the policy file.
