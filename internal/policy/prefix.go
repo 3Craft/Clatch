@@ -27,6 +27,27 @@ func Parse(values []string) ([]netip.Prefix, error) {
 	return finalizePrefixes(prefixes)
 }
 
+// ParseHosts validates and canonicalizes host CIDRs (/32 or /128) in sorted,
+// deduplicated order without collapsing adjacent hosts into wider prefixes.
+func ParseHosts(values []string) ([]netip.Prefix, error) {
+	if len(values) > MaxSourcePrefixes {
+		return nil, fmt.Errorf("too many CIDRs: %d", len(values))
+	}
+	prefixes := make([]netip.Prefix, 0, len(values))
+	for _, value := range values {
+		prefix, err := netip.ParsePrefix(value)
+		if err != nil || prefix != prefix.Masked() || prefix.Bits() == 0 {
+			return nil, fmt.Errorf("invalid or unrestricted CIDR %q", value)
+		}
+		if prefix.Bits() != prefix.Addr().BitLen() {
+			return nil, fmt.Errorf("local address %s must be a host", prefix)
+		}
+		prefixes = append(prefixes, prefix)
+	}
+	slices.SortFunc(prefixes, comparePrefix)
+	return slices.Compact(prefixes), nil
+}
+
 // NormalizePrefixes validates, sorts, and collapses parsed prefixes into canonical form,
 // rejecting /0 whole-family allowances and sets exceeding MaxSourcePrefixes after collapse.
 func NormalizePrefixes(prefixes []netip.Prefix) ([]netip.Prefix, error) {

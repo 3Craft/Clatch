@@ -218,11 +218,11 @@ func runHealth(args []string) (inspection, error) {
 		if _, dErr := defaultEngine().Driver("health", mode); dErr != nil {
 			return inspection{jsonMode: jsonMode}, dErr
 		}
-		return checkReport(inspectionOptions{formatOptions: formatOptions{json: jsonMode}, config: resolved}, nil, "", fmt.Errorf("config file not found: %s", resolved))
+		return failedHealthInspection(jsonMode, resolved, netip.AddrPort{}, nil, fmt.Errorf("config file not found: %s", resolved))
 	}
 	cfg, err := policy.LoadConfig(resolved)
 	if err != nil {
-		return checkReport(inspectionOptions{formatOptions: formatOptions{json: jsonMode}, config: resolved}, nil, "", err)
+		return failedHealthInspection(jsonMode, resolved, netip.AddrPort{}, nil, err)
 	}
 	if _, dErr := defaultEngine().Driver("health", cfg.Mode); dErr != nil {
 		return inspection{jsonMode: jsonMode}, dErr
@@ -240,33 +240,36 @@ func runHealth(args []string) (inspection, error) {
 		req.Exits = append(req.Exits, a)
 	}
 	dnsStr := dnsFlag
-	if defaults, dErr := health.ReadDefaults(resolved); dErr == nil {
-		if dnsStr == "" {
-			dnsStr = defaults.DNS
-		}
-		if req.DirectURL == "" {
-			req.DirectURL = defaults.DirectURL
-		}
-		if req.ProxyURL == "" {
-			req.ProxyURL = defaults.ProxyURL
-		}
-		if len(req.Exits) == 0 {
-			req.Exits = defaults.ExpectedExits
-		}
-		if !req.Marks && defaults.Conntrack && cfg.Mode != policy.ModeMacOS {
-			req.Marks = true
-		}
-		req.EmptyAAAA = defaults.EmptyAAAA
-		req.DNSProbes = defaults.DNSProbes
+	defaults, dErr := health.ReadDefaults(resolved)
+	if dErr != nil {
+		return failedHealthInspection(jsonMode, resolved, netip.AddrPort{}, req.Exits, dErr)
 	}
-	if dnsStr == "" && !req.UseSystemDNS && cfg.Mode == policy.ModeSingleArm && cfg.Single != nil && len(cfg.Single.LocalPrefixes) == 1 {
-		dnsStr = cfg.Single.LocalPrefixes[0].Addr().String() + ":53"
+	if dnsStr == "" {
+		dnsStr = defaults.DNS
+	}
+	if req.DirectURL == "" {
+		req.DirectURL = defaults.DirectURL
+	}
+	if req.ProxyURL == "" {
+		req.ProxyURL = defaults.ProxyURL
+	}
+	if len(req.Exits) == 0 {
+		req.Exits = defaults.ExpectedExits
+	}
+	if !req.Marks && defaults.Conntrack && cfg.Mode != policy.ModeMacOS {
+		req.Marks = true
+	}
+	req.EmptyAAAA = defaults.EmptyAAAA
+	req.DNSProbes = defaults.DNSProbes
+	if dnsStr == "" && !req.UseSystemDNS && cfg.Mode == policy.ModeSingleArm && cfg.Single != nil {
+		if local := health.LocalResolver(*cfg.Single); local.IsValid() {
+			dnsStr = local.String()
+		}
 	}
 	if !req.UseSystemDNS {
 		if dnsStr == "" {
-			msg := "no DNS endpoint configured (pass --dns or configure health.json)"
-			payload := map[string]any{"ok": false, "passed": false, "config": resolved, "expected_exits": req.Exits, "error": msg}
-			return inspection{jsonMode: jsonMode, value: payload, text: "Clatch health: FAILED\n  " + msg + "\n", exitCode: 1}, fmt.Errorf("%s", msg)
+			return failedHealthInspection(jsonMode, resolved, netip.AddrPort{}, req.Exits,
+				fmt.Errorf("no DNS endpoint configured (pass --dns or configure health.json)"))
 		}
 		resolver, rErr := health.ParseResolver(dnsStr)
 		if rErr != nil {
@@ -292,4 +295,21 @@ func runHealth(args []string) (inspection, error) {
 		return inspection{jsonMode: jsonMode, value: rep, text: b.String(), exitCode: 1}, err
 	}
 	return inspection{jsonMode: jsonMode, value: rep, text: b.String()}, nil
+}
+
+func failedHealthInspection(jsonMode bool, configPath string, resolver netip.AddrPort, exits []netip.Addr, err error) (inspection, error) {
+	rep := health.Report{
+		Time:          time.Now().UTC(),
+		ConfigPath:    configPath,
+		Resolver:      resolver,
+		ExpectedExits: exits,
+		Error:         err.Error(),
+	}
+	var b strings.Builder
+	b.WriteString("Clatch health: FAILED\n")
+	if configPath != "" {
+		fmt.Fprintf(&b, "  Configuration  %s\n", configPath)
+	}
+	fmt.Fprintf(&b, "  Error          %s\n", err.Error())
+	return inspection{jsonMode: jsonMode, value: rep, text: b.String(), exitCode: 1}, err
 }
