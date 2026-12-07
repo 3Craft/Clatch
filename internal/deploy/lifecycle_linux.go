@@ -13,6 +13,7 @@ import (
 	"clatch-gateway/internal/firewall"
 	"clatch-gateway/internal/gateway"
 	"clatch-gateway/internal/guard"
+	"clatch-gateway/internal/pause"
 	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/system"
 )
@@ -21,9 +22,10 @@ const v2rayADefaultEnvPath = "/etc/default/v2raya"
 
 // UninstallOptions controls `clatch uninstall` behavior.
 type UninstallOptions struct {
-	ConfigPath string
-	KeepConfig bool
-	Apply      bool
+	ConfigPath    string
+	KeepConfig    bool
+	Apply         bool
+	StopCaptureFn func() (*pause.SavedCapture, error)
 }
 
 // UninstallResult summarizes what `clatch uninstall` will remove or has removed.
@@ -210,6 +212,16 @@ func Uninstall(opts UninstallOptions) (UninstallResult, error) {
 			}
 		}
 
+		// Stop any Clatch-managed TPROXY/managed-tun capture outside gateway.WithLock so ip rules,
+		// routes, and state files are removed even if the proxy unit was already stopped.
+		if opts.StopCaptureFn != nil {
+			if sc, scErr := opts.StopCaptureFn(); scErr != nil {
+				res.Warnings = append(res.Warnings, fmt.Sprintf("stop active capture: %v", scErr))
+			} else if sc != nil {
+				res.Actions = append(res.Actions, fmt.Sprintf("stopped %s capture", sc.Kind))
+			}
+		}
+
 		for _, p := range plan.dropIns {
 			if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 				res.Warnings = append(res.Warnings, fmt.Sprintf("remove %s: %v", p, err))
@@ -237,7 +249,20 @@ func Uninstall(opts UninstallOptions) (UninstallResult, error) {
 		}
 
 		if err := gateway.WithLock(func() error {
+			clearDeployPause(opts.ConfigPath)
 			if plan.cfgErr == nil {
+				if plan.cfg.NativeTUN {
+					if pins, pErr := nativePinPaths(); pErr == nil {
+						for _, oldPin := range pins {
+							if oldPin == plan.cfg.Pins {
+								continue
+							}
+							if _, sErr := os.Lstat(oldPin); sErr == nil {
+								_, _ = guard.Prune(plan.cfg.Interface, plan.cfg.Pins, oldPin)
+							}
+						}
+					}
+				}
 				if _, err := os.Lstat(filepath.Join(plan.cfg.Pins, "link")); err == nil {
 					if err := guard.Detach(plan.cfg.Interface, plan.cfg.Pins); err != nil {
 						res.Warnings = append(res.Warnings, fmt.Sprintf("detach TCX: %v", err))

@@ -33,6 +33,12 @@ type WatchDriver interface {
 	ReconcileOnce(ctx context.Context, cfg policy.LoadedConfig, opts WatchOptions, fullVerify bool) WatchEvent
 }
 
+// PauseDriver is implemented by drivers that support temporary pause and resume of guard enforcement.
+type PauseDriver interface {
+	Pause(ctx context.Context, cfg policy.LoadedConfig, opts PauseOptions) (PauseReport, error)
+	Resume(ctx context.Context, cfg policy.LoadedConfig, opts ResumeOptions) (ResumeReport, error)
+}
+
 // Registry maps each policy.Mode to the Driver available on the current OS.
 type Registry struct {
 	drivers map[policy.Mode]Driver

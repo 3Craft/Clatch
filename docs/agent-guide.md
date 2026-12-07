@@ -194,6 +194,9 @@ clatch policy commit /etc/clatch/config.json /root/policy-tx --json
 - Never edit v2rayA's SQLite database directly; always use `clatch whitelist`.
 - Never flush nftables or detach pinned TCX links to "work around" a blocked IP;
   use `clatch explain <IP> --live` to diagnose and update the approved policy cleanly.
+  When temporary maintenance genuinely requires suspending egress enforcement, use
+  `clatch pause [--for 15m] [--stop-capture] [--persist] [--reason "..."]` and
+  `clatch resume` instead of stopping `clatch-guard.service` or manually editing firewall tables.
 - On macOS, never run `pfctl -d` or manually edit `/etc/pf.conf` to bypass the
   guard; use `sudo clatch install rollback` or update `policy.json` / `dns_upstreams`
   and run `sudo clatch reload`.

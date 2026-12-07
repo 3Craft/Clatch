@@ -203,6 +203,14 @@ func (Driver) Uninstall(_ context.Context, cfg *policy.LoadedConfig, opts engine
 	return Uninstall(cfg.Path, opts.KeepConfig, opts.Apply)
 }
 
+func (Driver) Pause(_ context.Context, cfg policy.LoadedConfig, opts engine.PauseOptions) (engine.PauseReport, error) {
+	return Pause(cfg.Path, opts)
+}
+
+func (Driver) Resume(_ context.Context, cfg policy.LoadedConfig, opts engine.ResumeOptions) (engine.ResumeReport, error) {
+	return Resume(cfg.Path, opts)
+}
+
 func (Driver) ReconcileOnce(_ context.Context, cfg policy.LoadedConfig, _ engine.WatchOptions, fullVerify bool) engine.WatchEvent {
 	now := time.Now().UTC().Format(time.RFC3339)
 	mc := *cfg.MacOS

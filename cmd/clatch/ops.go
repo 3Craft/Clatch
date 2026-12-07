@@ -10,10 +10,12 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"clatch-gateway/internal/deploy"
 	"clatch-gateway/internal/engine"
 	"clatch-gateway/internal/guard"
+	"clatch-gateway/internal/pause"
 	"clatch-gateway/internal/policy"
 )
 
@@ -195,6 +197,145 @@ func runReload(args []string) (inspection, error) {
 		fmt.Fprintf(&b, "  Uplink %s (%s): %s\n", u.Network, u.Device, u.Status)
 	}
 	return inspection{jsonMode: opts.json, value: res, text: b.String()}, nil
+}
+
+func runPause(args []string) (inspection, error) {
+	if len(args) > 0 && args[0] == "_watchdog" {
+		var cfgPath, nonce string
+		var waitSecs int64
+		fs := newFlagSet("pause _watchdog")
+		fs.StringVar(&cfgPath, "config", policy.DefaultConfigPath, "")
+		fs.StringVar(&nonce, "nonce", "", "")
+		fs.Int64Var(&waitSecs, "wait", 0, "")
+		if err := fs.Parse(args[1:]); err != nil {
+			return inspection{}, usageError(err.Error())
+		}
+		if waitSecs > 0 {
+			time.Sleep(time.Duration(waitSecs) * time.Second)
+		}
+		_, err := defaultEngine().Resume(context.Background(), engine.ResumeOptions{
+			ConfigPath:    cfgPath,
+			ExpectedNonce: nonce,
+		}, true)
+		return inspection{}, err
+	}
+
+	var fmtOpts formatOptions
+	var cfgFlag, owrtFlag, forFlag, reason string
+	var untilResume, persist, stopCapture bool
+	fs := newFlagSet("pause")
+	fmtOpts.bind(fs)
+	fs.StringVar(&cfgFlag, "config", "", "config path")
+	fs.StringVar(&owrtFlag, "openwrt", "", "legacy alias for --config")
+	fs.StringVar(&forFlag, "for", "", "auto-resume timeout duration (default 15m)")
+	fs.BoolVar(&untilResume, "until-resume", false, "pause indefinitely until manual resume")
+	fs.BoolVar(&persist, "persist", false, "persist pause lease across reboots")
+	fs.BoolVar(&stopCapture, "stop-capture", false, "also stop Clatch-managed TPROXY/TUN capture")
+	fs.StringVar(&reason, "reason", "", "optional pause reason")
+	fArgs, pos := splitMixedFlags(args, map[string]bool{
+		"--format": true, "--config": true, "--openwrt": true, "--for": true, "--reason": true,
+	})
+	if err := fs.Parse(fArgs); err != nil {
+		return inspection{}, usageError(fmt.Sprintf("%v (see `clatch pause --help`)", err))
+	}
+	jsonMode, err := fmtOpts.resolve()
+	if err != nil {
+		return inspection{}, err
+	}
+	if cfgFlag != "" && owrtFlag != "" {
+		return inspection{}, usageError("pass either --config or --openwrt, not both")
+	}
+	flagCfg := cfgFlag
+	if flagCfg == "" {
+		flagCfg = owrtFlag
+	}
+	if len(pos) > 1 || (len(pos) == 1 && flagCfg != "") {
+		return inspection{}, usageError("usage: clatch pause [CONFIG] [--config CONFIG] [--for DURATION] [--until-resume] [--persist] [--stop-capture] [--reason TEXT]")
+	}
+	if forFlag != "" && untilResume {
+		return inspection{}, usageError("cannot combine --for with --until-resume")
+	}
+	var dur time.Duration
+	if !untilResume {
+		if forFlag == "" {
+			dur = pause.DefaultDuration
+		} else {
+			d, parseErr := time.ParseDuration(forFlag)
+			if parseErr != nil || d <= 0 {
+				return inspection{}, usageError(fmt.Sprintf("invalid --for duration %q (expected positive duration like 15m or 1h)", forFlag))
+			}
+			dur = d
+		}
+	}
+	cfgPath := flagCfg
+	explicit := flagCfg != "" || len(pos) == 1
+	if len(pos) == 1 {
+		cfgPath = pos[0]
+	}
+
+	rep, err := defaultEngine().Pause(context.Background(), engine.PauseOptions{
+		ConfigPath:  cfgPath,
+		Duration:    dur,
+		UntilResume: untilResume,
+		Persist:     persist,
+		StopCapture: stopCapture,
+		Reason:      strings.TrimSpace(reason),
+	}, explicit)
+	if err != nil {
+		return inspection{jsonMode: jsonMode}, err
+	}
+	var b strings.Builder
+	if rep.ExpiresAt != "" {
+		fmt.Fprintf(&b, "Clatch guard paused (%s / %s) for %s (until %s)\n", rep.Mode, rep.GuardMode, rep.Remaining, rep.ExpiresAt)
+	} else {
+		fmt.Fprintf(&b, "Clatch guard paused (%s / %s) until manual resume\n", rep.Mode, rep.GuardMode)
+	}
+	fmt.Fprintf(&b, "Config: %s\n", rep.Config)
+	if rep.Persist {
+		b.WriteString("Scope:  persistent across reboots (--persist)\n")
+	} else {
+		b.WriteString("Scope:  current boot only (resets to fail-closed on reboot)\n")
+	}
+	if rep.Reason != "" {
+		fmt.Fprintf(&b, "Reason: %s\n", rep.Reason)
+	}
+	for _, act := range rep.Actions {
+		fmt.Fprintf(&b, "  - %s\n", act)
+	}
+	for _, w := range rep.Warnings {
+		fmt.Fprintf(&b, "Warning: %s\n", w)
+	}
+	if rep.ResumeCommand != "" {
+		fmt.Fprintf(&b, "Resume: %s\n", rep.ResumeCommand)
+	}
+	return inspection{jsonMode: jsonMode, value: rep, text: b.String()}, nil
+}
+
+func runResume(args []string) (inspection, error) {
+	opts, err := readOptions("resume", args, false)
+	if err != nil {
+		return inspection{}, err
+	}
+	rep, err := defaultEngine().Resume(context.Background(), engine.ResumeOptions{
+		ConfigPath: opts.config,
+	}, opts.explicit)
+	if err != nil {
+		return inspection{jsonMode: opts.json}, err
+	}
+	var b strings.Builder
+	if rep.WasPaused {
+		fmt.Fprintf(&b, "Clatch guard resumed (%s / %s)\n", rep.Mode, rep.GuardMode)
+	} else {
+		fmt.Fprintf(&b, "Clatch guard active (%s / %s; was not paused)\n", rep.Mode, rep.GuardMode)
+	}
+	fmt.Fprintf(&b, "Config: %s\n", rep.Config)
+	for _, act := range rep.Actions {
+		fmt.Fprintf(&b, "  - %s\n", act)
+	}
+	for _, w := range rep.Warnings {
+		fmt.Fprintf(&b, "Warning: %s\n", w)
+	}
+	return inspection{jsonMode: opts.json, value: rep, text: b.String()}, nil
 }
 
 func runUninstall(args []string) (inspection, error) {

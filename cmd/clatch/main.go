@@ -86,6 +86,10 @@ func execute(args []string, stdout, stderr io.Writer) int {
 		rep, err = runGuard(rest)
 	case "reload":
 		rep, err = runReload(rest)
+	case "pause":
+		rep, err = runPause(rest)
+	case "resume":
+		rep, err = runResume(rest)
 	case "uninstall":
 		rep, err = runUninstall(rest)
 	case "watch":
