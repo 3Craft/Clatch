@@ -86,6 +86,10 @@ func TestParseHostsPreservesAdjacentHosts(t *testing.T) {
 		ApprovedPolicy: "/etc/clatch/approved.json",
 		LAN:            []string{"192.0.2.0/24"},
 		Local:          []string{"192.0.2.10/32", "192.0.2.11/32"},
+		Proxy: &Proxy{
+			Kind: "generic", Mode: "tproxy", Service: "proxy.service", TPROXYPort: 12345,
+			PolicySource: "/etc/clatch/source-policy.json", DNSAddress: "127.0.0.1", DNSPort: 53,
+		},
 	}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("Config.Validate rejected adjacent local hosts: %v", err)

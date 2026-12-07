@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "name": "debian-generic-tproxy-gateway",
+  "interface": "ens18",
+  "address": "192.0.2.10/24",
+  "gateway": "192.0.2.1",
+  "lan": ["192.0.2.0/24"],
+  "public_ipv6": false,
+  "proxy": {
+    "kind": "generic",
+    "mode": "tproxy",
+    "service": "proxy.service",
+    "tproxy_port": 12345,
+    "policy_source": "/root/gateway-policy.json",
+    "dns_address": "127.0.0.1",
+    "dns_port": 53
+  }
+}

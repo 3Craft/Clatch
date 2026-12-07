@@ -17,9 +17,7 @@ type InstallProfile struct {
 	Gateway     string             `json:"gateway"`
 	LAN         []string           `json:"lan"`
 	PublicIPv6  bool               `json:"public_ipv6"`
-	Proxy       *policy.Proxy      `json:"proxy,omitempty"`
-	NativeMode  string             `json:"native_mode,omitempty"`
-	GeoIP       string             `json:"geoip,omitempty"`
+	Proxy       *policy.Proxy      `json:"proxy"`
 	Diagnostic  *policy.Diagnostic `json:"lan_icmp_diagnostic,omitempty"`
 }
 
@@ -62,6 +60,9 @@ func ReadInstallProfile(path string) (InstallProfile, error) {
 		}
 	}
 
+	if profile.Proxy == nil {
+		return profile, fmt.Errorf("install profile requires a proxy backend configuration")
+	}
 	cfg := policy.Config{
 		Interface:      profile.Interface,
 		DiagnosticUID:  999,
@@ -69,24 +70,8 @@ func ReadInstallProfile(path string) (InstallProfile, error) {
 		ApprovedPolicy: policy.DefaultConfigDir + "/approved-policy.json",
 		LAN:            profile.LAN,
 		Local:          []string{address.Addr().String() + "/32"},
+		Proxy:          profile.Proxy,
 		Diagnostic:     profile.Diagnostic,
-	}
-	if profile.Proxy != nil {
-		if profile.NativeMode != "" {
-			return profile, fmt.Errorf("native_mode is only available for a v2rayA profile")
-		}
-		if profile.GeoIP != "" {
-			return profile, fmt.Errorf("standalone profiles use a CIDR policy file, not geoip")
-		}
-		cfg.Proxy = profile.Proxy
-	} else {
-		if profile.NativeMode != "" && profile.NativeMode != "tproxy" && profile.NativeMode != "tun" {
-			return profile, fmt.Errorf("native_mode must be tproxy or tun")
-		}
-		if profile.GeoIP != "" && !policy.CanonicalFilePath(profile.GeoIP) {
-			return profile, fmt.Errorf("geoip must be a canonical absolute path")
-		}
-		cfg.NativeTUN = profile.NativeMode == "tun"
 	}
 	if err := cfg.Validate(); err != nil {
 		return profile, err

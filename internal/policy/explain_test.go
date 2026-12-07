@@ -11,11 +11,15 @@ func TestExplainLongestPrefixMatch(t *testing.T) {
 	cfg := Config{
 		Interface:      "ens18",
 		DiagnosticUID:  999,
-		NativeTUN:      true,
 		Pins:           "/sys/fs/bpf/test",
 		ApprovedPolicy: "/etc/clatch/approved-policy.json",
 		LAN:            []string{"192.0.2.0/24"},
 		Local:          []string{"192.0.2.10/32"},
+		Proxy: &Proxy{
+			Kind: "sing-box", Mode: "tun", Service: "sing-box.service",
+			Binary: "/usr/local/bin/sing-box", Config: "/etc/sing-box/config.json",
+			PolicySource: "/etc/clatch/source-policy.json", DNSAddress: "127.0.0.1", DNSPort: 53,
+		},
 		Diagnostic: &Diagnostic{
 			Source:      "192.0.2.20/32",
 			Destination: "198.51.100.7/32",
@@ -91,12 +95,16 @@ func TestExplainForMacOSAndConfigValidationInvariants(t *testing.T) {
 	cfg := Config{
 		Interface:      "ens18",
 		DiagnosticUID:  999,
-		NativeTUN:      true,
 		Pins:           "/sys/fs/bpf/test",
 		ApprovedPolicy: "/etc/clatch/approved-policy.json",
 		LAN:            []string{"192.0.2.0/24"},
 		Local:          []string{"192.0.2.10/32"},
-		ProbeRoutes:    []ProbeRoute{{Destination: "0.0.0.0/0", Via: "192.0.2.1"}},
+		Proxy: &Proxy{
+			Kind: "sing-box", Mode: "tun", Service: "sing-box.service",
+			Binary: "/usr/local/bin/sing-box", Config: "/etc/sing-box/config.json",
+			PolicySource: "/etc/clatch/source-policy.json", DNSAddress: "127.0.0.1", DNSPort: 53,
+		},
+		ProbeRoutes: []ProbeRoute{{Destination: "0.0.0.0/0", Via: "192.0.2.1"}},
 	}
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("expected Config.Validate to reject unrestricted /0 probe route")
@@ -151,6 +159,10 @@ func TestConfigAndSourceOmitEmptyAndPrimitives(t *testing.T) {
 		ApprovedPolicy: "/etc/clatch/approved-policy.json",
 		LAN:            []string{"192.168.1.0/24"},
 		Local:          []string{"192.168.1.1/32"},
+		Proxy: &Proxy{
+			Kind: "generic", Mode: "tproxy", Service: "proxy.service", TPROXYPort: 12345,
+			PolicySource: "/etc/clatch/source-policy.json", DNSAddress: "127.0.0.1", DNSPort: 53,
+		},
 	}
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
@@ -159,7 +171,7 @@ func TestConfigAndSourceOmitEmptyAndPrimitives(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, forbidden := range []string{`"rules_file"`, `"proxy"`, `"lan_icmp_diagnostic"`, `"probe_routes"`} {
+	for _, forbidden := range []string{`"rules_file"`, `"lan_icmp_diagnostic"`, `"probe_routes"`} {
 		if strings.Contains(string(rawCfg), forbidden) {
 			t.Fatalf("Config JSON should omit empty field %s: %s", forbidden, string(rawCfg))
 		}

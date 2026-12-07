@@ -18,8 +18,6 @@ import (
 	"clatch-gateway/internal/system"
 )
 
-const v2rayADefaultEnvPath = "/etc/default/v2raya"
-
 // UninstallOptions controls `clatch uninstall` behavior.
 type UninstallOptions struct {
 	ConfigPath    string
@@ -46,19 +44,14 @@ type uninstallPlan struct {
 	clatchFiles    []string
 	configFiles    []string
 	hasIfupPreUp   bool
-	hasV2RayAHook  bool
 	actions        []string
 }
 
 func scanUninstallPlan(opts UninstallOptions) uninstallPlan {
 	var p uninstallPlan
 	p.cfg, p.cfgErr = policy.ReadConfig(opts.ConfigPath)
-	if p.cfgErr == nil {
-		if p.cfg.Proxy != nil {
-			p.serviceUnit = p.cfg.Proxy.Service
-		} else {
-			p.serviceUnit = strings.TrimSuffix(p.cfg.NativeService, ".service") + ".service"
-		}
+	if p.cfgErr == nil && p.cfg.Proxy != nil {
+		p.serviceUnit = p.cfg.Proxy.Service
 	}
 
 	dropInUnits := []string{"networking.service", "systemd-networkd.service", "nftables.service"}
@@ -84,8 +77,6 @@ func scanUninstallPlan(opts UninstallOptions) uninstallPlan {
 		filepath.Join("/etc/systemd/system", GuardUnit),
 		defaultSysctl,
 		retainedSysctl,
-		hookPath,
-		"/usr/local/sbin/gateway-whitelist",
 		binaryPath,
 	}
 	for _, path := range candidates {
@@ -108,12 +99,11 @@ func scanUninstallPlan(opts UninstallOptions) uninstallPlan {
 			opts.ConfigPath,
 			defaultPolicy,
 			defaultSource,
+			defaultSource + ".geoip-state.json",
 			defaultRules,
 			installState,
-			nativePinsRecord,
 			policy.DefaultConfigDir + "/clatch-nft.sha256",
 			filepath.Join(policyDir, "clatch-policy-pending.json"),
-			filepath.Join(policyDir, "pending-native-tun-generation.json"),
 		} {
 			if _, err := os.Lstat(path); err == nil {
 				p.configFiles = append(p.configFiles, path)
@@ -124,11 +114,6 @@ func scanUninstallPlan(opts UninstallOptions) uninstallPlan {
 	if raw, err := os.ReadFile(interfacesPath); err == nil {
 		if _, changed := stripClatchPreUpLines(string(raw)); changed {
 			p.hasIfupPreUp = true
-		}
-	}
-	if raw, err := os.ReadFile(v2rayADefaultEnvPath); err == nil {
-		if _, changed := stripV2RayAHookLines(string(raw), hookPath); changed {
-			p.hasV2RayAHook = true
 		}
 	}
 
@@ -146,9 +131,6 @@ func scanUninstallPlan(opts UninstallOptions) uninstallPlan {
 	}
 	if p.hasIfupPreUp {
 		p.actions = append(p.actions, "remove Clatch pre-up hook from "+interfacesPath)
-	}
-	if p.hasV2RayAHook {
-		p.actions = append(p.actions, "remove V2RAYA_TRANSPARENT_HOOK from "+v2rayADefaultEnvPath)
 	}
 	for _, f := range p.clatchFiles {
 		p.actions = append(p.actions, "remove "+f)
@@ -242,27 +224,10 @@ func Uninstall(opts UninstallOptions) (UninstallResult, error) {
 				res.Warnings = append(res.Warnings, fmt.Sprintf("update %s: %v", interfacesPath, err))
 			}
 		}
-		if plan.hasV2RayAHook {
-			if err := rewriteFileAtomic(v2rayADefaultEnvPath, func(s string) (string, bool) { return stripV2RayAHookLines(s, hookPath) }); err != nil {
-				res.Warnings = append(res.Warnings, fmt.Sprintf("update %s: %v", v2rayADefaultEnvPath, err))
-			}
-		}
 
 		if err := gateway.WithLock(func() error {
 			clearDeployPause(opts.ConfigPath)
 			if plan.cfgErr == nil {
-				if plan.cfg.NativeTUN {
-					if pins, pErr := nativePinPaths(); pErr == nil {
-						for _, oldPin := range pins {
-							if oldPin == plan.cfg.Pins {
-								continue
-							}
-							if _, sErr := os.Lstat(oldPin); sErr == nil {
-								_, _ = guard.Prune(plan.cfg.Interface, plan.cfg.Pins, oldPin)
-							}
-						}
-					}
-				}
 				if _, err := os.Lstat(filepath.Join(plan.cfg.Pins, "link")); err == nil {
 					if err := guard.Detach(plan.cfg.Interface, plan.cfg.Pins); err != nil {
 						res.Warnings = append(res.Warnings, fmt.Sprintf("detach TCX: %v", err))

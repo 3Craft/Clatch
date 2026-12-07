@@ -56,6 +56,7 @@ func runInitProfile(args []string) (inspection, error) {
 	var fmtOpts formatOptions
 	var output, backend, mode, iface, addr, gw, policySrc string
 	var lan []string
+	var tproxyPort int
 	var force bool
 	fs := newFlagSet("init profile")
 	fmtOpts.bind(fs)
@@ -63,13 +64,14 @@ func runInitProfile(args []string) (inspection, error) {
 	fs.BoolVar(&force, "force", false, "overwrite")
 	fs.StringVar(&backend, "backend", "xray-core", "proxy backend")
 	fs.StringVar(&mode, "mode", "tproxy", "interception mode")
+	fs.IntVar(&tproxyPort, "tproxy-port", 0, "explicit TPROXY port (required for generic TPROXY)")
 	fs.StringVar(&iface, "interface", "", "egress interface")
 	fs.StringVar(&addr, "address", "", "host IPv4 CIDR")
 	fs.StringVar(&gw, "gateway", "", "gateway IPv4")
 	fs.StringVar(&policySrc, "policy", "/root/gateway-policy.json", "policy source path")
 	addCSVFlag(fs, "lan", "protected LAN CIDR(s)", &lan)
 	fArgs, pos := splitMixedFlags(args, map[string]bool{
-		"--format": true, "--output": true, "--backend": true, "--mode": true,
+		"--format": true, "--output": true, "--backend": true, "--mode": true, "--tproxy-port": true,
 		"--interface": true, "--address": true, "--gateway": true, "--lan": true, "--policy": true,
 	})
 	if err := fs.Parse(fArgs); err != nil || len(pos) > 0 {
@@ -111,24 +113,41 @@ func runInitProfile(args []string) (inspection, error) {
 	}
 
 	prof := deploy.InstallProfile{Schema: 1, Interface: iface, Address: addr, Gateway: gw, LAN: lan}
-	if backend == "v2raya" {
+	if tproxyPort < 0 || tproxyPort > 65535 {
+		return inspection{}, usageError("tproxy-port must be between 0 and 65535")
+	}
+	if backend == "generic" {
 		if mode != "tproxy" && mode != "tun" {
-			return inspection{}, usageError("v2raya mode must be tproxy or tun")
+			return inspection{}, usageError("generic mode must be tproxy or tun")
 		}
-		prof.NativeMode = mode
+		port := uint16(tproxyPort)
+		if mode == "tproxy" && port == 0 {
+			port = 12345
+		}
+		if mode == "tun" && port != 0 {
+			return inspection{}, usageError("TUN mode cannot set --tproxy-port")
+		}
+		prof.Proxy = &policy.Proxy{
+			Kind: "generic", Mode: mode, Service: "proxy.service", TPROXYPort: port,
+			PolicySource: policySrc, DNSAddress: "127.0.0.1", DNSPort: 53,
+		}
 	} else {
 		defaults := map[string][3]string{
 			"xray-core":  {"xray.service", "/usr/local/bin/xray", "/usr/local/etc/xray/config.json"},
 			"v2ray-core": {"v2ray.service", "/usr/local/bin/v2ray", "/usr/local/etc/v2ray/config.json"},
 			"mihomo":     {"mihomo.service", "/usr/local/bin/mihomo", "/etc/mihomo/config.yaml"},
+			"sing-box":   {"sing-box.service", "/usr/local/bin/sing-box", "/etc/sing-box/config.json"},
 		}
 		d, ok := defaults[backend]
 		if !ok {
 			return inspection{}, usageError(fmt.Sprintf("unsupported backend %q", backend))
 		}
+		if mode == "tun" && tproxyPort != 0 {
+			return inspection{}, usageError("TUN mode cannot set --tproxy-port")
+		}
 		prof.Proxy = &policy.Proxy{
 			Kind: backend, Mode: mode, Service: d[0], Binary: d[1], Config: d[2],
-			PolicySource: policySrc, DNSAddress: "127.0.0.1", DNSPort: 53,
+			TPROXYPort: uint16(tproxyPort), PolicySource: policySrc, DNSAddress: "127.0.0.1", DNSPort: 53,
 		}
 	}
 	if err := writeInitFile(output, prof, force); err != nil {
@@ -139,7 +158,7 @@ func runInitProfile(args []string) (inspection, error) {
 
 func runInitPolicy(args []string) (inspection, error) {
 	var fmtOpts formatOptions
-	var output, mihomoPath, geoipPath, dnsServer string
+	var output, mihomoPath, proxyPath, proxyKind, geoipPath, dnsServer string
 	var networks, geoipCodes []string
 	var force, resolve bool
 	fs := newFlagSet("init policy")
@@ -148,12 +167,15 @@ func runInitPolicy(args []string) (inspection, error) {
 	fs.BoolVar(&force, "force", false, "overwrite")
 	addCSVFlag(fs, "networks", "approved direct CIDR(s)", &networks)
 	fs.StringVar(&mihomoPath, "from-mihomo", "", "Mihomo YAML path")
+	fs.StringVar(&proxyPath, "from-proxy", "", "proxy config path (xray-core, v2ray-core, mihomo, or sing-box)")
+	fs.StringVar(&proxyKind, "proxy-kind", "auto", "proxy config kind")
 	fs.BoolVar(&resolve, "resolve", false, "resolve proxy domains")
 	fs.StringVar(&dnsServer, "dns", "", "DNS server")
 	fs.StringVar(&geoipPath, "geoip", "", "geoip.dat path")
 	addCSVFlag(fs, "geoip-code", "GeoIP country code(s)", &geoipCodes)
 	fArgs, pos := splitMixedFlags(args, map[string]bool{
 		"--format": true, "--output": true, "--networks": true, "--from-mihomo": true,
+		"--from-proxy": true, "--proxy-kind": true,
 		"--dns": true, "--geoip": true, "--geoip-code": true,
 	})
 	if err := fs.Parse(fArgs); err != nil || len(pos) > 0 {
@@ -166,7 +188,7 @@ func runInitPolicy(args []string) (inspection, error) {
 	if err != nil {
 		return inspection{}, err
 	}
-	inputs, _, err := resolvePolicyInputs(context.Background(), networks, "", mihomoPath, geoipPath, geoipCodes, resolve, dnsServer)
+	inputs, _, err := resolvePolicyInputs(context.Background(), networks, "", mihomoPath, proxyPath, proxyKind, geoipPath, geoipCodes, resolve, dnsServer)
 	if err != nil {
 		return inspection{jsonMode: jsonMode}, err
 	}

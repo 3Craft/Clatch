@@ -78,9 +78,9 @@ func TestHelpAndCompletionContractAlignment(t *testing.T) {
 		return false
 	}
 	for cmd, flags := range map[string][]string{
-		"whitelist":  {"--from-mihomo", "--resolve", "--dns", "--geoip", "--geoip-code"},
+		"whitelist":  {"--from-mihomo", "--from-proxy", "--proxy-kind", "--resolve", "--dns", "--geoip", "--geoip-code", "--source", "--url", "--sha256", "--sha256-url", "--proxy", "--max-churn", "--force"},
 		"install":    {"--trial", "--config", "--profile"},
-		"init":       {"--policy", "--from-mihomo", "--resolve", "--anchor", "--tun-cidr", "--expect-empty-aaaa"},
+		"init":       {"--policy", "--from-mihomo", "--from-proxy", "--proxy-kind", "--tproxy-port", "--resolve", "--anchor", "--tun-cidr", "--expect-empty-aaaa"},
 		"pf":         {"--tun", "--main", "--label", "--force", "--sync-mihomo", "--interface", "--limit"},
 		"watch":      {"--interval", "--once", "--sync-mihomo", "--dns"},
 		"pause":      {"--for", "--until-resume", "--persist", "--stop-capture", "--reason", "--config"},
@@ -88,7 +88,6 @@ func TestHelpAndCompletionContractAlignment(t *testing.T) {
 		"schema":     {"--list", "--json", "--format"},
 		"completion": {"--json", "--format"},
 		"nft":        {"--json", "--format"},
-		"native":     {"--stage", "--transparent-type", "--v2raya-confdir", "--config", "--check"},
 		"tproxy":     {"--json", "--format"},
 	} {
 		for _, f := range flags {

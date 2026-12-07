@@ -15,17 +15,17 @@ import (
 
 func TestWhitelistFlagOrderingAndValidation(t *testing.T) {
 	// Flags after subcommand must work identically to flags before subcommand.
-	req1, _, json1, err := parseWhitelistArgs([]string{"--config", "/tmp/c.json", "add", "198.51.100.1/32", "--apply", "--json"})
+	o1, err := parseUnifiedWhitelistArgs([]string{"--config", "/tmp/c.json", "add", "198.51.100.1/32", "--apply", "--json"})
 	if err != nil {
 		t.Fatalf("flags before subcommand failed: %v", err)
 	}
-	req2, _, json2, err := parseWhitelistArgs([]string{"add", "198.51.100.1/32", "--config", "/tmp/c.json", "--dns", "192.0.2.1:5353", "--apply", "--json"})
+	o2, err := parseUnifiedWhitelistArgs([]string{"add", "198.51.100.1/32", "--config", "/tmp/c.json", "--dns", "192.0.2.1:5353", "--apply", "--json"})
 	if err != nil {
 		t.Fatalf("flags after subcommand failed: %v", err)
 	}
-	if req1.Config != req2.Config || req1.Action != "add" || req2.Action != "add" ||
-		len(req2.Inputs) != 1 || req2.Inputs[0] != "198.51.100.1/32" || !req2.Apply || !json1 || !json2 || req2.DNS != "192.0.2.1:5353" {
-		t.Fatalf("parsed mismatch: req1=%+v req2=%+v", req1, req2)
+	if o1.config != o2.config || o1.action != "add" || o2.action != "add" ||
+		len(o2.inputs) != 1 || o2.inputs[0] != "198.51.100.1/32" || !o2.apply || !o1.json || !o2.json || o2.dns != "192.0.2.1:5353" {
+		t.Fatalf("parsed mismatch: o1=%+v o2=%+v", o1, o2)
 	}
 
 	// Invalid flag returns exit code 2 (not 1).

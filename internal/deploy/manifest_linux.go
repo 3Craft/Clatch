@@ -18,7 +18,6 @@ import (
 
 const (
 	binaryPath  = "/usr/local/sbin/clatch"
-	hookPath    = "/usr/local/libexec/clatch-v2raya-hook"
 	installLock = "/run/lock/clatch-install.lock"
 )
 

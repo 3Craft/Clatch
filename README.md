@@ -26,8 +26,9 @@ dependencies retain their upstream licenses.
 - **Linux systemd gateway target** (Debian 13+, Ubuntu 24.04+/26.04+, etc.):
   static IPv4 configured via either `ifupdown` (`/etc/network/interfaces`) or
   `systemd-networkd` / Netplan, `systemd`, `ping`, `traceroute`, and one
-  supported backend (`xray-core`, `v2ray-core`, `mihomo` TPROXY/TUN with
-  `tun.device: clatch-tun`, or native `v2rayA` TPROXY/TUN).
+  supported proxy core backend (`xray-core`, `v2ray-core`, `mihomo` TPROXY/TUN,
+  `sing-box` TPROXY/TUN, or `generic` TPROXY/TUN obeying `SO_MARK=128`;
+  Managed-TUN backends use `clatch-tun`).
 - **OpenWrt target** (25.12+): `netifd`, `firewall4`, `ip-full`, `tc-tiny`, and
   optionally `kmod-nft-tproxy` for LAN capture.
 - **macOS host guard & offline verifier**: `clatch` ships native macOS binaries
@@ -70,7 +71,9 @@ clatch install confirm
 Example templates for all supported backends are provided in `deploy/debian/`:
 - [standalone.example.json](deploy/debian/standalone.example.json) (Xray TPROXY)
 - [mihomo-tun.example.json](deploy/debian/mihomo-tun.example.json) (Mihomo managed TUN, `device: clatch-tun`)
-- [v2raya.example.json](deploy/debian/v2raya.example.json) (Native v2rayA)
+- [singbox-tproxy.example.json](deploy/debian/singbox-tproxy.example.json) (sing-box TPROXY, `default_mark: 128`)
+- [singbox-tun.example.json](deploy/debian/singbox-tun.example.json) (sing-box managed TUN, `interface_name: clatch-tun`)
+- [generic-tproxy.example.json](deploy/debian/generic-tproxy.example.json) (Generic contract TPROXY, `tproxy_port` + `SO_MARK=128`)
 - [policy.example.json](deploy/debian/policy.example.json) (Standalone CIDR policy source)
 - [health.example.json](deploy/debian/health.example.json) (Health check defaults)
 
@@ -147,25 +150,28 @@ override saved values.
   On the gateway itself, `--conntrack` verifies tracked HTTPS flows (including
   native v2rayA TUN reply tuples).
 
-### Whitelist and policy updates
+### Whitelist and CN GeoIP updates
 
-For native v2rayA gateways, preview changes first and commit with `--apply`
-(flags may appear before or after the subcommand):
+Across Linux systemd gateways, OpenWrt routed-WAN routers, and macOS hosts,
+`clatch whitelist` is dry-run by default and applies atomically with `--apply`
+(updating `policy.json`, live eBPF/nftables or PF guard, and active TPROXY/TUN
+capture tables):
 
 ```sh
 clatch whitelist show
-clatch whitelist add 198.51.100.10/32
 clatch whitelist add 198.51.100.10/32 --apply
+clatch whitelist import --from-proxy /etc/sing-box/config.json --apply
 clatch whitelist import --file /root/direct-cidrs.txt --apply
-clatch whitelist refresh --apply
+
+# Controlled CN GeoIP refresh (preserves custom/proxy-node/LAN entries, enforces
+# SHA-256 verification, /7 supernet block, minimum prefix count, and churn guardrails):
+clatch whitelist refresh --geoip /usr/local/share/xray/geoip.dat
+clatch whitelist refresh --geoip /usr/local/share/xray/geoip.dat --apply
+clatch whitelist refresh --source v2fly --proxy socks5://127.0.0.1:1080 --apply
+clatch whitelist refresh --source loyalsoldier --save-geoip /etc/clatch/geoip.dat --apply
 ```
 
-For OpenWrt routed-WAN and macOS hosts, `clatch whitelist import` also supports
-`--from-mihomo <YAML> [--resolve --dns <IP>]`, `--geoip <geoip.dat> [--geoip-code CN]`,
-and `--replace` (dry-run by default; add `--apply` to persist and live-reload).
-
-For standalone backends (`xray-core`, `v2ray-core`, `mihomo`), update direct
-CIDRs atomically through the old/new intersection:
+Manual two-phase intersection transactions remain available for Linux gateways:
 
 ```sh
 clatch policy stage /etc/clatch/config.json /root/policy-tx /root/new-policy.json
@@ -327,7 +333,7 @@ Release artifacts are written to `dist/clatch-linux-amd64`,
 
 - See [docs/verification.md](docs/verification.md) for the tested backends,
   hardware targets, and packet leak verification matrix.
-- Low-level subcommands (`bpf`, `nft render`, `pf`, `native`, `tproxy`,
+- Low-level subcommands (`bpf`, `nft render`, `pf`, `tproxy`,
   `managed-tun`) remain available for advanced diagnostics and custom wiring.
   In `clatch bpf`, passing `-` as the object path selects the embedded eBPF
   object.

@@ -19,7 +19,6 @@ import (
 	"clatch-gateway/internal/firewall"
 	"clatch-gateway/internal/guard"
 	"clatch-gateway/internal/health"
-	"clatch-gateway/internal/native"
 	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/system"
 	"golang.org/x/net/dns/dnsmessage"
@@ -55,11 +54,7 @@ func PendingPolicy(config policy.Config, path string) (*PendingPolicyStatus, err
 	if err != nil || !found {
 		return nil, err
 	}
-	status := &PendingPolicyStatus{State: tx.State, Directory: tx.Directory}
-	if config.IsNative() && filepath.Base(tx.Directory) == "guard" {
-		status.RollbackDeadline, err = system.TimerDeadline(filepath.Base(filepath.Dir(tx.Directory)) + ".timer")
-	}
-	return status, err
+	return &PendingPolicyStatus{State: tx.State, Directory: tx.Directory}, nil
 }
 
 func PolicyTransaction(action, path, dir, source, geoIP string) (string, error) {
@@ -98,19 +93,6 @@ func stagePolicy(path, directory, input, geoIP string) (string, error) {
 }
 
 func approvalFromSource(config policy.Config, input, geoIP string) (policy.Approved, error) {
-	if config.IsNative() {
-		var raw json.RawMessage
-		var err error
-		if input == "" {
-			raw, err = native.ReadWhitelist(config)
-		} else {
-			raw, err = os.ReadFile(input)
-		}
-		if err != nil {
-			return policy.Approved{}, err
-		}
-		return native.Approval(config, raw, geoIP)
-	}
 	if config.Proxy == nil || geoIP != "" {
 		return policy.Approved{}, fmt.Errorf("standalone policy requires a configured backend and explicit CIDRs")
 	}
@@ -136,11 +118,6 @@ func stageApproval(gate *Gate, directory string, next policy.Approved) (string, 
 	}
 	if _, err := gate.Verify(); err != nil {
 		return "", err
-	}
-	if gate.Config.IsNative() {
-		if err := native.CheckWhitelist(gate.Config, gate.Approved); err != nil {
-			return "", err
-		}
 	}
 	restricted, err := restrictPolicy(gate.Config, gate.Approved, next)
 	if err != nil {
@@ -287,18 +264,6 @@ func finishPolicy(path, directory, action string) (string, error) {
 		return "", err
 	}
 	if action == "commit" {
-		if config.IsNative() {
-			if err := native.CheckApproved(config, target); err != nil {
-				return "", err
-			}
-			capture := target
-			if config.NativeTUN {
-				capture = tx.Restricted
-			}
-			if err := native.VerifyCapture(config, capture); err != nil {
-				return "", err
-			}
-		}
 		if err := checkBackendDNSForPath(config, path); err != nil {
 			return "", err
 		}
@@ -342,11 +307,6 @@ func applyTransaction(gate *Gate, target policy.Approved, shrinking bool) error 
 	if err := firewall.Apply(rules, gate.Config.RulesFile, gate.fingerprintPath()); err != nil {
 		return err
 	}
-	if gate.Config.NativeTUN && settings.TrustedTUNIfindex != 0 {
-		if err := native.InstallCapture(gate.Config, target); err != nil {
-			return err
-		}
-	}
 	if !shrinking {
 		if err := guard.UpdatePolicy(gate.Config.Pins, entries); err != nil {
 			return err
@@ -357,17 +317,11 @@ func applyTransaction(gate *Gate, target policy.Approved, shrinking bool) error 
 	return err
 }
 
-const nativeDNS = "127.2.0.17:53"
-
 func CheckBackendDNS(config policy.Config) error {
 	return checkBackendDNSForPath(config, policy.DefaultConfigPath)
 }
 
 func checkBackendDNSForPath(config policy.Config, configPath string) error {
-	if config.IsNative() {
-		domains := health.ProbeADomainsForConfig(configPath, []string{"www.baidu.com.", "ip.fm."})
-		return verifyDNSAt(config.NativeService, nativeDNS, domains)
-	}
 	address := net.JoinHostPort(config.Proxy.DNSAddress, strconv.Itoa(int(config.Proxy.DNSPort)))
 	domains := health.ProbeADomainsForConfig(configPath, []string{"www.baidu.com."})
 	return verifyDNSAt(config.Proxy.Service, address, domains)
@@ -410,12 +364,6 @@ func verifyDNSAt(service, address string, names []string) error {
 }
 
 func checkTransactionSource(config policy.Config, approved policy.Approved) error {
-	if config.IsNative() {
-		if err := native.CheckWhitelist(config, approved); err != nil {
-			return err
-		}
-		return native.CheckSavedGeoIP(config, approved)
-	}
 	return config.CheckSource(approved)
 }
 
@@ -464,30 +412,10 @@ func recoverPolicy(config policy.Config, path string) error {
 		return system.WriteJSONAtomic(transactionFile(directory), tx, 0600)
 	}
 	// Recover the old source before either the backend or the network is opened.
-	service := config.NativeService
-	if config.Proxy != nil {
-		service = config.Proxy.Service
-	}
-	if err := requireInactive(service); err != nil {
+	if err := requireInactive(config.Proxy.Service); err != nil {
 		return err
 	}
-	if config.IsNative() {
-		if err := native.CheckSavedGeoIP(config, tx.Old); err != nil {
-			return err
-		}
-		current, err := native.ReadWhitelist(config)
-		if err != nil {
-			return err
-		}
-		if !native.SameWhitelist(current, tx.Old.Whitelist) {
-			if !native.SameWhitelist(current, tx.Desired.Whitelist) {
-				return fmt.Errorf("concurrent native whitelist change")
-			}
-			if err := native.ReplaceWhitelist(config, tx.Desired.Whitelist, tx.Old.Whitelist); err != nil {
-				return err
-			}
-		}
-	} else if err := system.WriteAtomic(config.Proxy.PolicySource, append(tx.Old.SourcePolicy, '\n'), 0600); err != nil {
+	if err := system.WriteAtomic(config.Proxy.PolicySource, append(tx.Old.SourcePolicy, '\n'), 0600); err != nil {
 		return err
 	}
 	if err := system.WriteJSONAtomic(config.ApprovedPolicy, tx.Old, 0600); err != nil {

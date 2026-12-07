@@ -22,7 +22,6 @@ import (
 	"clatch-gateway/internal/gateway"
 	"clatch-gateway/internal/guard"
 	"clatch-gateway/internal/health"
-	"clatch-gateway/internal/native"
 	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/system"
 )
@@ -50,6 +49,7 @@ var initLinuxEngine = sync.OnceValue(func() *engine.Engine {
 		Capture: gateway.CaptureHooks{
 			Stop:    capture.StopActiveSingleArm,
 			Restore: capture.RestoreSingleArm,
+			Refresh: capture.RefreshActiveSingleArm,
 		},
 	})
 	reg.Register(gateway.RoutedDriver{
@@ -90,27 +90,7 @@ func runPFLog(_ []string, _, _ io.Writer) (inspection, error) {
 	return inspection{}, unsupportedPlatformFor("pf log", "macOS")
 }
 
-func runPlatformHealth(ctx context.Context, cfg policy.LoadedConfig, req health.Request) (health.Report, error) {
-	if req.Marks && cfg.Mode == policy.ModeSingleArm && cfg.Single != nil && cfg.Single.NativeTUN {
-		c := *cfg.Single
-		req.PrepareTUN = func(_ string) (*health.TUNProbeExpectation, error) {
-			snap, err := native.Inspect(c)
-			if err != nil {
-				return nil, err
-			}
-			approved, err := c.ReadApproved()
-			if err != nil {
-				return nil, err
-			}
-			tunIP := netip.MustParseAddr(native.TUNIPv4)
-			return &health.TUNProbeExpectation{
-				Egress: c.Interface, Tunnel: snap.Device,
-				Gateway: c.LocalPrefixes[0].Addr(), TUNIPv4: tunIP,
-				BypassMark: native.TUNBypassMark,
-				Direct:     approved.Prefixes,
-			}, nil
-		}
-	}
+func runPlatformHealth(ctx context.Context, _ policy.LoadedConfig, req health.Request) (health.Report, error) {
 	return health.Check(ctx, req)
 }
 
@@ -237,43 +217,6 @@ func runInstall(args []string) (inspection, error) {
 	return inspection{jsonMode: jsonMode, value: res, text: string(raw) + "\n"}, nil
 }
 
-func runNativeWhitelist(o whitelistCLIOpts) (inspection, error) {
-	inputs := o.inputs
-	if o.file != "" {
-		fromFile, err := readCIDRFile(o.file)
-		if err != nil {
-			return inspection{jsonMode: o.json}, err
-		}
-		inputs = append(inputs, fromFile...)
-	}
-	req := gateway.WhitelistRequest{
-		Config: o.config, Action: o.action, Inputs: inputs, Apply: o.apply, Replace: o.replace,
-		DNS: o.dnsServer, GeoIP: o.geoip, Backup: o.backups, ConfDir: o.confdir, Service: o.service,
-	}
-	if o.action == "restore" && len(inputs) == 1 && req.Backup == "" {
-		req.Backup = inputs[0]
-		req.Inputs = nil
-	}
-	res, err := gateway.Whitelist(req)
-	if err != nil {
-		return inspection{jsonMode: o.json}, err
-	}
-	raw, _ := json.MarshalIndent(res, "", "  ")
-	return inspection{jsonMode: o.json, value: res, text: string(raw) + "\n"}, nil
-}
-
-// parseWhitelistArgs is retained for Linux CLI contract tests.
-func parseWhitelistArgs(args []string) (gateway.WhitelistRequest, bool, bool, error) {
-	o, err := parseUnifiedWhitelistArgs(args)
-	if err != nil {
-		return gateway.WhitelistRequest{}, false, o.json, err
-	}
-	return gateway.WhitelistRequest{
-		Config: o.config, Action: o.action, Inputs: o.inputs, Apply: o.apply, Replace: o.replace,
-		DNS: o.dnsServer, GeoIP: o.geoip, Backup: o.backups, ConfDir: o.confdir, Service: o.service,
-	}, o.all, o.json, nil
-}
-
 func runLinuxLowLevel(cmd string, args []string) (inspection, error) {
 	switch cmd {
 	case "policy":
@@ -286,8 +229,6 @@ func runLinuxLowLevel(cmd string, args []string) (inspection, error) {
 		}
 		msg, err := gateway.PolicyTransaction(args[0], args[1], args[2], src, "")
 		return inspection{jsonMode: wantJSON(args), value: map[string]string{"result": msg}, text: msg + "\n"}, err
-	case "native":
-		return runNativeCmd(args)
 	case "tproxy":
 		return runTProxyCmd(args)
 	case "managed-tun":
@@ -307,49 +248,6 @@ func runLinuxLowLevel(cmd string, args []string) (inspection, error) {
 		return runBPFCmd(args)
 	default:
 		return inspection{}, usageError("unknown command " + cmd)
-	}
-}
-
-func runNativeCmd(args []string) (inspection, error) {
-	if len(args) == 0 {
-		return inspection{}, usageError("usage: clatch native inspect|bind|unbind|hook ...")
-	}
-	sub, rest := args[0], args[1:]
-	switch sub {
-	case "inspect":
-		cfg := policy.DefaultConfigPath
-		if len(rest) == 1 {
-			cfg = rest[0]
-		}
-		c, err := policy.ReadConfig(cfg)
-		if err != nil {
-			return inspection{jsonMode: true}, err
-		}
-		res, err := native.Inspect(c)
-		return inspection{jsonMode: true, value: res}, err
-	case "bind", "unbind":
-		cfg := policy.DefaultConfigPath
-		if len(rest) == 1 {
-			cfg = rest[0]
-		}
-		res, err := gateway.NativeBind(cfg, sub == "bind")
-		return inspection{jsonMode: true, value: res}, err
-	case "hook":
-		var cfg, confdir, stage, mode string
-		var check bool
-		fs := newFlagSet("native hook")
-		fs.StringVar(&cfg, "config", policy.DefaultConfigPath, "config")
-		fs.StringVar(&confdir, "v2raya-confdir", "", "confdir")
-		fs.StringVar(&stage, "stage", "", "stage")
-		fs.StringVar(&mode, "transparent-type", "", "mode")
-		fs.BoolVar(&check, "check", false, "check")
-		if err := fs.Parse(rest); err != nil {
-			return inspection{}, usageError(err.Error())
-		}
-		res, err := gateway.NativeHook(cfg, confdir, stage, mode, check)
-		return inspection{jsonMode: true, value: res}, err
-	default:
-		return inspection{}, usageError("unknown native subcommand " + sub)
 	}
 }
 

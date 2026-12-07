@@ -6,11 +6,95 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"clatch-gateway/internal/policy"
 
 	"go.yaml.in/yaml/v3"
 )
+
+func init() {
+	registerAdapter(mihomoAdapter{})
+}
+
+type mihomoAdapter struct{}
+
+func (mihomoAdapter) Kind() string { return "mihomo" }
+
+func (mihomoAdapter) SupportsMode(mode string) bool { return mode == "tproxy" || mode == "tun" }
+
+func (mihomoAdapter) ForbiddenEnvVars() []string { return nil }
+
+func (mihomoAdapter) DropInUnsetEnv() []string { return nil }
+
+func (mihomoAdapter) InspectContract(cfg policy.Config) (Contract, error) {
+	info, err := ReadMihomo(cfg)
+	if err != nil {
+		return Contract{}, err
+	}
+	if cfg.IsTUN() {
+		return Contract{
+			Kind:       "mihomo",
+			Mode:       "tun",
+			TUNDevice:  ManagedTUNDevice,
+			BypassMark: BypassMark,
+		}, nil
+	}
+	if cfg.Proxy.TPROXYPort != 0 && cfg.Proxy.TPROXYPort != info.TPROXYPort {
+		return Contract{}, fmt.Errorf("mihomo configured tproxy_port %d differs from %s port %d", cfg.Proxy.TPROXYPort, cfg.Proxy.Config, info.TPROXYPort)
+	}
+	return Contract{
+		Kind:       "mihomo",
+		Mode:       "tproxy",
+		TPROXYPort: info.TPROXYPort,
+		BypassMark: BypassMark,
+	}, nil
+}
+
+func (mihomoAdapter) ValidateServiceArgs(cfg policy.Config, args []string) error {
+	values, err := commandValues(args, "-f", "-d")
+	if err != nil || values["-f"] != cfg.Proxy.Config {
+		return fmt.Errorf("mihomo service must specify the approved configuration file")
+	}
+	directory := values["-d"]
+	if directory != "" && (!filepath.IsAbs(directory) || filepath.Clean(directory) != directory) {
+		return fmt.Errorf("mihomo data directory must be canonical and absolute")
+	}
+	return nil
+}
+
+func (mihomoAdapter) BinaryCheck(cfg policy.Config, args []string) (BinaryCheckSpec, error) {
+	values, _ := commandValues(args, "-f", "-d")
+	testArgs := []string{"-t", "-f", cfg.Proxy.Config}
+	if dir := values["-d"]; dir != "" {
+		testArgs = append(testArgs, "-d", dir)
+	}
+	return BinaryCheckSpec{
+		VersionArgs: []string{"-v"},
+		CheckVersion: func(out string) bool {
+			return strings.HasPrefix(strings.ToLower(out), "mihomo ")
+		},
+		TestArgs: testArgs,
+	}, nil
+}
+
+func (mihomoAdapter) ExtractNodes(configPath string) (NodeExtractResult, error) {
+	ext, err := policy.ExtractMihomoNodes(configPath)
+	if err != nil {
+		return NodeExtractResult{}, err
+	}
+	return NodeExtractResult{
+		Kind:          "mihomo",
+		ConfigPath:    ext.ConfigPath,
+		ProxyCount:    ext.ProxyCount,
+		ProviderFiles: ext.ProviderFiles,
+		ProxyIPv4s:    ext.ProxyIPv4s,
+		ProxyDomains:  ext.ProxyDomains,
+		TUNMatchCIDRs: ext.TUNMatchCIDRs,
+		Nameservers:   ext.Nameservers,
+	}, nil
+}
 
 type Mihomo struct {
 	TPROXYPort uint16

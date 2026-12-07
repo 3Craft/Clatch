@@ -49,11 +49,11 @@ func TestHelpJSONCatalogAndAllCommands(t *testing.T) {
 		t.Fatalf("unexpected manifest: tool=%q schema=%d commands=%d", manifest.Tool, manifest.CLISchemaVersion, len(manifest.Commands))
 	}
 
-	// Verify single command JSON help and human help include flags (e.g. whitelist --apply, --dns-server).
+	// Verify single command JSON help and human help include flags (e.g. whitelist --apply, --from-proxy).
 	stdout.Reset()
 	stderr.Reset()
 	if code := execute([]string{"whitelist", "--help"}, &stdout, &stderr); code != 0 ||
-		!strings.Contains(stdout.String(), "--apply") || !strings.Contains(stdout.String(), "--dns-server") {
+		!strings.Contains(stdout.String(), "--apply") || !strings.Contains(stdout.String(), "--from-proxy") {
 		t.Fatalf("whitelist --help missing flags: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 
@@ -144,8 +144,10 @@ func TestInitGeneratesValidConfigs(t *testing.T) {
 		{"v2ray-core", "tproxy"},
 		{"mihomo", "tproxy"},
 		{"mihomo", "tun"},
-		{"v2raya", "tproxy"},
-		{"v2raya", "tun"},
+		{"sing-box", "tproxy"},
+		{"sing-box", "tun"},
+		{"generic", "tproxy"},
+		{"generic", "tun"},
 	} {
 		outPath := filepath.Join(dir, tc.backend+"-"+tc.mode+".json")
 		var stdout, stderr bytes.Buffer
@@ -353,5 +355,70 @@ func writeJSONFile(t *testing.T, path string, value any) {
 	}
 	if err := os.WriteFile(path, append(data, '\n'), 0600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestFromProxyNodeExtractionCLI(t *testing.T) {
+	dir := t.TempDir()
+	sbPath := filepath.Join(dir, "singbox.json")
+	if err := os.WriteFile(sbPath, []byte(`{
+		"inbounds": [{"type": "tproxy", "listen_port": 12345}],
+		"outbounds": [
+			{"type": "direct"},
+			{"type": "vless", "server": "203.0.113.44", "server_port": 443}
+		],
+		"route": {"default_mark": 128}
+	}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	polPath := filepath.Join(dir, "policy.json")
+	var stdout, stderr bytes.Buffer
+	if code := execute([]string{"init", "policy", "--networks", "192.0.2.0/24", "--from-proxy", sbPath, "--output", polPath, "--json"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("init policy --from-proxy failed: code=%d stderr=%q stdout=%q", code, stderr.String(), stdout.String())
+	}
+	src, err := policy.ReadSource(polPath)
+	if err != nil {
+		t.Fatalf("ReadSource failed: %v", err)
+	}
+	found := false
+	for _, net := range src.Networks {
+		if net == "203.0.113.44/32" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected 203.0.113.44/32 extracted from sing-box config, got %v", src.Networks)
+	}
+
+	// Whitelist import --from-proxy dry-run against a standalone config.json
+	xrayPath := filepath.Join(dir, "xray.json")
+	if err := os.WriteFile(xrayPath, []byte(`{
+		"inbounds": [{"protocol": "dokodemo-door", "port": 12345, "settings": {"followRedirect": true, "network": "tcp,udp"}, "streamSettings": {"sockopt": {"tproxy": "tproxy"}}}],
+		"outbounds": [
+			{"protocol": "vless", "settings": {"vnext": [{"address": "198.51.100.99"}]}, "streamSettings": {"sockopt": {"mark": 128}}},
+			{"protocol": "freedom", "streamSettings": {"sockopt": {"mark": 128}}}
+		]
+	}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(dir, "config.json")
+	writeJSONFile(t, cfgPath, policy.Config{
+		Interface: "ens18", DiagnosticUID: 999, Pins: "/sys/fs/bpf/clatch",
+		ApprovedPolicy: filepath.Join(dir, "approved.json"),
+		LAN:            []string{"192.0.2.0/24"}, Local: []string{"192.0.2.10/32"},
+		Proxy: &policy.Proxy{
+			Kind: "xray-core", Mode: "tproxy", Service: "xray.service",
+			Binary: "/usr/local/bin/xray", Config: xrayPath,
+			PolicySource: polPath, DNSAddress: "127.0.0.1", DNSPort: 53,
+		},
+	})
+	stdout.Reset()
+	stderr.Reset()
+	if code := execute([]string{"whitelist", "import", "--config", cfgPath, "--from-proxy", xrayPath, "--json"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("whitelist import --from-proxy failed: code=%d stderr=%q stdout=%q", code, stderr.String(), stdout.String())
+	}
+	if !strings.Contains(stdout.String(), "198.51.100.99/32") || !strings.Contains(stdout.String(), `"proxy_extract"`) {
+		t.Fatalf("expected extracted xray node in whitelist JSON output, got: %s", stdout.String())
 	}
 }

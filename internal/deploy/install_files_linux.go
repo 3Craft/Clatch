@@ -7,9 +7,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
+
+	"clatch-gateway/internal/proxy"
 )
 
 func (p *installPlan) addNew(path string, data []byte, mode os.FileMode) error {
@@ -63,8 +64,8 @@ WantedBy=sysinit.target
 		}
 		backend += "ExecStartPre=+" + binaryPath + " " + kind + " start " + configPath + port + "\n"
 		backend += "ExecStopPost=+" + binaryPath + " " + kind + " stop\n"
-		if p.Config.Proxy.Kind == "xray-core" {
-			backend += "UnsetEnvironment=XRAY_LOCATION_CONFDIR XRAY_LOCATION_CONFIG\n"
+		if unset := proxy.DropInUnsetEnv(p.Config.Proxy.Kind); len(unset) > 0 {
+			backend += "UnsetEnvironment=" + strings.Join(unset, " ") + "\n"
 		}
 	}
 	// Preserve the baseline nftables loader and reinstall the Clatch table
@@ -119,34 +120,6 @@ WantedBy=sysinit.target
 		}
 		p.Changes = append(p.Changes, change{interfacesPath, interfaces, fileState{Exists: true, Mode: interfaces.Mode, Data: []byte(updated)}})
 	}
-	if p.Config.IsNative() {
-		return p.nativeFiles()
-	}
-	return nil
-}
-
-func (p *installPlan) nativeFiles() error {
-	const environment = "/etc/default/v2raya"
-	if err := p.addNew(hookPath, wrapper("native hook"), 0755); err != nil {
-		return err
-	}
-	if err := p.addNew("/usr/local/sbin/gateway-whitelist", wrapper("whitelist"), 0755); err != nil {
-		return err
-	}
-	before, err := readFile(environment)
-	if err != nil {
-		return err
-	}
-	text := string(before.Data)
-	if regexp.MustCompile(`(?m)^\s*(export\s+)?V2RAYA_TRANSPARENT_HOOK\s*=`).MatchString(text) {
-		return fmt.Errorf("existing native manager hook requires review at %s", environment)
-	}
-	mode := before.Mode
-	if !before.Exists {
-		mode = 0600
-	}
-	text = strings.TrimRight(text, "\n") + "\nV2RAYA_TRANSPARENT_HOOK=" + hookPath + "\n"
-	p.Changes = append(p.Changes, change{environment, before, fileState{Exists: true, Mode: mode, Data: []byte(text)}})
 	return nil
 }
 

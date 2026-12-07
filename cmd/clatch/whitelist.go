@@ -8,12 +8,14 @@ import (
 	"strings"
 
 	"clatch-gateway/internal/policy"
+	"clatch-gateway/internal/proxy"
 )
 
 const maxWhitelistImportBytes = 1 << 20 // 1 MiB
 
 type policyImportMeta struct {
 	Mihomo        *policy.MihomoExtractResult `json:"mihomo,omitempty"`
+	ProxyExtract  *proxy.NodeExtractResult    `json:"proxy_extract,omitempty"`
 	ResolvedIPv4s []string                    `json:"resolved_ipv4s,omitempty"`
 	Unresolved    map[string]string           `json:"unresolved_domains,omitempty"`
 	GeoIPPrefixes int                         `json:"geoip_prefixes,omitempty"`
@@ -54,8 +56,9 @@ func readCIDRFile(path string) ([]string, error) {
 	return out, nil
 }
 
-// resolvePolicyInputs aggregates CIDRs from positional/CLI entries, --file, --from-mihomo (+ --resolve), and --geoip.
-func resolvePolicyInputs(ctx context.Context, direct []string, filePath, mihomoPath, geoipPath string, geoipCodes []string, resolve bool, dnsServer string) ([]string, policyImportMeta, error) {
+// resolvePolicyInputs aggregates CIDRs from positional/CLI entries, --file, --from-mihomo,
+// --from-proxy (+ --proxy-kind, --resolve), and --geoip.
+func resolvePolicyInputs(ctx context.Context, direct []string, filePath, mihomoPath, proxyPath, proxyKind, geoipPath string, geoipCodes []string, resolve bool, dnsServer string) ([]string, policyImportMeta, error) {
 	var inputs []string
 	inputs = append(inputs, direct...)
 	var meta policyImportMeta
@@ -66,6 +69,26 @@ func resolvePolicyInputs(ctx context.Context, direct []string, filePath, mihomoP
 		}
 		inputs = append(inputs, fromFile...)
 	}
+	resolveDomains := func(domains, fallbackNS []string) {
+		if !resolve || len(domains) == 0 {
+			return
+		}
+		dns := dnsServer
+		if dns == "" && len(fallbackNS) > 0 {
+			dns = fallbackNS[0]
+		}
+		resolved, unresolved := policy.ResolveDomainsIPv4(ctx, domains, dns)
+		meta.ResolvedIPv4s = append(meta.ResolvedIPv4s, resolved...)
+		if len(unresolved) > 0 {
+			if meta.Unresolved == nil {
+				meta.Unresolved = make(map[string]string, len(unresolved))
+			}
+			for k, v := range unresolved {
+				meta.Unresolved[k] = v
+			}
+		}
+		inputs = append(inputs, resolved...)
+	}
 	if mihomoPath != "" {
 		ext, err := policy.ExtractMihomoNodes(mihomoPath)
 		if err != nil {
@@ -73,16 +96,16 @@ func resolvePolicyInputs(ctx context.Context, direct []string, filePath, mihomoP
 		}
 		meta.Mihomo = &ext
 		inputs = append(inputs, ext.ProxyIPv4s...)
-		if resolve && len(ext.ProxyDomains) > 0 {
-			dns := dnsServer
-			if dns == "" && len(ext.Nameservers) > 0 {
-				dns = ext.Nameservers[0]
-			}
-			resolved, unresolved := policy.ResolveDomainsIPv4(ctx, ext.ProxyDomains, dns)
-			meta.ResolvedIPv4s = resolved
-			meta.Unresolved = unresolved
-			inputs = append(inputs, resolved...)
+		resolveDomains(ext.ProxyDomains, ext.Nameservers)
+	}
+	if proxyPath != "" {
+		ext, err := proxy.ExtractNodes(proxyKind, proxyPath)
+		if err != nil {
+			return nil, meta, err
 		}
+		meta.ProxyExtract = &ext
+		inputs = append(inputs, ext.ProxyIPv4s...)
+		resolveDomains(ext.ProxyDomains, ext.Nameservers)
 	}
 	if geoipPath != "" {
 		codes := geoipCodes
@@ -102,23 +125,31 @@ func resolvePolicyInputs(ctx context.Context, direct []string, filePath, mihomoP
 
 type whitelistCLIOpts struct {
 	formatOptions
-	config     string
-	explicit   bool
-	action     string
-	inputs     []string
-	apply      bool
-	replace    bool
-	all        bool
-	file       string
-	fromMihomo string
-	resolve    bool
-	dns        string
-	dnsServer  string
-	geoip      string
-	geoipCodes []string
-	backups    string
-	confdir    string
-	service    string
+	config          string
+	explicit        bool
+	action          string
+	inputs          []string
+	apply           bool
+	replace         bool
+	all             bool
+	file            string
+	fromMihomo      string
+	fromProxy       string
+	proxyKind       string
+	resolve         bool
+	dns             string
+	geoip           string
+	geoipCodes      []string
+	source          string
+	url             string
+	sha256          string
+	sha256URL       string
+	proxy           string
+	saveGeoIP       string
+	minPrefixes     int
+	minPrefixBits   int
+	maxChurnPercent int
+	force           bool
 }
 
 func parseUnifiedWhitelistArgs(args []string) (whitelistCLIOpts, error) {
@@ -134,19 +165,30 @@ func parseUnifiedWhitelistArgs(args []string) (whitelistCLIOpts, error) {
 	fs.BoolVar(&o.all, "all", false, "show all networks")
 	fs.StringVar(&o.file, "file", "", "import CIDR file")
 	fs.StringVar(&o.fromMihomo, "from-mihomo", "", "import Mihomo YAML")
+	fs.StringVar(&o.fromProxy, "from-proxy", "", "import proxy nodes from xray/v2ray/mihomo/sing-box config")
+	fs.StringVar(&o.proxyKind, "proxy-kind", "auto", "proxy config kind (auto, xray-core, v2ray-core, mihomo, sing-box)")
 	fs.BoolVar(&o.resolve, "resolve", false, "resolve proxy domains")
 	fs.StringVar(&o.dns, "dns", "", "DNS server")
-	fs.StringVar(&o.dnsServer, "dns-server", "", "native DNS server")
 	fs.StringVar(&o.geoip, "geoip", "", "geoip.dat path")
 	addCSVFlag(fs, "geoip-code", "GeoIP country code(s)", &o.geoipCodes)
-	fs.StringVar(&o.backups, "backups", "", "native backups dir")
-	fs.StringVar(&o.confdir, "confdir", "", "v2rayA confdir")
-	fs.StringVar(&o.service, "service", "", "v2rayA service")
+	fs.StringVar(&o.source, "source", "", "GeoIP HTTPS preset (v2fly, loyalsoldier)")
+	fs.StringVar(&o.url, "url", "", "GeoIP HTTPS download URL")
+	fs.StringVar(&o.sha256, "sha256", "", "expected SHA-256 hex digest for geoip.dat")
+	fs.StringVar(&o.sha256URL, "sha256-url", "", "HTTPS URL to .sha256sum file")
+	fs.StringVar(&o.proxy, "proxy", "", "HTTP/HTTPS/SOCKS5 proxy URL for GeoIP download")
+	fs.StringVar(&o.saveGeoIP, "save-geoip", "", "save verified downloaded geoip.dat to path")
+	fs.IntVar(&o.minPrefixes, "min-prefixes", 0, "minimum required extracted GeoIP prefixes")
+	fs.IntVar(&o.minPrefixBits, "min-prefix-bits", 0, "minimum allowed IPv4 prefix mask length (default 7)")
+	fs.IntVar(&o.maxChurnPercent, "max-churn", 0, "maximum allowed GeoIP churn percentage (default 35; -1 disables)")
+	fs.BoolVar(&o.force, "force", false, "override churn guardrail after reviewing diff")
 
 	valued := map[string]bool{
 		"--format": true, "--config": true, "--openwrt": true, "--file": true,
-		"--from-mihomo": true, "--dns": true, "--dns-server": true, "--geoip": true,
-		"--geoip-code": true, "--backups": true, "--confdir": true, "--service": true,
+		"--from-mihomo": true, "--from-proxy": true, "--proxy-kind": true,
+		"--dns": true, "--geoip": true, "--geoip-code": true,
+		"--source": true, "--url": true, "--sha256": true, "--sha256-url": true,
+		"--proxy": true, "--save-geoip": true, "--min-prefixes": true,
+		"--min-prefix-bits": true, "--max-churn": true,
 	}
 	fArgs, pos := splitMixedFlags(args, valued)
 	if err := fs.Parse(fArgs); err != nil {
@@ -171,9 +213,6 @@ func parseUnifiedWhitelistArgs(args []string) (whitelistCLIOpts, error) {
 		o.action = pos[0]
 		o.inputs = pos[1:]
 	}
-	if o.dnsServer == "" && o.dns != "" {
-		o.dnsServer = o.dns
-	}
 	return o, nil
 }
 
@@ -182,18 +221,8 @@ func runWhitelist(args []string) (inspection, error) {
 	if err != nil {
 		return inspection{jsonMode: wantJSON(args)}, err
 	}
-	resolved, mode, exists := policy.ResolveConfigPath(o.config, o.explicit)
+	resolved, _, _ := policy.ResolveConfigPath(o.config, o.explicit)
 	o.config = resolved
-
-	// Native v2rayA on Linux uses SQLite-backed whitelist workflow.
-	if mode == policy.ModeSingleArm && exists {
-		if cfg, loadErr := policy.LoadConfig(resolved); loadErr == nil && cfg.Single != nil && cfg.Single.IsNative() {
-			return runNativeWhitelist(o)
-		}
-	}
-	if mode == policy.ModeSingleArm && !exists {
-		return runNativeWhitelist(o)
-	}
 
 	cfg, err := policy.LoadConfig(resolved)
 	if err != nil {
@@ -210,10 +239,60 @@ func runWhitelist(args []string) (inspection, error) {
 		}
 	}
 
+	if o.action == "refresh" {
+		if len(o.inputs) > 0 {
+			return inspection{jsonMode: o.json}, usageError("whitelist refresh takes no positional CIDR arguments (use --geoip, --source, or --url)")
+		}
+		res, err := policy.RefreshLoadedGeoIP(context.Background(), cfg, policy.GeoIPRefreshRequest{
+			ConfigPath:      cfg.Path,
+			GeoIPPath:       o.geoip,
+			SourcePreset:    o.source,
+			URL:             o.url,
+			SHA256:          o.sha256,
+			SHA256URL:       o.sha256URL,
+			ProxyURL:        o.proxy,
+			SaveGeoIP:       o.saveGeoIP,
+			Codes:           o.geoipCodes,
+			MinPrefixes:     o.minPrefixes,
+			MinPrefixBits:   o.minPrefixBits,
+			MaxChurnPercent: o.maxChurnPercent,
+			Force:           o.force,
+			Apply:           o.apply,
+		}, reloadFn)
+		if err != nil {
+			return inspection{jsonMode: o.json, value: res}, err
+		}
+		var b strings.Builder
+		modeLabel := "preview (dry run)"
+		if res.Applied {
+			modeLabel = "applied"
+		} else if res.Unchanged {
+			modeLabel = "unchanged"
+		}
+		fmt.Fprintf(&b, "Whitelist GeoIP refresh %s (%s, codes=%s)\n", modeLabel, cfg.Mode, strings.Join(res.Codes, ","))
+		fmt.Fprintf(&b, "  Source:     %s\n", res.Source)
+		fmt.Fprintf(&b, "  SHA-256:    %s (verified=%t)\n", res.GeoIPSHA256, res.SHA256Verified)
+		fmt.Fprintf(&b, "  GeoIP sets: %d -> %d (+%d / -%d, churn=%.1f%%)\n",
+			res.PreviousGeoIP, res.NewGeoIP, res.GeoIPAdded, res.GeoIPRemoved, res.Guardrails.ChurnPercent)
+		fmt.Fprintf(&b, "  Preserved:  %d custom/node/LAN network(s)\n", res.PreservedCustom)
+		fmt.Fprintf(&b, "  Total:      %d direct network(s) (+%d / -%d policy diff)\n",
+			res.TotalNetworks, len(res.PolicyAdded), len(res.PolicyRemoved))
+		for _, w := range res.Guardrails.Warnings {
+			fmt.Fprintf(&b, "  Warning:    %s\n", w)
+		}
+		if res.SavedGeoIPPath != "" {
+			fmt.Fprintf(&b, "  Saved file: %s\n", res.SavedGeoIPPath)
+		}
+		if !res.Applied && !res.Unchanged {
+			b.WriteString("Re-run with --apply to persist and live-reload.\n")
+		}
+		return inspection{jsonMode: o.json, value: res, text: b.String()}, nil
+	}
+
 	var inputs []string
 	var meta policyImportMeta
 	if o.action != "show" {
-		inputs, meta, err = resolvePolicyInputs(context.Background(), o.inputs, o.file, o.fromMihomo, o.geoip, o.geoipCodes, o.resolve, o.dns)
+		inputs, meta, err = resolvePolicyInputs(context.Background(), o.inputs, o.file, o.fromMihomo, o.fromProxy, o.proxyKind, o.geoip, o.geoipCodes, o.resolve, o.dns)
 		if err != nil {
 			return inspection{jsonMode: o.json}, err
 		}
@@ -257,10 +336,11 @@ func runWhitelist(args []string) (inspection, error) {
 	}
 
 	var jsonVal any = res
-	if meta.Mihomo != nil || meta.GeoIPPrefixes > 0 {
+	if meta.Mihomo != nil || meta.ProxyExtract != nil || meta.GeoIPPrefixes > 0 {
 		jsonVal = map[string]any{
-			"whitelist": res, "mihomo": meta.Mihomo, "resolved_ipv4s": meta.ResolvedIPv4s,
-			"unresolved_domains": meta.Unresolved, "geoip_prefixes": meta.GeoIPPrefixes,
+			"whitelist": res, "mihomo": meta.Mihomo, "proxy_extract": meta.ProxyExtract,
+			"resolved_ipv4s": meta.ResolvedIPv4s, "unresolved_domains": meta.Unresolved,
+			"geoip_prefixes": meta.GeoIPPrefixes,
 		}
 	}
 	return inspection{jsonMode: o.json, value: jsonVal, text: b.String()}, nil

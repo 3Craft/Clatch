@@ -32,9 +32,6 @@ func runLinuxLowLevel(cmd string, args []string) (inspection, error) {
 func runInstall(args []string) (inspection, error) {
 	return inspection{jsonMode: wantJSON(args)}, unsupportedPlatformError("install")
 }
-func runNativeWhitelist(o whitelistCLIOpts) (inspection, error) {
-	return inspection{jsonMode: o.json}, unsupportedPlatformError("whitelist")
-}
 func runPFLog(_ []string, _, _ io.Writer) (inspection, error) {
 	return inspection{}, unsupportedPlatformFor("pf log", "macOS")
 }
