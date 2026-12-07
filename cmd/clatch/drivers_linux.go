@@ -68,8 +68,11 @@ func detectMacOSTUNDevices(_ policy.MacOSConfig) []string { return nil }
 
 func tryRunDiagnostic(args []string, stdout, stderr io.Writer) (bool, int) {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: clatch diagnostic ping|traceroute [--config CONFIG] [ARGS...]")
-		return true, 2
+		return true, emitResult(
+			inspection{jsonMode: wantJSON(args)},
+			usageError("usage: clatch diagnostic ping|traceroute [--config CONFIG] [ARGS...]"),
+			"diagnostic", stdout, stderr,
+		)
 	}
 	kind, rest := args[0], args[1:]
 	cfgPath := policy.DefaultConfigPath
@@ -78,10 +81,13 @@ func tryRunDiagnostic(args []string, stdout, stderr io.Writer) (bool, int) {
 	}
 	code, err := diagnostic.Run(kind, cfgPath, rest)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
 		if code == 0 {
-			return true, 1
+			code = 1
 		}
+		return true, emitResult(
+			inspection{jsonMode: wantJSON(args), exitCode: code},
+			err, "diagnostic", stdout, stderr,
+		)
 	}
 	return true, code
 }
