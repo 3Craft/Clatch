@@ -32,7 +32,7 @@ dependencies retain their upstream licenses.
 - **OpenWrt target** (25.12+): `netifd`, `firewall4`, `ip-full`, `tc-tiny`, and
   optionally `kmod-nft-tproxy` for LAN capture.
 - **macOS host guard & offline verifier**: `clatch` ships native macOS binaries
-  (`clatch-darwin-arm64` / `clatch-darwin-amd64`, or build locally via `make macos`)
+  (`clatch-darwin-arm64` / `clatch-darwin-amd64`, or build locally via `make`)
   both as a fail-closed PF host guard (`init macos`, `install`, `status`,
   `guard verify`, `explain --live`, `reload`, `watch`, `pf render/launchd/log`,
   `stats`, `health`, `whitelist`, `upgrade`, `uninstall`) and as an offline
@@ -148,7 +148,7 @@ override saved values.
   Clatch's built-in defaults, or customize them for your region and routing rules.
 - Run health probes from a host whose traffic follows the gateway under test.
   On the gateway itself, `--conntrack` verifies tracked HTTPS flows (including
-  native v2rayA TUN reply tuples).
+  TUN reply tuples).
 
 ### Whitelist and CN GeoIP updates
 
@@ -207,7 +207,7 @@ clatch policy commit /etc/clatch/config.json /root/policy-tx
   operation failed (or unsupported platform), `2` invalid arguments or unknown
   command.
 
-See [docs/agent-guide.md](docs/agent-guide.md) for a concise AI agent playbook.
+Run `clatch help --json` and `clatch schema --list --json` for machine-readable CLI and config contracts.
 
 ## OpenWrt
 
@@ -305,34 +305,35 @@ clears the floating state table entries and can interrupt existing connections.
 ## Build from Source
 
 Go 1.26 or newer builds both static Linux release binaries (`CGO_ENABLED=0`,
-embedded eBPF object) and native macOS binaries (`make macos`). Rebuilding
-the eBPF object itself requires Clang with a BPF target, Linux UAPI headers, and
-`libbpf` headers.
+embedded eBPF object) and native macOS binaries (`make` / `make build`).
+Rebuilding the eBPF object natively requires Clang with a BPF target, Linux UAPI
+headers, and `libbpf` headers; on macOS or any host without that toolchain,
+`make` automatically builds the eBPF object inside the included Debian container
+(`BPF_MODE=auto`, or pass `BPF_MODE=container` / `BPF_MODE=native` explicitly).
 
 ```sh
-make -j4                  # Linux & OpenWrt binaries (amd64, arm64, armv7, riscv64) with embedded eBPF
-make macos                # Native macOS binary for the current host arch
-make macos-all            # Both macOS release binaries (arm64, amd64)
-make -j4 release-binaries # All Linux/OpenWrt + macOS release binaries
-make test                 # Go unit tests with race detector
+make                      # Native binary for the current host (dist/clatch-<os>-<arch>)
+make -j4 linux            # All Linux & OpenWrt binaries (amd64, arm64, armv7, riscv64) with embedded eBPF
+make darwin               # Both macOS release binaries (arm64, amd64)
+make -j4 release          # All Linux/OpenWrt + macOS release binaries + dist/SHA256SUMS
+make verify               # Full local verification gate (matches CI)
+make help                 # List all targets and configurable variables
 ```
 
-On macOS or a host without the Linux BPF toolchain, build the eBPF object in the
-included Debian container first:
+For reproducible release builds from any host (always compiling the eBPF object
+in the included Debian container):
 
 ```sh
-make bpf-container
-make -j4 release-binaries VERSION=v0.1.0
+make -j4 release BPF_MODE=container VERSION=v0.2.0
 ```
 
 Release artifacts are written to `dist/clatch-linux-amd64`,
 `dist/clatch-linux-arm64`, `dist/clatch-linux-armv7`, `dist/clatch-linux-riscv64`,
-`dist/clatch-darwin-arm64`, and `dist/clatch-darwin-amd64`.
+`dist/clatch-darwin-arm64`, `dist/clatch-darwin-amd64`, and `dist/SHA256SUMS`.
 
 ## Verification and Low-Level Tools
 
-- See [docs/verification.md](docs/verification.md) for the tested backends,
-  hardware targets, and packet leak verification matrix.
+- Run `make verify` for the full offline verification gate (cross-platform `go vet`, race tests, cross-builds, shell checks, and CLI JSON smoke checks).
 - Low-level subcommands (`bpf`, `nft render`, `pf`, `tproxy`,
   `managed-tun`) remain available for advanced diagnostics and custom wiring.
   In `clatch bpf`, passing `-` as the object path selects the embedded eBPF

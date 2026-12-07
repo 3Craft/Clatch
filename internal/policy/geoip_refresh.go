@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -425,8 +426,8 @@ func evaluateGeoIPGuardrails(codes []string, prevGeoIP, newGeoIP, combined []net
 	}
 
 	if len(prevGeoIP) > 0 && maxChurn > 0 {
-		churn := float64(geoAdded+geoRemoved) * 100.0 / float64(len(prevGeoIP))
-		rep.ChurnPercent = float64(int(churn*10+0.5)) / 10.0
+		churn, rounded := SymmetricChurnPercent(len(prevGeoIP), geoAdded, geoRemoved)
+		rep.ChurnPercent = rounded
 		if churn > float64(maxChurn) {
 			msg := fmt.Sprintf("GeoIP churn %.1f%% (+%d/-%d vs %d previous) exceeds %d%% threshold", rep.ChurnPercent, geoAdded, geoRemoved, len(prevGeoIP), maxChurn)
 			if req.Force {
@@ -440,6 +441,21 @@ func evaluateGeoIPGuardrails(codes []string, prevGeoIP, newGeoIP, combined []net
 
 	rep.Passed = len(rep.Violations) == 0
 	return rep
+}
+
+// SymmetricChurnPercent computes the unrounded and 1-decimal rounded symmetric churn
+// percentage (added + removed) / oldCount * 100. Callers should compare thresholds
+// against raw to avoid rounding traps near 0% or integer cutoffs.
+func SymmetricChurnPercent(oldCount, added, removed int) (raw, rounded float64) {
+	if oldCount <= 0 {
+		if added+removed > 0 {
+			return 100.0, 100.0
+		}
+		return 0, 0
+	}
+	raw = float64(added+removed) * 100.0 / float64(oldCount)
+	rounded = math.Round(raw*10) / 10.0
+	return raw, rounded
 }
 
 func loadGeoIPDataset(ctx context.Context, req GeoIPRefreshRequest) (data []byte, sourceLabel, shaHex string, verified bool, err error) {

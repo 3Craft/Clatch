@@ -296,3 +296,27 @@ func TestGeoIPRefreshRemoteHTTPSAndSHA256Verification(t *testing.T) {
 		t.Fatalf("saved geoip.dat mismatch: err=%v len=%d want=%d", err, len(savedBytes), len(dat))
 	}
 }
+
+func TestSymmetricChurnPercentAndDiffPrefixFormatting(t *testing.T) {
+	if raw, rounded := SymmetricChurnPercent(0, 0, 0); raw != 0 || rounded != 0 {
+		t.Fatalf("empty->empty churn = (%v, %v), want (0, 0)", raw, rounded)
+	}
+	if raw, rounded := SymmetricChurnPercent(0, 1, 0); raw != 100.0 || rounded != 100.0 {
+		t.Fatalf("empty->nonempty churn = (%v, %v), want (100, 100)", raw, rounded)
+	}
+	// Tiny non-zero churn (<0.05%) rounds to 0.0 for display but keeps raw > 0 for threshold checks.
+	if raw, rounded := SymmetricChurnPercent(3000, 1, 0); raw <= 0 || rounded != 0 {
+		t.Fatalf("tiny churn = (%v, %v), want raw>0 and rounded==0", raw, rounded)
+	}
+	if raw, rounded := SymmetricChurnPercent(4, 1, 1); raw != 50.0 || rounded != 50.0 {
+		t.Fatalf("50%% churn = (%v, %v), want (50, 50)", raw, rounded)
+	}
+
+	// diffPrefixes must match canonical prefixString formatting (including IPv4-mapped IPv6).
+	mapped := netip.MustParsePrefix("::ffff:192.0.2.1/128")
+	added, removed := diffPrefixes(nil, []netip.Prefix{mapped})
+	want := Strings([]netip.Prefix{mapped})
+	if len(added) != 1 || len(removed) != 0 || added[0] != want[0] {
+		t.Fatalf("diffPrefixes formatting drifted from Strings(): got added=%v want=%v", added, want)
+	}
+}
