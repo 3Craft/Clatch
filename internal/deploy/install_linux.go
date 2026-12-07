@@ -9,10 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"reflect"
-	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"clatch-gateway/internal/firewall"
@@ -24,8 +21,7 @@ import (
 )
 
 const (
-	retainedSysctl   = "/etc/sysctl.d/99-zzzz-clatch-retained.conf"
-	nativePinsRecord = policy.DefaultConfigDir + "/native-tun-generations.json"
+	retainedSysctl = "/etc/sysctl.d/99-zzzz-clatch-retained.conf"
 )
 
 type installManifest struct {
@@ -316,56 +312,7 @@ func (m installManifest) checkInstallFiles(rollback bool) error {
 }
 
 func (m installManifest) matchesInstalled(item change, current fileState) bool {
-	if sameFile(current, item.After) {
-		return true
-	}
-	if !m.Config.NativeTUN || item.Path != configPath || !current.Exists || current.Mode != item.After.Mode {
-		return false
-	}
-	var expected, actual map[string]json.RawMessage
-	if json.Unmarshal(item.After.Data, &expected) != nil || json.Unmarshal(current.Data, &actual) != nil {
-		return false
-	}
-	var pins string
-	if json.Unmarshal(actual["pins"], &pins) != nil {
-		return false
-	}
-	known, err := nativePinPaths()
-	if err != nil || !slices.Contains(known, pins) {
-		return false
-	}
-	actual["pins"] = expected["pins"]
-	return reflect.DeepEqual(actual, expected)
-}
-
-func nativePinPaths() ([]string, error) {
-	var record struct {
-		Schema      int      `json:"schema"`
-		Original    string   `json:"original"`
-		Generations []string `json:"generations"`
-	}
-	raw, err := os.ReadFile(nativePinsRecord)
-	if errors.Is(err, os.ErrNotExist) {
-		return []string{defaultPins}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if json.Unmarshal(raw, &record) != nil || record.Schema != 1 || record.Original != defaultPins {
-		return nil, fmt.Errorf("invalid native TUN generation ownership record")
-	}
-	pins := []string{record.Original}
-	for _, path := range record.Generations {
-		if path == defaultPins {
-			continue
-		}
-		timestamp, ok := strings.CutPrefix(path, "/sys/fs/bpf/clatch-v2raya-tun-")
-		if _, err := strconv.ParseUint(timestamp, 10, 64); !ok || err != nil {
-			return nil, fmt.Errorf("invalid native TUN generation pin path")
-		}
-		pins = append(pins, path)
-	}
-	return pins, nil
+	return sameFile(current, item.After)
 }
 
 func verifyInstall(m installManifest) (map[string]any, error) {
@@ -454,18 +401,6 @@ func (m installManifest) restore() error {
 	}
 	if _, err := system.Command("", "systemctl", "stop", m.Service); err != nil {
 		return err
-	}
-	if m.Config.NativeTUN {
-		pins, err := nativePinPaths()
-		if err != nil {
-			return err
-		}
-		for _, path := range pins {
-			if _, err := guard.Verify(m.Interface, path); err == nil {
-				m.Config.Pins = path
-				break
-			}
-		}
 	}
 	if err := m.emergencyGuard(); err != nil {
 		return err
@@ -573,18 +508,8 @@ func (m installManifest) restoreConnectivity() error {
 		if err := waitBackendDNS(m.Config); err != nil {
 			return err
 		}
-		if m.Config.NativeTUN {
-			if err := m.pruneNativePins(); err != nil {
-				return err
-			}
-		}
 		if err := guard.Detach(m.Interface, m.Config.Pins); err != nil {
 			return err
-		}
-		if m.Config.NativeTUN {
-			if err := os.Remove(nativePinsRecord); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return err
-			}
 		}
 		if _, err := system.Command("", "nft", "delete", "table", "inet", firewall.TableName); err != nil {
 			return err
@@ -603,27 +528,6 @@ func (m installManifest) restoreConnectivity() error {
 	}
 	for _, path := range []string{defaultPolicy, defaultRules, policy.DefaultConfigDir + "/clatch-nft.sha256"} {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	}
-	return nil
-}
-
-func (m installManifest) pruneNativePins() error {
-	pins, err := nativePinPaths()
-	if err != nil {
-		return err
-	}
-	for _, path := range pins {
-		if path == m.Config.Pins {
-			continue
-		}
-		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
-			continue
-		} else if err != nil {
-			return err
-		}
-		if _, err := guard.Prune(m.Interface, m.Config.Pins, path); err != nil {
 			return err
 		}
 	}

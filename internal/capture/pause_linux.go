@@ -47,6 +47,24 @@ func RestoreSingleArm(saved *pause.SavedCapture) error {
 	}
 }
 
+// RefreshActiveSingleArm atomically reloads the nftables direct4 set for any active
+// Clatch-managed single-arm capture (TPROXY or managed TUN) after a policy update.
+func RefreshActiveSingleArm(configPath string) error {
+	if st, owned, err := tproxy.readState(); err != nil {
+		return err
+	} else if owned {
+		_, err := StartTPROXY(st.Config, st.Port)
+		return err
+	}
+	if st, owned, err := managedTUN.readState(); err != nil {
+		return err
+	} else if owned {
+		_, err := StartManagedTUN(st.Config)
+		return err
+	}
+	return nil
+}
+
 // StopActiveRouted stops active OpenWrt/routed TPROXY capture if owned by Clatch and returns its descriptor.
 func StopActiveRouted() (*pause.SavedCapture, error) {
 	st, owned, err := routedTPROXY.readState()

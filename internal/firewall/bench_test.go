@@ -86,6 +86,11 @@ func BenchmarkRenderGuard_18k(b *testing.B) {
 		ApprovedPolicy: "/etc/clatch/approved-policy.json",
 		LAN:            []string{"192.168.1.0/24"},
 		Local:          []string{"192.168.1.10/32"},
+		Proxy: &policy.Proxy{
+			Kind: "xray-core", Mode: "tproxy", Service: "xray.service",
+			Binary: "/usr/local/bin/xray", Config: "/usr/local/etc/xray/config.json",
+			PolicySource: "/etc/clatch/source-policy.json", DNSAddress: "127.0.0.1", DNSPort: 53,
+		},
 	}
 	if err := cfg.Validate(); err != nil {
 		b.Fatal(err)

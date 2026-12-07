@@ -15,7 +15,6 @@ import (
 	"clatch-gateway/internal/engine"
 	"clatch-gateway/internal/firewall"
 	"clatch-gateway/internal/guard"
-	"clatch-gateway/internal/native"
 	"clatch-gateway/internal/pause"
 	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/system"
@@ -67,23 +66,14 @@ func (d SingleArmDriver) Status(_ context.Context, cfg policy.LoadedConfig) (eng
 		Config:    cfg.Path,
 		Details:   map[string]any{"interface": c.Interface, "pins": c.Pins, "policy": c.ApprovedPolicy},
 	}
-	if c.IsNative() {
-		rep.Details["backend"] = "v2raya"
-		rep.Details["mode"] = map[bool]string{true: "native-tun", false: "native-tproxy"}[c.NativeTUN]
-	} else {
-		rep.Details["backend"] = c.Proxy.Kind
-		rep.Details["mode"] = c.Proxy.Mode
-	}
+	rep.Details["backend"] = c.Proxy.Kind
+	rep.Details["mode"] = c.Proxy.Mode
 	if approved, err := c.ReadApproved(); err != nil {
 		rep.Issues = append(rep.Issues, "approved policy: "+err.Error())
 	} else {
 		rep.Details["direct_networks"] = len(approved.Prefixes)
 		rep.Details["network_sha256"] = approved.NetworkSHA256
-		if c.IsNative() {
-			if err := native.CheckApproved(c, approved); err != nil {
-				rep.Issues = append(rep.Issues, "native whitelist: "+err.Error())
-			}
-		} else if err := c.CheckSource(approved); err != nil {
+		if err := c.CheckSource(approved); err != nil {
 			rep.Issues = append(rep.Issues, "policy source: "+err.Error())
 		}
 	}
@@ -139,20 +129,10 @@ func (SingleArmDriver) ExplainLive(_ context.Context, cfg policy.LoadedConfig, a
 	return policy.Explain(addr, rules), nil
 }
 
-// Reload brings unified `clatch reload` support to Linux single-arm gateways (both native and standalone).
-func (SingleArmDriver) Reload(_ context.Context, cfg policy.LoadedConfig) (policy.ReloadResult, error) {
+// Reload brings unified `clatch reload` support to Linux single-arm gateways.
+func (d SingleArmDriver) Reload(_ context.Context, cfg policy.LoadedConfig) (policy.ReloadResult, error) {
 	c := *cfg.Single
-	if c.IsNative() {
-		if _, err := Whitelist(WhitelistRequest{Config: cfg.Path, Action: "refresh", Apply: true}); err != nil {
-			return policy.ReloadResult{}, err
-		}
-		approved, _ := c.ReadApproved()
-		return policy.ReloadResult{
-			Config: cfg.Path, Policy: c.ApprovedPolicy,
-			DirectNetworks: len(approved.Prefixes), NFTApplied: true,
-		}, nil
-	}
-	// Standalone: atomically stage & commit through intersection if policy_source changed.
+	// Atomically stage & commit through intersection if policy_source changed.
 	approved, err := c.ReadApproved()
 	if err == nil && c.CheckSource(approved) == nil {
 		if _, vErr := Verify(cfg.Path); vErr != nil {
@@ -160,21 +140,78 @@ func (SingleArmDriver) Reload(_ context.Context, cfg policy.LoadedConfig) (polic
 				return policy.ReloadResult{}, eErr
 			}
 		}
+		if d.Capture.Refresh != nil {
+			if rErr := d.Capture.Refresh(cfg.Path); rErr != nil {
+				return policy.ReloadResult{}, rErr
+			}
+		}
 		return policy.ReloadResult{
 			Config: cfg.Path, Policy: c.Proxy.PolicySource,
 			DirectNetworks: len(approved.Prefixes), NFTApplied: true,
 		}, nil
 	}
-	txDir, err := os.MkdirTemp("", "clatch-reload-tx-*")
 	if err != nil {
 		return policy.ReloadResult{}, err
 	}
-	defer os.RemoveAll(txDir)
-	if _, err := PolicyTransaction("stage", cfg.Path, txDir, c.Proxy.PolicySource, ""); err != nil {
+	desiredBytes, err := os.ReadFile(c.Proxy.PolicySource)
+	if err != nil {
+		return policy.ReloadResult{}, err
+	}
+	mode := os.FileMode(0600)
+	if info, statErr := os.Stat(c.Proxy.PolicySource); statErr == nil {
+		mode = info.Mode().Perm()
+	}
+	txParent, err := os.MkdirTemp("", "clatch-reload-tx-*")
+	if err != nil {
+		return policy.ReloadResult{}, err
+	}
+	defer os.RemoveAll(txParent)
+
+	desiredPath := filepath.Join(txParent, "desired-policy.json")
+	if err := system.WriteAtomic(desiredPath, desiredBytes, 0600); err != nil {
+		return policy.ReloadResult{}, err
+	}
+	txDir := filepath.Join(txParent, "tx")
+
+	// Restore the currently approved source temporarily so stagePolicy validates cleanly
+	// against the live guard, then swap in the desired source before commit.
+	oldSource := append(append([]byte(nil), approved.SourcePolicy...), '\n')
+	if err := system.WriteAtomic(c.Proxy.PolicySource, oldSource, mode); err != nil {
+		return policy.ReloadResult{}, err
+	}
+	if _, err := PolicyTransaction("stage", cfg.Path, txDir, desiredPath, ""); err != nil {
+		_ = system.WriteAtomic(c.Proxy.PolicySource, desiredBytes, mode)
+		return policy.ReloadResult{}, err
+	}
+	if err := system.WriteAtomic(c.Proxy.PolicySource, desiredBytes, mode); err != nil {
+		_ = system.WriteAtomic(c.Proxy.PolicySource, oldSource, mode)
+		_, _ = PolicyTransaction("rollback", cfg.Path, txDir, "", "")
 		return policy.ReloadResult{}, err
 	}
 	if _, err := PolicyTransaction("commit", cfg.Path, txDir, "", ""); err != nil {
-		return policy.ReloadResult{}, err
+		_ = system.WriteAtomic(c.Proxy.PolicySource, oldSource, mode)
+		_, rbErr := PolicyTransaction("rollback", cfg.Path, txDir, "", "")
+		return policy.ReloadResult{}, errors.Join(err, rbErr)
+	}
+	if d.Capture.Refresh != nil {
+		if rErr := d.Capture.Refresh(cfg.Path); rErr != nil {
+			// Roll back guard + approved policy cleanly if live capture refresh failed,
+			// so source-policy.json and approved-policy.json never diverge.
+			rbParent, rbDirErr := os.MkdirTemp("", "clatch-reload-rb-*")
+			if rbDirErr == nil {
+				defer os.RemoveAll(rbParent)
+				oldPath := filepath.Join(rbParent, "old-policy.json")
+				rbTx := filepath.Join(rbParent, "tx")
+				if wErr := system.WriteAtomic(oldPath, oldSource, 0600); wErr == nil {
+					if _, sErr := PolicyTransaction("stage", cfg.Path, rbTx, oldPath, ""); sErr == nil {
+						if w2Err := system.WriteAtomic(c.Proxy.PolicySource, oldSource, mode); w2Err == nil {
+							_, _ = PolicyTransaction("commit", cfg.Path, rbTx, "", "")
+						}
+					}
+				}
+			}
+			return policy.ReloadResult{}, rErr
+		}
 	}
 	fresh, _ := c.ReadApproved()
 	return policy.ReloadResult{

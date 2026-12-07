@@ -32,25 +32,23 @@ func TestInstallRenderPureLogicAndProfileValidation(t *testing.T) {
 		t.Fatalf("gatedInterfaces failed: err=%v\n%s", err, updated)
 	}
 
-	// ReadInstallProfile must validate native-mode geoip path and diagnostic constraints.
 	dir := t.TempDir()
-	badGeoIP := filepath.Join(dir, "bad-geoip.json")
-	if err := os.WriteFile(badGeoIP, []byte(`{
+	// Profile without proxy backend must be rejected.
+	missingProxy := filepath.Join(dir, "missing-proxy.json")
+	if err := os.WriteFile(missingProxy, []byte(`{
 		"schema": 1,
 		"interface": "eth0.100",
 		"address": "192.0.2.10/24",
 		"gateway": "192.0.2.1",
-		"lan": ["192.0.2.0/24"],
-		"native_mode": "tun",
-		"geoip": "relative/geoip.dat"
+		"lan": ["192.0.2.0/24"]
 	}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ReadInstallProfile(badGeoIP); err == nil {
-		t.Fatal("expected relative geoip path in native profile to be rejected")
+	if _, err := ReadInstallProfile(missingProxy); err == nil {
+		t.Fatal("expected install profile without proxy backend to be rejected")
 	}
 
-	// Native TPROXY profile with lan_icmp_diagnostic must be rejected (requires native TUN).
+	// TPROXY profile with lan_icmp_diagnostic must be rejected (requires TUN mode).
 	badDiag := filepath.Join(dir, "bad-diag.json")
 	if err := os.WriteFile(badDiag, []byte(`{
 		"schema": 1,
@@ -58,30 +56,47 @@ func TestInstallRenderPureLogicAndProfileValidation(t *testing.T) {
 		"address": "192.0.2.10/24",
 		"gateway": "192.0.2.1",
 		"lan": ["192.0.2.0/24"],
-		"native_mode": "tproxy",
+		"proxy": {
+			"kind": "sing-box",
+			"mode": "tproxy",
+			"service": "sing-box.service",
+			"binary": "/usr/local/bin/sing-box",
+			"config": "/etc/sing-box/config.json",
+			"policy_source": "/root/gateway-policy.json",
+			"dns_address": "127.0.0.1",
+			"dns_port": 53
+		},
 		"lan_icmp_diagnostic": {"source": "192.0.2.20/32", "destination": "198.51.100.7/32"}
 	}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ReadInstallProfile(badDiag); err == nil {
-		t.Fatal("expected lan_icmp_diagnostic on native tproxy profile to be rejected")
+		t.Fatal("expected lan_icmp_diagnostic on TPROXY profile to be rejected")
 	}
 
-	// Valid VLAN interface with native TUN and diagnostic should pass.
-	validNative := filepath.Join(dir, "valid-native.json")
-	if err := os.WriteFile(validNative, []byte(`{
+	// Valid VLAN interface with Managed-TUN and diagnostic should pass.
+	validTUN := filepath.Join(dir, "valid-tun.json")
+	if err := os.WriteFile(validTUN, []byte(`{
 		"schema": 1,
 		"interface": "eth0.100",
 		"address": "192.0.2.10/24",
 		"gateway": "192.0.2.1",
 		"lan": ["192.0.2.0/24"],
-		"native_mode": "tun",
-		"geoip": "/usr/local/share/xray/geoip.dat",
+		"proxy": {
+			"kind": "sing-box",
+			"mode": "tun",
+			"service": "sing-box.service",
+			"binary": "/usr/local/bin/sing-box",
+			"config": "/etc/sing-box/config.json",
+			"policy_source": "/root/gateway-policy.json",
+			"dns_address": "127.0.0.1",
+			"dns_port": 53
+		},
 		"lan_icmp_diagnostic": {"source": "192.0.2.20/32", "destination": "198.51.100.7/32"}
 	}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ReadInstallProfile(validNative); err != nil {
-		t.Fatalf("expected valid VLAN native TUN profile to pass, got: %v", err)
+	if _, err := ReadInstallProfile(validTUN); err != nil {
+		t.Fatalf("expected valid VLAN Managed-TUN profile to pass, got: %v", err)
 	}
 }

@@ -177,15 +177,15 @@ func stopMode(c mode) error {
 }
 
 func listener(config policy.Config, requested uint16) (uint16, error) {
-	if config.Proxy.Kind == "mihomo" {
-		mihomo, err := proxy.ReadMihomo(config)
-		if err != nil {
-			return 0, err
+	contract, err := proxy.InspectContract(config)
+	if err != nil {
+		return 0, err
+	}
+	if contract.TPROXYPort != 0 {
+		if requested != 0 && requested != contract.TPROXYPort {
+			return 0, fmt.Errorf("requested TPROXY port %d differs from %s configuration port %d", requested, config.Proxy.Kind, contract.TPROXYPort)
 		}
-		if requested != 0 && requested != mihomo.TPROXYPort {
-			return 0, fmt.Errorf("requested TPROXY port differs from the mihomo configuration")
-		}
-		return mihomo.TPROXYPort, nil
+		return contract.TPROXYPort, nil
 	}
 	if requested == 0 {
 		return defaultPort, nil
@@ -216,6 +216,10 @@ func (c mode) start(owner state, rules string, conflicts ...mode) error {
 	if err != nil {
 		return err
 	}
+	prior, owned, err := c.readState()
+	if err != nil {
+		return err
+	}
 	for _, conflicting := range conflicts {
 		if _, present, err := conflicting.readState(); err != nil {
 			return err
@@ -224,13 +228,15 @@ func (c mode) start(owner state, rules string, conflicts ...mode) error {
 		}
 		if k, err := conflicting.inspectSnapshot(snap); err != nil {
 			return err
+		} else if owned && conflicting.priority == c.priority && conflicting.local == c.local && conflicting.routeDevice == c.routeDevice {
+			// TPROXY and routed-TPROXY share table/priority 10048 on lo; during an in-place
+			// refresh by the active owner, only the other mode's nft table indicates a conflict.
+			if k.nft {
+				return fmt.Errorf("conflicting transparent interception resources already exist")
+			}
 		} else if k != (reserved{}) {
 			return fmt.Errorf("conflicting transparent interception resources already exist")
 		}
-	}
-	prior, owned, err := c.readState()
-	if err != nil {
-		return err
 	}
 	kernel, err := c.inspectSnapshot(snap)
 	if err != nil {

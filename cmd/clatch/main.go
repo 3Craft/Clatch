@@ -98,7 +98,7 @@ func execute(args []string, stdout, stderr io.Writer) int {
 		rep, err = runWhitelist(rest)
 	case "install":
 		rep, err = runInstall(rest)
-	case "policy", "bpf", "native", "tproxy", "managed-tun":
+	case "policy", "bpf", "tproxy", "managed-tun":
 		rep, err = runLinuxLowLevel(cmd, rest)
 	default:
 		err = usageError(fmt.Sprintf("unknown command %q (run `clatch --help`)", cmd))

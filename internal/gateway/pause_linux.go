@@ -12,7 +12,6 @@ import (
 	"clatch-gateway/internal/engine"
 	"clatch-gateway/internal/firewall"
 	"clatch-gateway/internal/guard"
-	"clatch-gateway/internal/native"
 	"clatch-gateway/internal/pause"
 	"clatch-gateway/internal/policy"
 )
@@ -22,6 +21,7 @@ import (
 type CaptureHooks struct {
 	Stop    func() (*pause.SavedCapture, error)
 	Restore func(*pause.SavedCapture) error
+	Refresh func(configPath string) error
 }
 
 func requireRoot(action string) error {
@@ -186,19 +186,6 @@ func ResumeSingleArm(cfg policy.Config, cfgPath string, opts engine.ResumeOption
 		}
 		actions := []string{fmt.Sprintf("restored TCX and nftables guard on %s", cfg.Interface)}
 		var warnings []string
-
-		// Re-bind live native v2rayA TUN device if the proxy stayed running while paused.
-		if cfg.NativeTUN {
-			if snap, iErr := native.Inspect(cfg); iErr == nil && snap.Ifindex != 0 {
-				if gate, oErr := open(cfgPath); oErr == nil {
-					if sErr := gate.switchNative(snap); sErr != nil {
-						warnings = append(warnings, fmt.Sprintf("rebind active native TUN %s: %v", snap.Device, sErr))
-					} else {
-						actions = append(actions, fmt.Sprintf("rebound active native TUN %s (ifindex %d)", snap.Device, snap.Ifindex))
-					}
-				}
-			}
-		}
 
 		report = engine.ResumeReport{
 			Mode:      string(policy.ModeSingleArm),

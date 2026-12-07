@@ -31,8 +31,9 @@ type Proxy struct {
 	Kind         string `json:"kind"`
 	Mode         string `json:"mode"`
 	Service      string `json:"service"`
-	Binary       string `json:"binary"`
-	Config       string `json:"config"`
+	Binary       string `json:"binary,omitempty"`
+	Config       string `json:"config,omitempty"`
+	TPROXYPort   uint16 `json:"tproxy_port,omitempty"`
 	PolicySource string `json:"policy_source"`
 	DNSAddress   string `json:"dns_address"`
 	DNSPort      uint16 `json:"dns_port"`
@@ -47,16 +48,13 @@ type Config struct {
 	Interface      string       `json:"interface"`
 	DiagnosticUID  uint32       `json:"diagnostic_uid"`
 	PublicIPv6     bool         `json:"public_ipv6"`
-	NativeTUN      bool         `json:"native_tun"`
 	Pins           string       `json:"pins"`
 	ApprovedPolicy string       `json:"policy"`
 	RulesFile      string       `json:"rules_file,omitempty"`
-	NativeConfDir  string       `json:"native_confdir,omitempty"`
-	NativeService  string       `json:"native_service,omitempty"`
 	LAN            []string     `json:"lan"`
 	Local          []string     `json:"local"`
 	Diagnostic     *Diagnostic  `json:"lan_icmp_diagnostic,omitempty"`
-	Proxy          *Proxy       `json:"proxy,omitempty"`
+	Proxy          *Proxy       `json:"proxy"`
 	ProbeRoutes    []ProbeRoute `json:"probe_routes,omitempty"`
 
 	LANPrefixes   []netip.Prefix `json:"-"`
@@ -88,21 +86,15 @@ func filePath(path string) bool {
 func (c *Config) Validate() error {
 	if !ValidInterface(c.Interface) || c.DiagnosticUID == 0 ||
 		c.DiagnosticUID == 65534 || c.DiagnosticUID == ^uint32(0) ||
-		c.PublicIPv6 || c.NativeTUN && c.Proxy != nil {
-		return fmt.Errorf("invalid egress interface, diagnostic identity, IPv6 or TUN mode")
+		c.PublicIPv6 {
+		return fmt.Errorf("invalid egress interface, diagnostic identity, or IPv6 mode")
 	}
 	if !filePath(c.Pins) || !filePath(c.ApprovedPolicy) ||
 		(c.RulesFile != "" && !filePath(c.RulesFile)) {
 		return fmt.Errorf("guard paths must be canonical absolute paths")
 	}
-	if c.NativeConfDir == "" {
-		c.NativeConfDir = "/etc/v2raya"
-	}
-	if c.NativeService == "" {
-		c.NativeService = "v2raya"
-	}
-	if !filePath(c.NativeConfDir) || !serviceName.MatchString(c.NativeService) {
-		return fmt.Errorf("invalid native manager configuration")
+	if c.Proxy == nil {
+		return fmt.Errorf("proxy backend configuration is required")
 	}
 	var err error
 	if c.LANPrefixes, err = Parse(c.LAN); err != nil {
@@ -119,16 +111,11 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("local address %s must be a host in the LAN", prefix)
 		}
 	}
-	if c.Proxy != nil {
-		if err := c.Proxy.validate(); err != nil {
-			return err
-		}
+	if err := c.Proxy.validate(); err != nil {
+		return err
 	}
 	if c.IsTUN() {
 		network := netip.MustParsePrefix("172.31.255.0/30")
-		if c.NativeTUN {
-			network = netip.MustParsePrefix("10.0.85.0/30")
-		}
 		for _, prefix := range c.LANPrefixes {
 			if prefix.Overlaps(network) {
 				return fmt.Errorf("TUN address overlaps LAN %s", prefix)
@@ -136,8 +123,8 @@ func (c *Config) Validate() error {
 		}
 	}
 	if c.Diagnostic != nil {
-		if !c.NativeTUN {
-			return fmt.Errorf("LAN diagnostics require native TUN")
+		if !c.IsTUN() {
+			return fmt.Errorf("LAN diagnostics require TUN mode")
 		}
 		source, sourceErr := ipv4Host(c.Diagnostic.Source)
 		destination, destErr := ipv4Host(c.Diagnostic.Destination)
@@ -193,9 +180,9 @@ func (p *Proxy) validate() error {
 		p.Mode = "tproxy"
 	}
 	switch p.Kind {
-	case "mihomo":
+	case "mihomo", "sing-box", "generic":
 		if p.Mode != "tproxy" && p.Mode != "tun" {
-			return fmt.Errorf("invalid mihomo interception mode %q", p.Mode)
+			return fmt.Errorf("invalid %s interception mode %q", p.Kind, p.Mode)
 		}
 	case "v2ray-core", "xray-core":
 		if p.Mode != "tproxy" {
@@ -204,29 +191,37 @@ func (p *Proxy) validate() error {
 	default:
 		return fmt.Errorf("unknown standalone backend %q", p.Kind)
 	}
+	if p.Mode == "tun" && p.TPROXYPort != 0 {
+		return fmt.Errorf("TUN interception mode cannot set tproxy_port")
+	}
+	if p.TPROXYPort != 0 && p.TPROXYPort < 1024 {
+		return fmt.Errorf("tproxy_port must be between 1024 and 65535")
+	}
+	if p.Kind == "generic" && p.Mode == "tproxy" && p.TPROXYPort < 1024 {
+		return fmt.Errorf("generic TPROXY backend requires tproxy_port >= 1024")
+	}
 	dns, err := netip.ParseAddr(p.DNSAddress)
 	if err != nil || !dns.Is4() || !dns.IsLoopback() || p.DNSPort == 0 {
 		return fmt.Errorf("standalone backend needs an IPv4 loopback DNS endpoint")
 	}
-	if !serviceName.MatchString(p.Service) || !filePath(p.Binary) ||
-		!filePath(p.Config) || !filePath(p.PolicySource) {
-		return fmt.Errorf("standalone backend service or paths are invalid")
+	if !serviceName.MatchString(p.Service) || !filePath(p.PolicySource) {
+		return fmt.Errorf("standalone backend service or policy_source is invalid")
+	}
+	if p.Kind == "generic" {
+		if (p.Binary != "" && !filePath(p.Binary)) || (p.Config != "" && !filePath(p.Config)) {
+			return fmt.Errorf("generic backend optional binary or config path is invalid")
+		}
+	} else if !filePath(p.Binary) || !filePath(p.Config) {
+		return fmt.Errorf("standalone backend binary or config path is invalid")
 	}
 	return nil
 }
 
 func (c Config) IsTUN() bool {
-	return c.NativeTUN || c.Proxy != nil && c.Proxy.Mode == "tun"
-}
-
-func (c Config) IsNative() bool {
-	return c.Proxy == nil
+	return c.Proxy != nil && c.Proxy.Mode == "tun"
 }
 
 func (c Config) TUNDevice() string {
-	if c.NativeTUN {
-		return "tun0"
-	}
 	if c.IsTUN() {
 		return "clatch-tun"
 	}
@@ -240,10 +235,6 @@ type Approved struct {
 	NetworkSHA256 string          `json:"network_sha256"`
 	ProxyKind     string          `json:"proxy_kind,omitempty"`
 	ProxyMode     string          `json:"proxy_mode,omitempty"`
-	NativeMode    string          `json:"native_mode,omitempty"`
-	Whitelist     json.RawMessage `json:"native_whitelist,omitempty"`
-	GeoIP         string          `json:"geoip,omitempty"`
-	GeoIPSHA256   string          `json:"geoip_sha256,omitempty"`
 	Transition    json.RawMessage `json:"transition,omitempty"`
 	SourcePolicy  json.RawMessage `json:"source_policy,omitempty"`
 	SourceSHA256  string          `json:"source_sha256,omitempty"`
@@ -267,16 +258,15 @@ func (c Config) ValidateApproved(approved Approved) (Approved, error) {
 	if !HasIPv4(prefixes) || Digest(prefixes) != approved.NetworkSHA256 {
 		return Approved{}, fmt.Errorf("approved policy is empty or its digest differs")
 	}
-	if c.Proxy != nil {
-		mode := approved.ProxyMode
-		if mode == "" {
-			mode = "tproxy"
-		}
-		if approved.Schema != 2 || c.Proxy.Kind != approved.ProxyKind || c.Proxy.Mode != mode {
-			return Approved{}, fmt.Errorf("approved policy belongs to a different standalone backend")
-		}
-	} else if approved.Schema != 1 || c.NativeTUN != (approved.NativeMode == "tun") {
-		return Approved{}, fmt.Errorf("approved policy belongs to a different native mode")
+	if c.Proxy == nil {
+		return Approved{}, fmt.Errorf("proxy backend configuration is required")
+	}
+	mode := approved.ProxyMode
+	if mode == "" {
+		mode = "tproxy"
+	}
+	if approved.Schema != 2 || c.Proxy.Kind != approved.ProxyKind || c.Proxy.Mode != mode {
+		return Approved{}, fmt.Errorf("approved policy belongs to a different standalone backend")
 	}
 	for _, lan := range c.LANPrefixes {
 		if !Match(prefixes, lan) {

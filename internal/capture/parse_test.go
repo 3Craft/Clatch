@@ -15,8 +15,11 @@ func TestCaptureParseRoutesRulesAndStateValidation(t *testing.T) {
 	}
 
 	tunMode := mode{table: "clatch_mihomo_tun", priority: "10049", routeDevice: "clatch-tun", local: false}
+	if err := tunMode.validateState(state{Config: "/etc/clatch/config.json", Mode: "managed-tun", Ifindex: 7, Interface: "eth0"}); err != nil {
+		t.Fatalf("expected valid managed-tun state, got: %v", err)
+	}
 	if err := tunMode.validateState(state{Config: "/etc/clatch/config.json", Mode: "mihomo-managed-tun", Ifindex: 7, Interface: "eth0"}); err != nil {
-		t.Fatalf("expected valid managed TUN state, got: %v", err)
+		t.Fatalf("expected legacy mihomo-managed-tun state compatibility, got: %v", err)
 	}
 	if err := tunMode.validateState(state{Config: "/etc/clatch/config.json", Mode: "mihomo-managed-tun", Ifindex: 0, Interface: "eth0"}); err == nil {
 		t.Fatal("expected zero ifindex to be rejected")

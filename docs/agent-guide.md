@@ -142,21 +142,20 @@ clatch install plan --json
 clatch install apply --json
 ```
 
-### 4. Native v2rayA whitelist updates
+### 4. Whitelist and controlled CN GeoIP updates
 
-Always preview first (dry run is the default), review `add`, `remove`, and `needs_restart`,
-then commit explicitly with `--apply`:
-
-```sh
-clatch whitelist add 198.51.100.10/32 --json
-clatch whitelist add 198.51.100.10/32 --apply --json
-```
-
-### 5. Standalone policy updates
-
-Use the two-phase intersection transaction:
+Across Linux systemd gateways, OpenWrt routers, and macOS hosts, always preview first (dry run is the default), review diffs and `guardrails`, then commit with `--apply`:
 
 ```sh
+# Extract upstream proxy server IPs automatically and update live guard + capture tables
+clatch whitelist import --from-proxy /etc/sing-box/config.json --apply --json
+clatch whitelist add 203.0.113.10 --apply --json
+
+# Guarded CN GeoIP refresh (preserves custom/proxy-node/LAN entries, verifies SHA-256)
+clatch whitelist refresh --geoip /etc/clatch/geoip.dat --json
+clatch whitelist refresh --source v2fly --proxy socks5://127.0.0.1:1080 --apply --json
+
+# Or drive the two-phase intersection transaction manually:
 clatch policy stage /etc/clatch/config.json /root/policy-tx /root/new-policy.json --json
 # Update proxy routing to match, verify DNS/health, then commit or roll back:
 clatch policy commit /etc/clatch/config.json /root/policy-tx --json
@@ -191,7 +190,6 @@ clatch policy commit /etc/clatch/config.json /root/policy-tx --json
 
 ## Hard Safety Boundaries
 
-- Never edit v2rayA's SQLite database directly; always use `clatch whitelist`.
 - Never flush nftables or detach pinned TCX links to "work around" a blocked IP;
   use `clatch explain <IP> --live` to diagnose and update the approved policy cleanly.
   When temporary maintenance genuinely requires suspending egress enforcement, use

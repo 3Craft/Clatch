@@ -46,9 +46,6 @@ func runLinuxGuardSubcommand(sub string, args []string) (inspection, error) {
 func runLinuxLowLevel(cmd string, args []string) (inspection, error) {
 	return inspection{jsonMode: wantJSON(args)}, unsupportedPlatformError(cmd)
 }
-func runNativeWhitelist(o whitelistCLIOpts) (inspection, error) {
-	return inspection{jsonMode: o.json}, unsupportedPlatformError("whitelist")
-}
 
 func runPlatformHealth(ctx context.Context, _ policy.LoadedConfig, req health.Request) (health.Report, error) {
 	req.UseSystemDNS = true

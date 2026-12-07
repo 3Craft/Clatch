@@ -15,7 +15,6 @@ import (
 	"clatch-gateway/internal/device"
 	"clatch-gateway/internal/firewall"
 	"clatch-gateway/internal/guard"
-	"clatch-gateway/internal/native"
 	"clatch-gateway/internal/pause"
 	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/proxy"
@@ -55,10 +54,8 @@ func open(path string) (*Gate, error) {
 		if err := verifySource(config, approved, path); err != nil {
 			return nil, err
 		}
-		if config.Proxy.Kind == "mihomo" {
-			if _, err := proxy.ReadMihomo(config); err != nil {
-				return nil, err
-			}
+		if _, err := proxy.InspectContract(config); err != nil {
+			return nil, err
 		}
 	}
 	return &Gate{Config: config, Approved: approved, Path: path}, nil
@@ -121,11 +118,6 @@ func ensure(path, iface string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if gate.Config.NativeTUN {
-		if err := gate.recoverNative(); err != nil {
-			return nil, err
-		}
-	}
 	if err := checkFilters(iface); err != nil {
 		return nil, err
 	}
@@ -138,25 +130,6 @@ func ensure(path, iface string) (map[string]any, error) {
 		return nil, statErr
 	}
 	settings, err := gate.settings(create)
-	if gate.Config.NativeTUN && !create {
-		if err != nil {
-			if revokeErr := gate.switchNative(native.Snapshot{}); revokeErr != nil {
-				return nil, errors.Join(err, revokeErr)
-			}
-			settings, err = gate.settings(false)
-		} else {
-			active, readErr := guard.ReadSettings(gate.Config.Pins)
-			if readErr != nil {
-				return nil, readErr
-			}
-			if active.TrustedTUNIfindex != settings.TrustedTUNIfindex {
-				if err := gate.switchNative(native.Snapshot{}); err != nil {
-					return nil, err
-				}
-				settings.TrustedTUNIfindex = 0
-			}
-		}
-	}
 	if err != nil {
 		return nil, err
 	}
@@ -207,14 +180,6 @@ func (g *Gate) settings(create bool) (guard.Settings, error) {
 	settings := guard.Settings{DiagnosticUID: g.Config.DiagnosticUID}
 	if !g.Config.IsTUN() {
 		return settings, nil
-	}
-	if g.Config.NativeTUN {
-		if create {
-			return settings, native.Publish(native.Snapshot{})
-		}
-		identity, err := native.Identity(g.Config)
-		settings.TrustedTUNIfindex = identity.Ifindex
-		return settings, err
 	}
 	read := device.VerifyManaged
 	if create {

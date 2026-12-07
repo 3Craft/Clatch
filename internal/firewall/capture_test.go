@@ -1,11 +1,8 @@
 package firewall
 
 import (
-	"net/netip"
 	"strings"
 	"testing"
-
-	"clatch-gateway/internal/policy"
 )
 
 func TestCaptureRenderers(t *testing.T) {
@@ -31,34 +28,5 @@ func TestCaptureRenderers(t *testing.T) {
 	}
 	if _, err := RenderManagedTUN("", "ens18"); err == nil {
 		t.Fatal("expected RenderManagedTUN to reject empty direct set")
-	}
-
-	cfg := policy.Config{
-		Interface:  "ens18",
-		Diagnostic: &policy.Diagnostic{Source: "192.0.2.20/32", Destination: "198.51.100.7/32"},
-	}
-	approved := policy.Approved{
-		Prefixes: []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("2001:db8::/32")},
-	}
-	native, err := RenderNativeCapture(cfg, approved, netip.MustParseAddr("192.0.2.10"), 1053, BypassMark, "10.0.85.2")
-	if err != nil {
-		t.Fatalf("RenderNativeCapture failed: %v", err)
-	}
-	for _, needle := range []string{
-		"table inet clatch_v2raya_tun",
-		"table inet clatch_v2raya_lan_dns",
-		"redirect to :1053",
-		"clatch-native-tun-lan-icmp-diagnostic",
-		"snat ip to 192.0.2.10",
-	} {
-		if !strings.Contains(native, needle) {
-			t.Fatalf("native capture rules missing %q:\n%s", needle, native)
-		}
-	}
-	if _, err := RenderNativeCapture(cfg, policy.Approved{}, netip.MustParseAddr("192.0.2.10"), 1053, BypassMark, "10.0.85.2"); err == nil {
-		t.Fatal("expected RenderNativeCapture to reject empty direct4 set")
-	}
-	if RenderNativeDNSRedirect(0) != "" {
-		t.Fatal("expected empty DNS redirect when port is 0")
 	}
 }

@@ -24,7 +24,7 @@ func StartManagedTUN(configPath string) (state, error) {
 			return err
 		}
 		if !gate.Config.IsTUN() {
-			return fmt.Errorf("managed TUN capture requires a mihomo TUN profile")
+			return fmt.Errorf("managed TUN capture requires a standalone TUN profile")
 		}
 		if _, err := gate.Verify(); err != nil {
 			return err
@@ -38,7 +38,7 @@ func StartManagedTUN(configPath string) (state, error) {
 			return err
 		}
 		owner = state{
-			Mode: "mihomo-managed-tun", Config: path,
+			Mode: "managed-tun", Config: path,
 			Ifindex: identity.Ifindex, Interface: gate.Config.Interface,
 		}
 		direct := policy.Elements(gate.Approved.Prefixes, 32)

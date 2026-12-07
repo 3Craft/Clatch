@@ -10,12 +10,13 @@ import (
 	"path/filepath"
 
 	"clatch-gateway/internal/policy"
+	"clatch-gateway/internal/proxy"
 )
 
 func managedArtifactPaths() []string {
 	return []string{
 		configPath, binaryPath, defaultPolicy, defaultRules, defaultSource, defaultPins,
-		defaultSysctl, filepath.Join("/etc/systemd/system", GuardUnit), installState, retainedSysctl, nativePinsRecord,
+		defaultSysctl, filepath.Join("/etc/systemd/system", GuardUnit), installState, retainedSysctl,
 	}
 }
 
@@ -45,16 +46,40 @@ func CheckInstallProfile(path string) []ProfileCheck {
 		})
 	}
 	if profile.Proxy != nil {
-		for _, item := range []struct{ id, label, target, hint string }{
-			{"profile.proxy_binary", "Proxy binary", profile.Proxy.Binary, "Install the proxy binary or update proxy.binary in the profile."},
-			{"profile.proxy_config", "Proxy config", profile.Proxy.Config, "Create the proxy configuration file or update proxy.config in the profile."},
-			{"profile.policy_source", "Policy source", profile.Proxy.PolicySource, "Generate a starter policy with `clatch init policy --output " + profile.Proxy.PolicySource + "`."},
+		for _, item := range []struct {
+			id, label, target, hint string
+			optional                bool
+		}{
+			{"profile.proxy_binary", "Proxy binary", profile.Proxy.Binary, "Install the proxy binary or update proxy.binary in the profile.", profile.Proxy.Kind == "generic"},
+			{"profile.proxy_config", "Proxy config", profile.Proxy.Config, "Create the proxy configuration file or update proxy.config in the profile.", profile.Proxy.Kind == "generic"},
+			{"profile.policy_source", "Policy source", profile.Proxy.PolicySource, "Generate a starter policy with `clatch init policy --output " + profile.Proxy.PolicySource + "`.", false},
 		} {
+			if item.optional && item.target == "" {
+				checks = append(checks, ProfileCheck{ID: item.id, Status: "pass", Message: fmt.Sprintf("%s omitted (optional for generic backend)", item.label)})
+				continue
+			}
 			if _, err := os.Stat(item.target); err != nil {
 				checks = append(checks, ProfileCheck{ID: item.id, Status: "fail", Message: fmt.Sprintf("%s not accessible at %s: %v", item.label, item.target, err), Hint: item.hint})
 			} else {
 				checks = append(checks, ProfileCheck{ID: item.id, Status: "pass", Message: fmt.Sprintf("%s found at %s", item.label, item.target)})
 			}
+		}
+		probeCfg := policy.Config{Interface: profile.Interface, Proxy: profile.Proxy}
+		if contract, err := proxy.InspectContract(probeCfg); err != nil {
+			checks = append(checks, ProfileCheck{
+				ID: "profile.proxy_contract", Status: "fail", Message: err.Error(),
+				Hint: "Verify the proxy configuration satisfies Clatch's bypass mark (128) and TPROXY/TUN contract.",
+			})
+		} else {
+			detail := fmt.Sprintf("Backend %s (%s) satisfies Clatch contract (bypass_mark=%d", contract.Kind, contract.Mode, contract.BypassMark)
+			if contract.TPROXYPort > 0 {
+				detail += fmt.Sprintf(", tproxy_port=%d", contract.TPROXYPort)
+			}
+			if contract.TUNDevice != "" {
+				detail += fmt.Sprintf(", tun_device=%s", contract.TUNDevice)
+			}
+			detail += ")"
+			checks = append(checks, ProfileCheck{ID: "profile.proxy_contract", Status: "pass", Message: detail})
 		}
 	}
 	if stack, err := detectNetworkStack(profile); err != nil {
@@ -66,7 +91,7 @@ func CheckInstallProfile(path string) []ProfileCheck {
 		checks = append(checks, ProfileCheck{ID: "profile.network_stack", Status: "pass", Message: "Detected supported network manager: " + stack})
 	}
 	address := netip.MustParsePrefix(profile.Address)
-	cfg := policy.Config{Interface: profile.Interface, Proxy: profile.Proxy, NativeTUN: profile.NativeMode == "tun"}
+	cfg := policy.Config{Interface: profile.Interface, Proxy: profile.Proxy}
 	if err := verifyInstallNetwork(cfg, address, profile.Gateway); err != nil {
 		checks = append(checks, ProfileCheck{
 			ID: "profile.live_network", Status: "warn", Message: err.Error(),
