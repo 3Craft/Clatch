@@ -265,7 +265,8 @@ policy.
 On macOS 13 or later, run `make macos-menu` with Swift 6 Command Line Tools
 to build the optional menu bar client at `dist/ClatchMenu.app`. Open the app
 and click its shield to refresh the PF status, view the detected TUN interfaces
-and direct network count, pause enforcement for 15 minutes, or resume it.
+and direct network count, pause enforcement for a configurable number of minutes, or resume it early.
+The duration defaults to 15 minutes and remembers the last valid value.
 Actions request macOS administrator authorization and use the existing CLI at
 `/usr/local/bin/clatch`. The CLI and its parent directories must be root-owned
 without symlinks, group/other write permissions or extended ACLs.

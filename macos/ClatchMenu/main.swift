@@ -23,13 +23,20 @@ struct Report: Decodable {
     }
 }
 
+// Go's time.Duration stores nanoseconds in a signed 64-bit integer.
+func validPauseMinutes(_ text: String) -> Int? {
+    guard let minutes = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+          (1...(Int.max / 60_000_000_000)).contains(minutes) else { return nil }
+    return minutes
+}
+
 enum Action {
-    case refresh, pause, resume, list, add(IPv4Network), remove(IPv4Network)
+    case refresh, pause(minutes: Int), resume, list, add(IPv4Network), remove(IPv4Network)
 
     var command: String {
         switch self {
         case .refresh: return "exec /usr/local/bin/clatch status --json"
-        case .pause: return "/usr/local/bin/clatch pause --for 15m >/dev/null\nexec /usr/local/bin/clatch status --json"
+        case .pause(let minutes): return "/usr/local/bin/clatch pause --for \(minutes)m >/dev/null\nexec /usr/local/bin/clatch status --json"
         case .resume: return "/usr/local/bin/clatch resume >/dev/null\nexec /usr/local/bin/clatch status --json"
         case .list: return "exec /usr/local/bin/clatch whitelist show --all --json"
         case .add(let network): return "exec /usr/local/bin/clatch whitelist add \(network.cidr) --apply --json"
@@ -75,6 +82,14 @@ enum Action {
 final class Model: ObservableObject {
     @Published var language = MenuLanguage(rawValue: UserDefaults.standard.string(forKey: "menuLanguage") ?? "") ?? .system {
         didSet { UserDefaults.standard.set(language.rawValue, forKey: "menuLanguage") }
+    }
+
+    @Published var pauseInput = UserDefaults.standard.string(forKey: "pauseMinutes") ?? "15" {
+        didSet {
+            if let minutes = validPauseMinutes(pauseInput) {
+                UserDefaults.standard.set(String(minutes), forKey: "pauseMinutes")
+            }
+        }
     }
 
     @Published var report: Report?
@@ -174,6 +189,16 @@ struct Panel: View {
                 Text(verbatim: "简体中文").tag(MenuLanguage.chinese)
                 Text(verbatim: "English").tag(MenuLanguage.english)
             }
+            HStack {
+                Text(model.language.text("Pause duration"))
+                Spacer()
+                TextField(model.language.text("Minutes"), text: $model.pauseInput)
+                    .textFieldStyle(.roundedBorder).frame(width: 72)
+                Text(model.language.text("min"))
+            }
+            if validPauseMinutes(model.pauseInput) == nil {
+                Text(model.language.text("Enter a positive whole number of minutes.")).font(.caption)
+            }
             Button(model.language.text("Manage whitelist…"), action: openWhitelist).disabled(model.busy)
             Divider()
             HStack {
@@ -182,7 +207,11 @@ struct Panel: View {
                     if state == "paused" {
                         Button(model.language.text("Resume")) { model.perform(.resume) }
                     } else if state == "healthy" || state == "degraded" {
-                        Button(model.language.text("Pause 15 min")) { model.perform(.pause) }
+                        Button(model.language.text("Pause protection")) {
+                            if let minutes = validPauseMinutes(model.pauseInput) {
+                                model.perform(.pause(minutes: minutes))
+                            }
+                        }.disabled(validPauseMinutes(model.pauseInput) == nil)
                     }
                 }
                 Spacer()
@@ -254,6 +283,11 @@ if CommandLine.arguments.count >= 3 && CommandLine.arguments[1] == "--render-pre
     precondition(report.details?.verify?.expectedNetworks == 128)
     precondition(MenuLanguage.chinese.format("Remove %@?", "192.0.2.1/32") == "移除 192.0.2.1/32？")
     precondition(MenuLanguage.english.text("Healthy") == "Healthy")
+    precondition(validPauseMinutes(" 30 ") == 30)
+    for invalid in ["0", "-1", "1.5", "5;exit", String(Int.max)] {
+        precondition(validPauseMinutes(invalid) == nil)
+    }
+    precondition(Action.pause(minutes: 30).command.contains("--for 30m "))
     delegate.model.report = report
     let renderer = ImageRenderer(content: Panel(openWhitelist: {}, model: delegate.model)
         .environment(\.colorScheme, .light).background(Color.white))
