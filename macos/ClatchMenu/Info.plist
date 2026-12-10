@@ -3,6 +3,8 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleIdentifier</key><string>org.3craft.clatch.menu</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>
   <key>CFBundleName</key><string>Clatch Menu</string>
   <key>CFBundleExecutable</key><string>ClatchMenu</string>
   <key>CFBundlePackageType</key><string>APPL</string>

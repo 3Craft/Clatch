@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 struct Report: Decodable {
@@ -72,13 +73,17 @@ enum Action {
 
 @MainActor
 final class Model: ObservableObject {
+    @Published var language = MenuLanguage(rawValue: UserDefaults.standard.string(forKey: "menuLanguage") ?? "") ?? .system {
+        didSet { UserDefaults.standard.set(language.rawValue, forKey: "menuLanguage") }
+    }
+
     @Published var report: Report?
     @Published var busy = false
     @Published var error: String?
     @Published var updated: Date?
 
     @Published var networks: [String]?
-    @Published var whitelistMessage: String?
+    @Published var whitelistMessage: (format: String, value: String)?
 
     func manage(_ action: Action) {
         guard !busy else { return }
@@ -93,19 +98,19 @@ final class Model: ObservableObject {
                 networks = result.networks
                 if result.applied {
                     switch action {
-                    case .add(let network): whitelistMessage = "Added " + network.cidr
-                    case .remove(let network): whitelistMessage = "Removed " + network.cidr
+                    case .add(let network): whitelistMessage = ("Added %@", network.cidr)
+                    case .remove(let network): whitelistMessage = ("Removed %@", network.cidr)
                     default: break
                     }
                     report = nil
                     updated = nil
                 }
                 if let covered = result.alreadyCovered?.first {
-                    whitelistMessage = "Already allowed: " + covered
+                    whitelistMessage = ("Already allowed: %@", covered)
                 }
             } catch {
                 networks = nil
-                whitelistMessage = error.localizedDescription
+                whitelistMessage = ("%@", error.localizedDescription)
             }
         }
     }
@@ -138,19 +143,19 @@ struct Panel: View {
                 Text("Clatch").font(.headline)
                 Spacer()
                 if let updated = model.updated {
-                    Text("Updated \(updated, style: .time)").foregroundStyle(.secondary).font(.caption)
+                    Text(model.language.format("Updated %@", updated.formatted(.dateTime.hour().minute().locale(model.language.locale)))).foregroundStyle(.secondary).font(.caption)
                 }
             }
             Divider()
-            Text(model.report?.state.capitalized ?? (model.busy ? "Reading status…" : "Status unavailable"))
+            Text(model.language.text(model.report?.state.capitalized ?? (model.busy ? "Reading status…" : "Status unavailable")))
                 .font(.system(size: 26, weight: .semibold))
             if let report = model.report {
                 if let verify = report.details?.verify {
                     VStack(spacing: 9) {
-                        row("Packet filter", verify.pfEnabled ? "Enabled" : "Disabled")
+                        row("Packet filter", model.language.text(verify.pfEnabled ? "Enabled" : "Disabled"))
                         let devices = verify.detectedTunDevices ?? []
-                        row("Proxy interface", devices.isEmpty ? "None detected" : devices.joined(separator: ", "))
-                        row("Direct networks", verify.expectedNetworks.formatted())
+                        row("Proxy interface", devices.isEmpty ? model.language.text("None detected") : devices.joined(separator: ", "))
+                        row("Direct networks", verify.expectedNetworks.formatted(.number.locale(model.language.locale)))
                     }
                 } else {
                     Text(report.summary)
@@ -161,22 +166,27 @@ struct Panel: View {
                         .frame(maxHeight: 85)
                 }
             } else {
-                Text(model.error ?? "Refresh to read the guard status with macOS authorization.")
+                Text(model.error ?? model.language.text("Refresh to read the guard status with macOS authorization."))
                     .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
             }
-            Button("Manage whitelist…", action: openWhitelist).disabled(model.busy)
+            Picker(model.language.text("Language"), selection: $model.language) {
+                Text(model.language.text("System default")).tag(MenuLanguage.system)
+                Text(verbatim: "简体中文").tag(MenuLanguage.chinese)
+                Text(verbatim: "English").tag(MenuLanguage.english)
+            }
+            Button(model.language.text("Manage whitelist…"), action: openWhitelist).disabled(model.busy)
             Divider()
             HStack {
-                Button("Refresh") { model.perform(.refresh) }
+                Button(model.language.text("Refresh")) { model.perform(.refresh) }
                 if let state = model.report?.state {
                     if state == "paused" {
-                        Button("Resume") { model.perform(.resume) }
+                        Button(model.language.text("Resume")) { model.perform(.resume) }
                     } else if state == "healthy" || state == "degraded" {
-                        Button("Pause 15 min") { model.perform(.pause) }
+                        Button(model.language.text("Pause 15 min")) { model.perform(.pause) }
                     }
                 }
                 Spacer()
-                Button("Quit") { NSApp.terminate(nil) }
+                Button(model.language.text("Quit")) { NSApp.terminate(nil) }
             }.disabled(model.busy)
         }
         .padding(20).frame(width: 345)
@@ -184,7 +194,7 @@ struct Panel: View {
 
     private func row(_ label: String, _ value: String) -> some View {
         HStack {
-            Text(label).foregroundStyle(.secondary)
+            Text(model.language.text(label)).foregroundStyle(.secondary)
             Spacer()
             Text(value).monospacedDigit()
         }.accessibilityElement(children: .combine)
@@ -209,12 +219,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private var whitelistWindow: NSWindow?
+    private var windowTitleBinding: AnyCancellable?
 
     func showWhitelist() {
         popover.performClose(nil)
         if whitelistWindow == nil {
             let window = NSWindow(contentViewController: NSHostingController(rootView: WhitelistView(model: model)))
-            window.title = "Clatch · Direct whitelist"
+            windowTitleBinding = model.$language.map { "Clatch · " + $0.text("Direct whitelist") }
+                .assign(to: \.title, on: window)
             window.styleMask = [.titled, .closable, .resizable, .miniaturizable]
             window.setContentSize(NSSize(width: 520, height: 470))
             window.center()
@@ -235,11 +247,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 let app = NSApplication.shared
 let delegate = AppDelegate()
-if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--render-preview" {
+if CommandLine.arguments.count >= 3 && CommandLine.arguments[1] == "--render-preview" {
     let fixture = #"{"state":"healthy","summary":"","details":{"verify":{"expected_networks":128,"detected_tun_devices":["utun2"],"pf_enabled":true}}}"#
     let report = try Report.read(Data(fixture.utf8))
     precondition(report.details?.verify?.detectedTunDevices == ["utun2"])
     precondition(report.details?.verify?.expectedNetworks == 128)
+    precondition(MenuLanguage.chinese.format("Remove %@?", "192.0.2.1/32") == "移除 192.0.2.1/32？")
+    precondition(MenuLanguage.english.text("Healthy") == "Healthy")
     delegate.model.report = report
     let renderer = ImageRenderer(content: Panel(openWhitelist: {}, model: delegate.model)
         .environment(\.colorScheme, .light).background(Color.white))
@@ -247,7 +261,7 @@ if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--render-pre
     guard let cg = renderer.cgImage,
           let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else { exit(1) }
     try png.write(to: URL(fileURLWithPath: CommandLine.arguments[2]))
-} else if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--preview-whitelist" {
+} else if CommandLine.arguments.count >= 3 && CommandLine.arguments[1] == "--preview-whitelist" {
     let fixture = #"{"networks":["192.0.2.12/32","198.51.100.0/24","203.0.113.7/32"],"applied":false}"#
     let result = try JSONDecoder().decode(WhitelistResult.self, from: Data(fixture.utf8))
     delegate.model.networks = result.networks

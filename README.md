@@ -269,6 +269,9 @@ and direct network count, pause enforcement for 15 minutes, or resume it.
 Actions request macOS administrator authorization and use the existing CLI at
 `/usr/local/bin/clatch`. The CLI and its parent directories must be root-owned
 without symlinks, group/other write permissions or extended ACLs.
+Use the language picker in the menu panel to follow the system language or switch
+between English and Simplified Chinese. The app remembers the selection.
+
 Choose **Manage whitelist…** to search direct networks and add an IPv4 address or
 canonical CIDR. Select an exact entry to remove it. The confirmation names the
 entry and warns about losing access to a proxy endpoint. Edits use the CLI's

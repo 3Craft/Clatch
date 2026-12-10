@@ -51,49 +51,49 @@ struct WhitelistView: View {
         let visibleSelection = form.selected.flatMap { filtered.contains($0) ? $0 : nil }
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Direct whitelist").font(.title2.bold())
+                Text(model.language.text("Direct whitelist")).font(.title2.bold())
                 Spacer()
                 if model.busy { ProgressView().controlSize(.small) }
-                Button("Refresh") { model.manage(.list) }
+                Button(model.language.text("Refresh")) { model.manage(.list) }
             }
-            TextField("Search addresses or networks", text: $form.search)
+            TextField(model.language.text("Search addresses or networks"), text: $form.search)
                 .textFieldStyle(.roundedBorder)
             List(filtered, id: \.self, selection: $form.selected) { cidr in
                 Text(cidr).monospacedDigit()
             }
             HStack {
-                Text("\(filtered.count) of \(networks.count) entries").foregroundStyle(.secondary)
+                Text(model.language.format("%lld of %lld entries", filtered.count, networks.count)).foregroundStyle(.secondary)
                 Spacer()
-                Button("Remove selected…") { form.confirmingRemoval = true }
+                Button(model.language.text("Remove selected…")) { form.confirmingRemoval = true }
                     .disabled(visibleSelection == nil || networks.count <= 1)
             }
             Divider()
             HStack {
-                TextField("IPv4 address or CIDR", text: $form.entry)
+                TextField(model.language.text("IPv4 address or CIDR"), text: $form.entry)
                     .textFieldStyle(.roundedBorder)
-                Button("Add") {
+                Button(model.language.text("Add")) {
                     if let network = IPv4Network(form.entry) { model.manage(.add(network)) }
                 }.disabled(IPv4Network(form.entry) == nil || model.networks == nil)
             }
             if !form.entry.isEmpty && IPv4Network(form.entry) == nil {
-                Text("Enter an IPv4 address or an aligned network such as 192.0.2.0/24.")
+                Text(model.language.text("Enter an IPv4 address or an aligned network such as 192.0.2.0/24."))
                     .font(.caption)
             }
             if let message = model.whitelistMessage {
-                Text(message).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(model.language.format(message.format, message.value)).foregroundStyle(.secondary).textSelection(.enabled)
             }
         }
         .padding(20).frame(minWidth: 420, minHeight: 340)
         .disabled(model.busy)
-        .alert("Remove \(form.selected ?? "")?", isPresented: $form.confirmingRemoval) {
-            Button("Cancel", role: .cancel) {}
-            Button("Remove", role: .destructive) {
+        .alert(model.language.format("Remove %@?", form.selected ?? ""), isPresented: $form.confirmingRemoval) {
+            Button(model.language.text("Cancel"), role: .cancel) {}
+            Button(model.language.text("Remove"), role: .destructive) {
                 if let selected = visibleSelection, let network = IPv4Network(selected) {
                     model.manage(.remove(network))
                 }
             }
         } message: {
-            Text("The change takes effect immediately. If this entry allows your VPS or proxy endpoint, removing it may disconnect your proxy.")
+            Text(model.language.text("The change takes effect immediately. If this entry allows your VPS or proxy endpoint, removing it may disconnect your proxy."))
         }
     }
 }
