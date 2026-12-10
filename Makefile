@@ -289,7 +289,7 @@ endif
 macos-menu: ## Build the optional native menu bar app (macOS 13+)
 	mkdir -p "$(DIST_DIR)/ClatchMenu.app/Contents/MacOS"
 	cp macos/ClatchMenu/Info.plist "$(DIST_DIR)/ClatchMenu.app/Contents/"
-	MACOSX_DEPLOYMENT_TARGET=13.0 xcrun swiftc -swift-version 6 -O macos/ClatchMenu/main.swift -o "$(DIST_DIR)/ClatchMenu.app/Contents/MacOS/ClatchMenu"
+	MACOSX_DEPLOYMENT_TARGET=13.0 xcrun swiftc -swift-version 6 -O macos/ClatchMenu/*.swift -o "$(DIST_DIR)/ClatchMenu.app/Contents/MacOS/ClatchMenu"
 	codesign --force --sign - "$(DIST_DIR)/ClatchMenu.app"
 
 ##@ Help

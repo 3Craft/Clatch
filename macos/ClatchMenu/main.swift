@@ -23,17 +23,20 @@ struct Report: Decodable {
 }
 
 enum Action {
-    case refresh, pause, resume
+    case refresh, pause, resume, list, add(IPv4Network), remove(IPv4Network)
 
     var command: String {
         switch self {
-        case .refresh: return ""
-        case .pause: return "/usr/local/bin/clatch pause --for 15m >/dev/null"
-        case .resume: return "/usr/local/bin/clatch resume >/dev/null"
+        case .refresh: return "exec /usr/local/bin/clatch status --json"
+        case .pause: return "/usr/local/bin/clatch pause --for 15m >/dev/null\nexec /usr/local/bin/clatch status --json"
+        case .resume: return "/usr/local/bin/clatch resume >/dev/null\nexec /usr/local/bin/clatch status --json"
+        case .list: return "exec /usr/local/bin/clatch whitelist show --all --json"
+        case .add(let network): return "exec /usr/local/bin/clatch whitelist add \(network.cidr) --apply --json"
+        case .remove(let network): return "exec /usr/local/bin/clatch whitelist remove \(network.cidr) --apply --json"
         }
     }
 
-    func run() throws -> Report {
+    func run() throws -> Data {
         // Check every replaceable component before invoking the fixed executable as root.
         let shell = """
         set -eu
@@ -47,7 +50,6 @@ enum Action {
           fi
         done
         \(command)
-        exec /usr/local/bin/clatch status --json
         """
         let literal = shell.replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
@@ -64,7 +66,7 @@ enum Action {
             throw NSError(domain: "Clatch", code: Int(process.terminationStatus),
                           userInfo: [NSLocalizedDescriptionKey: String(decoding: data, as: UTF8.self)])
         }
-        return try Report.read(data)
+        return data
     }
 }
 
@@ -75,13 +77,46 @@ final class Model: ObservableObject {
     @Published var error: String?
     @Published var updated: Date?
 
+    @Published var networks: [String]?
+    @Published var whitelistMessage: String?
+
+    func manage(_ action: Action) {
+        guard !busy else { return }
+        busy = true
+        whitelistMessage = nil
+        Task {
+            defer { busy = false }
+            do {
+                let result = try await Task.detached {
+                    try JSONDecoder().decode(WhitelistResult.self, from: action.run())
+                }.value
+                networks = result.networks
+                if result.applied {
+                    switch action {
+                    case .add(let network): whitelistMessage = "Added " + network.cidr
+                    case .remove(let network): whitelistMessage = "Removed " + network.cidr
+                    default: break
+                    }
+                    report = nil
+                    updated = nil
+                }
+                if let covered = result.alreadyCovered?.first {
+                    whitelistMessage = "Already allowed: " + covered
+                }
+            } catch {
+                networks = nil
+                whitelistMessage = error.localizedDescription
+            }
+        }
+    }
+
     func perform(_ action: Action) {
         guard !busy else { return }
         busy = true
         error = nil
         Task {
             do {
-                report = try await Task.detached { try action.run() }.value
+                report = try await Task.detached { try Report.read(action.run()) }.value
                 updated = Date()
             } catch {
                 report = nil
@@ -94,6 +129,7 @@ final class Model: ObservableObject {
 }
 
 struct Panel: View {
+    var openWhitelist: () -> Void
     @ObservedObject var model: Model
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -128,6 +164,7 @@ struct Panel: View {
                 Text(model.error ?? "Refresh to read the guard status with macOS authorization.")
                     .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
             }
+            Button("Manage whitelist…", action: openWhitelist).disabled(model.busy)
             Divider()
             HStack {
                 Button("Refresh") { model.perform(.refresh) }
@@ -168,7 +205,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         button.target = self
         button.action = #selector(toggle)
         popover.behavior = .transient
-        popover.contentViewController = NSHostingController(rootView: Panel(model: model))
+        popover.contentViewController = NSHostingController(rootView: Panel(openWhitelist: { [weak self] in self?.showWhitelist() }, model: model))
+    }
+
+    private var whitelistWindow: NSWindow?
+
+    func showWhitelist() {
+        popover.performClose(nil)
+        if whitelistWindow == nil {
+            let window = NSWindow(contentViewController: NSHostingController(rootView: WhitelistView(model: model)))
+            window.title = "Clatch · Direct whitelist"
+            window.styleMask = [.titled, .closable, .resizable, .miniaturizable]
+            window.setContentSize(NSSize(width: 520, height: 470))
+            window.center()
+            window.isReleasedWhenClosed = false
+            whitelistWindow = window
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        whitelistWindow?.makeKeyAndOrderFront(nil)
+        model.manage(.list)
     }
 
     @objc func toggle() {
@@ -186,12 +241,30 @@ if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--render-pre
     precondition(report.details?.verify?.detectedTunDevices == ["utun2"])
     precondition(report.details?.verify?.expectedNetworks == 128)
     delegate.model.report = report
-    let renderer = ImageRenderer(content: Panel(model: delegate.model)
+    let renderer = ImageRenderer(content: Panel(openWhitelist: {}, model: delegate.model)
         .environment(\.colorScheme, .light).background(Color.white))
     renderer.scale = 2
     guard let cg = renderer.cgImage,
           let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else { exit(1) }
     try png.write(to: URL(fileURLWithPath: CommandLine.arguments[2]))
+} else if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--preview-whitelist" {
+    let fixture = #"{"networks":["192.0.2.12/32","198.51.100.0/24","203.0.113.7/32"],"applied":false}"#
+    let result = try JSONDecoder().decode(WhitelistResult.self, from: Data(fixture.utf8))
+    delegate.model.networks = result.networks
+    precondition(IPv4Network(" 192.0.2.12 ")?.cidr == result.networks.first)
+    precondition(IPv4Network("198.51.100.0/24")?.cidr == result.networks[1])
+    for invalid in ["192.0.2.12/24", "192.0.2.1/33", "0.0.0.0/0", "::1", "256.2.3.4", "01.2.3.4", "1.2.3.4//", "1.2.3.4;id"] {
+        precondition(IPv4Network(invalid) == nil)
+    }
+    let host = NSHostingView(rootView: WhitelistView(model: delegate.model).frame(width: 520, height: 390).background(Color(nsColor: .windowBackgroundColor)))
+    host.frame.size = NSSize(width: 520, height: 390)
+    let window = NSWindow(contentRect: host.bounds, styleMask: [.borderless], backing: .buffered, defer: false)
+    window.appearance = NSAppearance(named: .aqua)
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { exit(1) }
+    host.cacheDisplay(in: host.bounds, to: bitmap)
+    try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: CommandLine.arguments[2]))
 } else {
     app.setActivationPolicy(.accessory)
     app.delegate = delegate

@@ -269,6 +269,11 @@ and direct network count, pause enforcement for 15 minutes, or resume it.
 Actions request macOS administrator authorization and use the existing CLI at
 `/usr/local/bin/clatch`. The CLI and its parent directories must be root-owned
 without symlinks, group/other write permissions or extended ACLs.
+Choose **Manage whitelist…** to search direct networks and add an IPv4 address or
+canonical CIDR. Select an exact entry to remove it. The confirmation names the
+entry and warns about losing access to a proxy endpoint. Edits use the CLI's
+existing policy lock, live reload and rollback behavior.
+
 Refresh manually for a new snapshot. Quitting the client leaves the guard running.
 
 ![Clatch Menu displaying sample guard status](macos/ClatchMenu/preview.png)
