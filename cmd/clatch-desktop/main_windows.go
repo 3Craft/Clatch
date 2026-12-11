@@ -129,6 +129,10 @@ func controls() []desktopControl {
 // DLGTEMPLATE and DLGITEMTEMPLATE are packed and contain variable length UTF-16
 // fields. Encode their wire layout explicitly, aligning each item to a DWORD.
 func dialogTemplate(items []desktopControl) []byte {
+	return encodeDialog(tr("Clatch · Windows host guard", "Clatch · Windows 网络保护"), dlgWidth, dlgHeight, 0x80cf0840, 0x40000, items)
+}
+
+func encodeDialog(caption string, width, height int, style, extendedStyle uint32, items []desktopControl) []byte {
 	var b []byte
 	word := func(n int) { b = binary.LittleEndian.AppendUint16(b, uint16(n)) }
 	dword := func(n uint32) { b = binary.LittleEndian.AppendUint32(b, n) }
@@ -138,16 +142,16 @@ func dialogTemplate(items []desktopControl) []byte {
 		}
 		word(0)
 	}
-	dword(0x80cf0040 | 0x800) // WS_POPUPWINDOW, caption, sizing/system boxes, DS_SETFONT, DS_CENTER
-	dword(0x40000)            // WS_EX_APPWINDOW
+	dword(style)
+	dword(extendedStyle)
 	word(len(items))
 	word(0)
 	word(0)
-	word(dlgWidth)
-	word(dlgHeight)
+	word(width)
+	word(height)
 	word(0)
 	word(0)
-	str(tr("Clatch · Windows host guard", "Clatch · Windows 网络保护"))
+	str(caption)
 	word(9)
 	str("Segoe UI")
 	for _, item := range items {
@@ -223,6 +227,12 @@ func (d *desktop) layout() {
 }
 
 func (d *desktop) dialogProc(hwnd, msg, wParam, lParam uintptr) uintptr {
+	if d.taskbarCreated != 0 && msg == d.taskbarCreated {
+		if !d.tray.add(hwnd, d.icons[0]) && d.hiddenToTray {
+			d.restoreFromTray()
+		}
+		return 1
+	}
 	if d.theme != nil {
 		if result, handled := d.theme.handle(hwnd, msg, wParam, lParam); handled {
 			return result
@@ -233,14 +243,24 @@ func (d *desktop) dialogProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 		d.hwnd = hwnd
 		d.theme = newDesktopTheme(hwnd)
 		d.icons = setWindowIcons(hwnd)
+		d.initTray()
 		var rect uiRect32
 		uiWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&rect)))
 		d.minSize = uiPoint{rect.right - rect.left, rect.bottom - rect.top}
 		uiSend.Call(controlHandle(hwnd, idEntries), 0xc5, 256*1024, 0) // EM_SETLIMITTEXT
 		d.initialize()
 		return 1
+	case wmTray:
+		d.trayCallback(wParam, lParam)
+		return 1
+	case 0x112: // WM_SYSCOMMAND
+		if wParam&0xfff0 == 0xf020 && d.hideToTray() { // SC_MINIMIZE
+			return 1
+		}
 	case wmSize:
-		if d.hwnd != 0 && wParam != 1 {
+		if wParam == 1 && !d.hiddenToTray { // SIZE_MINIMIZED, e.g. via ShowWindow
+			d.hideToTray()
+		} else if d.hwnd != 0 && wParam != 1 {
 			d.layout()
 		}
 	case wmMinMax:
@@ -255,10 +275,10 @@ func (d *desktop) dialogProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 			d.setUnverified()
 			return 1
 		}
-		if wParam>>16 == 0 && !d.busy {
+		if wParam>>16 == 0 {
 			if id == 2 {
-				uiEnd.Call(hwnd, 0)
-			} else {
+				uiSend.Call(hwnd, wmClose, 0, 0)
+			} else if !d.busy {
 				d.click(id)
 			}
 			return 1
@@ -271,10 +291,14 @@ func (d *desktop) dialogProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 		}
 		return 1
 	case wmClose:
-		if !d.busy {
+		if !d.hideToTray() && !d.busy {
 			uiEnd.Call(hwnd, 0)
 		}
 		return 1
+	case 0x2: // WM_DESTROY, including exit and the handoff to an elevated window
+		if d.tray != nil {
+			d.tray.remove()
+		}
 	}
 	return 0
 }
@@ -299,6 +323,6 @@ func main() {
 		}
 	}
 	if int32(ret) == -1 {
-		dialogMessage(0, tr("Window error", "窗口错误"), err.Error(), 0x10)
+		showPrompt(0, promptSpec{Title: tr("Clatch could not open", "Clatch 窗口打开失败"), Body: err.Error()})
 	}
 }
