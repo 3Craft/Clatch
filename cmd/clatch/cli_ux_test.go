@@ -340,6 +340,11 @@ func TestExampleDeployFilesAreValid(t *testing.T) {
 				if len(checks) == 0 || checks[0].ID != "profile.schema" || checks[0].Status != "pass" {
 					t.Fatalf("%s failed profile schema check: %+v", rel, checks)
 				}
+			case dir == "windows" && base == "windows.example.json":
+				assertSchemaKeysAllowed(t, "windows", examplePath)
+				if _, err := runWindowsGuard([]string{"plan", "--config", examplePath}); err != nil {
+					t.Fatalf("%s invalid: %v", rel, err)
+				}
 			default:
 				t.Fatalf("unclassified example file %s; add validation branch", rel)
 			}

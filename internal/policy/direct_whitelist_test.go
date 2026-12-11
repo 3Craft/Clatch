@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -18,7 +19,7 @@ func setupRoutedFixture(t *testing.T, networksJSON string) (string, string) {
 	if err := os.WriteFile(policyPath, []byte(policyContent), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfgContent := `{"schema":1,"lan_devices":["br-lan"],"lan":["192.168.100.0/24"],"uplinks":[{"network":"wan","device":"eth0"}],"policy":"` + policyPath + `"}`
+	cfgContent := `{"schema":1,"lan_devices":["br-lan"],"lan":["192.168.100.0/24"],"uplinks":[{"network":"wan","device":"eth0"}],"policy":` + strconv.Quote(policyPath) + `}`
 	if err := os.WriteFile(cfgPath, []byte(cfgContent), 0600); err != nil {
 		t.Fatal(err)
 	}

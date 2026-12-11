@@ -245,7 +245,11 @@ func classifyError(err error, topic string) errorDetail {
 		strings.Contains(msg, "root privileges are required") ||
 		strings.Contains(msg, "root is required") ||
 		strings.Contains(msg, "requires root") {
-		return errorDetail{Code: "PERMISSION_DENIED", Message: msg, Hint: "Re-run with sudo or root privileges."}
+		hint := "Re-run with sudo or root privileges."
+		if runtime.GOOS == "windows" {
+			hint = "Run the command from an elevated PowerShell or Command Prompt."
+		}
+		return errorDetail{Code: "PERMISSION_DENIED", Message: msg, Hint: hint}
 	}
 	if errors.Is(err, os.ErrNotExist) || strings.Contains(msg, "not found") {
 		return errorDetail{Code: "NOT_FOUND", Message: msg}

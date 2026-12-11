@@ -32,6 +32,7 @@ Download the command-line tool for your device from the [latest release](https:/
 | Linux gateway with systemd | Devices that use your Debian or Ubuntu machine as their gateway | [Set up a Linux gateway](./docs/guide.md#linux) |
 | OpenWrt router | Traffic leaving the router through a protected WAN interface | [Set up OpenWrt](./docs/guide.md#openwrt) |
 | Mac | Traffic from the Mac itself, with an optional menu bar app | [Set up macOS](./docs/guide.md#macos) |
+| Windows x64 or ARM64 | The host's outgoing IP traffic when applications use a local HTTP or SOCKS proxy | [Set up Windows](./docs/guide.md#windows) |
 
 > [!TIP]
 > On a Linux systemd gateway or Mac, review the install plan first. When you apply it, a rollback timer starts. Check that DNS and HTTPS work before you confirm and keep the new rules.
@@ -48,7 +49,7 @@ Click the shield in the menu bar to see whether protection is active, which tunn
 
 ## Check a connection
 
-Once Clatch is installed, start with the question you’re trying to answer.
+On Windows, check the installed guard with `clatch windows verify --config windows.json`. On Linux, OpenWrt or macOS, use the following commands.
 
 | Question | Command |
 | --- | --- |

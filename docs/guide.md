@@ -2,7 +2,7 @@
 
 [Project overview](../README.md) · [简体中文指南](guide.zh_CN.md)
 
-**Install**  [Requirements](#requirements) · [Linux gateway](#linux) · [OpenWrt router](#openwrt) · [macOS host](#macos)
+**Install**  [Requirements](#requirements) · [Linux gateway](#linux) · [OpenWrt router](#openwrt) · [macOS host](#macos) · [Windows host](#windows)
 
 **Operate**  [Status and diagnostics](#operations) · [Health checks](#health) · [Direct whitelist](#whitelist) · [Upgrade and uninstall](#upgrade)
 
@@ -352,6 +352,28 @@ Refresh manually for a new snapshot. Quitting the client leaves the guard runnin
 
 ![Clatch Menu displaying sample guard status](../macos/ClatchMenu/preview.png)
 
+<a id="windows"></a>
+
+## Protect a Windows host
+
+Use this mode when applications connect to an HTTP or SOCKS proxy on the same PC. Windows Filtering Platform (WFP) filters outbound IP packets across all interfaces. IPv4 loopback (`127.0.0.0/8`), IPv6 loopback (`::1`), and the IPv4 destinations you list are exempt from Clatch's blocks. Other firewall policies still apply. Proxy TUN or VPN interfaces have no automatic exemption.
+
+Choose `clatch-windows-amd64.exe` (x64) or `clatch-windows-arm64.exe` from a release containing Windows assets. Compare `Get-FileHash -Algorithm SHA256` for your download with the matching entry in `SHA256SUMS`, then rename it to `clatch.exe`. To build from this checkout before a release, run `go build -o clatch.exe ./cmd/clatch` with Go 1.26 or later.
+
+Copy the [example configuration](../deploy/windows/windows.example.json) to `windows.json`. Replace the documentation address with the IPv4 address of your proxy server using a `/32` prefix. Add any other direct destinations you rely on, including DNS, DHCP and local network services. You can inspect the format with `clatch.exe schema windows`.
+
+> [!WARNING]
+> Apply the guard from a local console. An incomplete whitelist can interrupt remote access immediately. Windows has no trial timer. Keep an elevated console and the executable available for removal.
+
+```powershell
+.\clatch.exe windows plan --config .\windows.json
+# In an elevated PowerShell, after reviewing the plan
+.\clatch.exe windows apply --config .\windows.json --yes
+.\clatch.exe windows verify --config .\windows.json
+```
+
+`verify` compares installed WFP filters with your configuration. Test a proxied connection and a direct destination separately. The filters persist after the CLI exits and load when the Base Filtering Engine starts. Edit the file and apply again to replace the policy transactionally. To restore the previous host filtering, run `.\clatch.exe windows remove --yes` in an elevated console. Removal works even if the configuration file has been lost.
+
 <a id="build"></a>
 
 ## Build from Source
@@ -367,7 +389,8 @@ headers, and `libbpf` headers; on macOS or any host without that toolchain,
 make                      # Native binary for the current host (dist/clatch-<os>-<arch>)
 make -j4 linux            # All Linux & OpenWrt binaries (amd64, arm64, armv7, riscv64) with embedded eBPF
 make darwin               # Both macOS release binaries (arm64, amd64)
-make -j4 release          # All Linux/OpenWrt + macOS release binaries + dist/SHA256SUMS
+make windows              # Both Windows executables (amd64, arm64)
+make -j4 release          # Linux/OpenWrt, macOS and Windows release binaries + dist/SHA256SUMS
 make verify               # Full local verification gate (matches CI)
 make help                 # List all targets and configurable variables
 ```
@@ -381,7 +404,7 @@ make -j4 release BPF_MODE=container VERSION=v0.2.0
 
 Release artifacts are written to `dist/clatch-linux-amd64`,
 `dist/clatch-linux-arm64`, `dist/clatch-linux-armv7`, `dist/clatch-linux-riscv64`,
-`dist/clatch-darwin-arm64`, `dist/clatch-darwin-amd64`, and `dist/SHA256SUMS`.
+`dist/clatch-darwin-arm64`, `dist/clatch-darwin-amd64`, `dist/clatch-windows-amd64.exe`, `dist/clatch-windows-arm64.exe`, and `dist/SHA256SUMS`.
 
 <a id="verification"></a>
 

@@ -3,7 +3,7 @@ package capture
 import (
 	"encoding/json"
 	"fmt"
-	"path/filepath"
+	"path"
 	"strconv"
 	"strings"
 
@@ -35,7 +35,7 @@ type reserved struct {
 
 func (capture mode) validateState(owner state) error {
 	validTUNMode := owner.Mode == "managed-tun" || owner.Mode == "mihomo-managed-tun"
-	if !filepath.IsAbs(owner.Config) || capture.local && (owner.Port < 1024 || owner.Mode != "") ||
+	if !path.IsAbs(owner.Config) || capture.local && (owner.Port < 1024 || owner.Mode != "") ||
 		!capture.local && (!validTUNMode || owner.Ifindex == 0 || owner.Port != 0 ||
 			!policy.ValidInterface(owner.Interface)) {
 		return fmt.Errorf("invalid TPROXY ownership record")

@@ -28,15 +28,7 @@ func WriteAtomic(path string, data []byte, mode os.FileMode) error {
 	if err := file.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(file.Name(), path); err != nil {
-		return err
-	}
-	parent, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer parent.Close()
-	return parent.Sync()
+	return replaceSyncedFile(file.Name(), path)
 }
 
 // WriteJSONAtomic marshals value as indented JSON with a trailing newline and

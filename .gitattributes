@@ -1,0 +1,2 @@
+# OpenWrt scripts are compared with embedded POSIX scripts and executed by sh.
+*.sh text eol=lf

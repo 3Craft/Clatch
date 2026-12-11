@@ -6,7 +6,7 @@ import (
 	"io"
 	"net/netip"
 	"os"
-	"path/filepath"
+	"path"
 	"strings"
 
 	"clatch-gateway/internal/policy"
@@ -58,7 +58,7 @@ func (mihomoAdapter) ValidateServiceArgs(cfg policy.Config, args []string) error
 		return fmt.Errorf("mihomo service must specify the approved configuration file")
 	}
 	directory := values["-d"]
-	if directory != "" && (!filepath.IsAbs(directory) || filepath.Clean(directory) != directory) {
+	if directory != "" && (!path.IsAbs(directory) || path.Clean(directory) != directory) {
 		return fmt.Errorf("mihomo data directory must be canonical and absolute")
 	}
 	return nil

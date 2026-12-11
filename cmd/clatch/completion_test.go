@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -105,7 +106,7 @@ func TestDynamicCompleteCommandsFlagsAndDynamicContext(t *testing.T) {
 	if err := os.WriteFile(policyPath, []byte(`{"schema":1,"networks":["10.0.0.0/8","198.51.100.10/32","203.0.113.42/32"]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfgRaw := `{"schema":1,"lan_devices":["br-lan"],"lan":["192.168.100.0/24"],"uplinks":[{"network":"wan","device":"eth0"}],"policy":"` + policyPath + `"}`
+	cfgRaw := `{"schema":1,"lan_devices":["br-lan"],"lan":["192.168.100.0/24"],"uplinks":[{"network":"wan","device":"eth0"}],"policy":` + strconv.Quote(policyPath) + `}`
 	if err := os.WriteFile(cfgPath, []byte(cfgRaw), 0600); err != nil {
 		t.Fatal(err)
 	}

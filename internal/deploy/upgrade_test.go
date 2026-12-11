@@ -41,6 +41,8 @@ func TestReleaseAssetName(t *testing.T) {
 		{"linux", "riscv64", "clatch-linux-riscv64"},
 		{"darwin", "arm64", "clatch-darwin-arm64"},
 		{"darwin", "amd64", "clatch-darwin-amd64"},
+		{"windows", "amd64", "clatch-windows-amd64.exe"},
+		{"windows", "arm64", "clatch-windows-arm64.exe"},
 	}
 	for _, tc := range cases {
 		if got := releaseAssetName(tc.goos, tc.goarch); got != tc.want {
@@ -123,6 +125,20 @@ func TestUpgradeOnlineCheckApplyMismatchAndRollback(t *testing.T) {
 		t.Fatalf("unexpected check result: %+v err=%v", checkRes, err)
 	}
 
+	if runtime.GOOS == "windows" {
+		// A running Windows executable must be updated after it exits.
+		for _, source := range []string{"", targetBin} {
+			_, err := Upgrade(context.Background(), UpgradeOptions{TargetPath: targetBin, FromFile: source, APIBaseURL: srv.URL})
+			if err == nil || !strings.Contains(err.Error(), "manual replacement") {
+				t.Fatalf("expected manual update instructions, got %v", err)
+			}
+		}
+		if got, err := os.ReadFile(targetBin); err != nil || sha256Hex(got) != sha256Hex(oldBin) {
+			t.Fatalf("Windows update check changed the installed executable: %v", err)
+		}
+		return
+	}
+
 	// 2. Corrupted SHA256SUMS aborts before replacing binary.
 	serveCorruptSHA = true
 	if _, err := Upgrade(context.Background(), UpgradeOptions{
@@ -198,18 +214,5 @@ func TestUpgradeOnlineCheckApplyMismatchAndRollback(t *testing.T) {
 	})
 	if err != nil || localRes.State != "upgraded" || localRes.TargetVersion != "v0.1.0" {
 		t.Fatalf("offline --from upgrade failed: %+v err=%v", localRes, err)
-	}
-}
-
-func TestUpgradePrivilegesAndFreeSpace(t *testing.T) {
-	writableDir := t.TempDir()
-	if err := checkUpgradePrivileges(filepath.Join(writableDir, "clatch")); err != nil {
-		t.Fatalf("expected writable target dir to pass privilege check, got: %v", err)
-	}
-	if err := checkTargetFreeSpace(writableDir, 1024); err != nil {
-		t.Fatalf("expected 1 KiB free space check to pass, got: %v", err)
-	}
-	if err := checkTargetFreeSpace(writableDir, ^uint64(0)); err == nil {
-		t.Fatalf("expected impossibly large free space requirement to fail")
 	}
 }

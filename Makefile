@@ -15,7 +15,7 @@ BUILD_TIME ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 HOST_OS := $(shell $(GO) env GOOS)
 HOST_ARCH := $(shell $(GO) env GOARCH)
 HOST_ARTIFACT_ARCH := $(if $(and $(filter linux,$(HOST_OS)),$(filter arm,$(HOST_ARCH))),armv7,$(HOST_ARCH))
-HOST_BINARY := $(DIST_DIR)/clatch-$(HOST_OS)-$(HOST_ARTIFACT_ARCH)
+HOST_BINARY := $(DIST_DIR)/clatch-$(HOST_OS)-$(HOST_ARTIFACT_ARCH)$(if $(filter windows,$(HOST_OS)),.exe)
 
 BPF_MODE ?= auto
 BPF_IMAGE ?= clatch-bpf-builder
@@ -26,9 +26,11 @@ BPF_HEADERS ?= /usr/include/$(shell $(CC) -dumpmachine)
 
 LINUX_ARCHES := amd64 arm64 armv7 riscv64
 DARWIN_ARCHES := arm64 amd64
+WINDOWS_ARCHES := amd64 arm64
 LINUX_BINARIES := $(addprefix $(DIST_DIR)/clatch-linux-,$(LINUX_ARCHES))
 DARWIN_BINARIES := $(addprefix $(DIST_DIR)/clatch-darwin-,$(DARWIN_ARCHES))
-RELEASE_BINARIES := $(LINUX_BINARIES) $(DARWIN_BINARIES)
+WINDOWS_BINARIES := $(patsubst %,$(DIST_DIR)/clatch-windows-%.exe,$(WINDOWS_ARCHES))
+RELEASE_BINARIES := $(LINUX_BINARIES) $(DARWIN_BINARIES) $(WINDOWS_BINARIES)
 CHECKSUMS_FILE := $(DIST_DIR)/SHA256SUMS
 
 GO_SRC_DIRS := cmd internal
@@ -36,7 +38,7 @@ BUILD_SOURCES := $(shell find $(GO_SRC_DIRS) -name '*.go') go.mod go.sum
 OPENWRT_SCRIPTS := deploy/openwrt/clatch_static.sh deploy/openwrt/generate-dhcp.sh
 
 LINUX_GO_TARGETS := linux/amd64 linux/arm64 linux/arm/7 linux/riscv64
-CROSS_NONLINUX_TARGETS := darwin/arm64 darwin/amd64 freebsd/amd64 windows/amd64
+CROSS_NONLINUX_TARGETS := darwin/arm64 darwin/amd64 freebsd/amd64 $(addprefix windows/,$(WINDOWS_ARCHES))
 VET_TARGETS := $(LINUX_GO_TARGETS) $(CROSS_NONLINUX_TARGETS)
 
 LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.buildTime=$(BUILD_TIME)
@@ -60,7 +62,7 @@ define build_bpf_container
 		sh -ec 'clang $(BPF_CFLAGS) -I/usr/include/$$(cc -dumpmachine) -c bpf/guard.bpf.c -o $(BPF_OBJECT)'
 endef
 
-.PHONY: help build linux darwin bpf bpf-container release checksums verify-checksums clean \
+.PHONY: help build linux darwin windows bpf bpf-container release checksums verify-checksums clean \
 	fmt fmt-check vet vet-all vet-bpf test test-bpf bench check-cross check-sh smoke verify verify-quick \
 	all macos macos-all release-binaries
 
@@ -71,6 +73,8 @@ build: $(HOST_BINARY) ## Build native binary for the current host (default)
 linux: $(LINUX_BINARIES) ## Build all Linux/OpenWrt binaries with embedded eBPF
 
 darwin: $(DARWIN_BINARIES) ## Build all macOS binaries (arm64, amd64)
+
+windows: $(WINDOWS_BINARIES) ## Build native Windows executables (amd64, arm64)
 
 bpf: $(BPF_OBJECT) ## Build eBPF object (BPF_MODE=auto|native|container)
 
@@ -114,13 +118,16 @@ endif
 $(DIST_DIR)/clatch-darwin-%: $(BUILD_SOURCES)
 	$(call build_go,$@,GOOS=darwin GOARCH=$*,)
 
+$(DIST_DIR)/clatch-windows-%.exe: $(BUILD_SOURCES)
+	$(call build_go,$@,GOOS=windows GOARCH=$*,)
+
 $(DIST_DIR)/clatch-linux-armv7: $(BPF_OBJECT) $(BUILD_SOURCES)
 	$(call build_go,$@,GOOS=linux GOARCH=arm GOARM=7,-tags embedded_bpf)
 
 $(DIST_DIR)/clatch-linux-%: $(BPF_OBJECT) $(BUILD_SOURCES)
 	$(call build_go,$@,GOOS=linux GOARCH=$*,-tags embedded_bpf)
 
-ifeq ($(filter linux darwin,$(HOST_OS)),)
+ifeq ($(filter linux darwin windows,$(HOST_OS)),)
 $(HOST_BINARY): $(BUILD_SOURCES)
 	$(call build_go,$@,GOOS=$(HOST_OS) GOARCH=$(HOST_ARCH),)
 endif

@@ -32,6 +32,7 @@ Clatch 配合你现有的代理使用。在 Linux 和 OpenWrt 上，即使 Clatc
 | 使用 systemd 的 Linux 网关 | 以这台 Debian 或 Ubuntu 主机为网关的设备流量 | [配置 Linux 网关](./docs/guide.zh_CN.md#linux) |
 | OpenWrt 路由器 | 经受保护的 WAN 接口离开路由器的流量 | [配置 OpenWrt](./docs/guide.zh_CN.md#openwrt) |
 | Mac | 这台 Mac 自身的流量，可选装菜单栏客户端 | [配置 macOS](./docs/guide.zh_CN.md#macos) |
+| Windows x64 或 ARM64 | 使用本地 HTTP 或 SOCKS 代理时，保护这台主机的出站 IP 流量 | [配置 Windows](./docs/guide.zh_CN.md#windows) |
 
 > [!TIP]
 > 在 Linux systemd 网关或 Mac 上，先预览安装计划。应用配置后，回滚计时器就会启动。等 DNS 解析和 HTTPS 访问都通过检查，再确认安装以保留新规则。
@@ -47,6 +48,8 @@ Clatch 配合你现有的代理使用。在 Linux 和 OpenWrt 上，即使 Clatc
 | [<img src="./macos/ClatchMenu/preview.png" width="260" alt="防护状态面板，显示包过滤器已启用，当前代理接口为 utun2">](./macos/ClatchMenu/preview.png) | [<img src="./macos/ClatchMenu/whitelist.png" width="360" alt="白名单编辑器，显示搜索框和三条 IPv4 示例记录">](./macos/ClatchMenu/whitelist.png) |
 
 ## 装好后怎么检查
+
+Windows 上运行 `clatch windows verify --config windows.json`，核对已经安装的规则。Linux、OpenWrt 和 macOS 的检查命令如下。
 
 | 想查什么？ | 运行命令 |
 | --- | --- |

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
-	"path/filepath"
+	"path"
 	"strings"
 
 	"clatch-gateway/internal/policy"
@@ -48,7 +48,7 @@ func (singboxAdapter) ValidateServiceArgs(cfg policy.Config, args []string) erro
 	} else if values["--directory"] != "" {
 		return fmt.Errorf("sing-box service specifies duplicate directory flags")
 	}
-	if dir != "" && (!filepath.IsAbs(dir) || filepath.Clean(dir) != dir) {
+	if dir != "" && (!path.IsAbs(dir) || path.Clean(dir) != dir) {
 		return fmt.Errorf("sing-box working directory must be canonical and absolute")
 	}
 	return nil
