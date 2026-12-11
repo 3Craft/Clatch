@@ -1,5 +1,10 @@
 # Clatch
 
+<p align="center">
+  <a href="./README.zh_CN.md">简体中文</a> |
+  <strong>English</strong>
+</p>
+
 Fail-closed egress protection for Linux proxy gateways (systemd & OpenWrt) and
 macOS hosts. On Linux, `nftables` and a pinned TCX eBPF egress program enforce
 approved direct destinations independently so the kernel keeps protection
