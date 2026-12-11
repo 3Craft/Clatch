@@ -373,7 +373,9 @@ go build -ldflags="-H=windowsgui" -o ClatchDesktop.exe ./cmd/clatch-desktop
 2. Enter the **remote proxy server’s IPv4 address** in the whitelist, one address or CIDR per line. Loopback is already included. If you use local services directly, add their IPv4 addresses too. The app reads `%LOCALAPPDATA%\Clatch\windows.json` first. To reuse a CLI configuration on first launch, place `windows.json` beside the desktop executable.
 3. On the local PC, choose **Preview**, check the list, then choose **Enable**. If Windows asks for administrator access, approve the prompt and choose **Enable** again in the new window. Choose **Refresh status** to compare the installed rules with the list, then open a site through your proxy to test the connection.
 
-**If a connection stops working**, choose **Remove** in the app. Closing the window or restarting Windows leaves the rules in place. You can also remove them from an elevated PowerShell with the CLI command below.
+Closing or minimizing the window hides it in the taskbar notification area. Click the Clatch icon near the clock to reopen the window. If the icon is hidden, click the up arrow (`^`) first. To quit the app, right-click the Clatch icon and choose **Exit**.
+
+**If a connection stops working**, reopen the window and choose **Remove protection**. Installed rules stay active after you exit the app or restart Windows. You can also remove them from an elevated PowerShell with the CLI command below.
 
 <a id="windows-cli"></a>
 

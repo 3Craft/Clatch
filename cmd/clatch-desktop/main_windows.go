@@ -227,6 +227,12 @@ func (d *desktop) layout() {
 }
 
 func (d *desktop) dialogProc(hwnd, msg, wParam, lParam uintptr) uintptr {
+	if d.taskbarCreated != 0 && msg == d.taskbarCreated {
+		if !d.tray.add(hwnd, d.icons[0]) && d.hiddenToTray {
+			d.restoreFromTray()
+		}
+		return 1
+	}
 	if d.theme != nil {
 		if result, handled := d.theme.handle(hwnd, msg, wParam, lParam); handled {
 			return result
@@ -237,14 +243,24 @@ func (d *desktop) dialogProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 		d.hwnd = hwnd
 		d.theme = newDesktopTheme(hwnd)
 		d.icons = setWindowIcons(hwnd)
+		d.initTray()
 		var rect uiRect32
 		uiWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&rect)))
 		d.minSize = uiPoint{rect.right - rect.left, rect.bottom - rect.top}
 		uiSend.Call(controlHandle(hwnd, idEntries), 0xc5, 256*1024, 0) // EM_SETLIMITTEXT
 		d.initialize()
 		return 1
+	case wmTray:
+		d.trayCallback(wParam, lParam)
+		return 1
+	case 0x112: // WM_SYSCOMMAND
+		if wParam&0xfff0 == 0xf020 && d.hideToTray() { // SC_MINIMIZE
+			return 1
+		}
 	case wmSize:
-		if d.hwnd != 0 && wParam != 1 {
+		if wParam == 1 && !d.hiddenToTray { // SIZE_MINIMIZED, e.g. via ShowWindow
+			d.hideToTray()
+		} else if d.hwnd != 0 && wParam != 1 {
 			d.layout()
 		}
 	case wmMinMax:
@@ -259,10 +275,10 @@ func (d *desktop) dialogProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 			d.setUnverified()
 			return 1
 		}
-		if wParam>>16 == 0 && !d.busy {
+		if wParam>>16 == 0 {
 			if id == 2 {
-				uiEnd.Call(hwnd, 0)
-			} else {
+				uiSend.Call(hwnd, wmClose, 0, 0)
+			} else if !d.busy {
 				d.click(id)
 			}
 			return 1
@@ -275,10 +291,14 @@ func (d *desktop) dialogProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 		}
 		return 1
 	case wmClose:
-		if !d.busy {
+		if !d.hideToTray() && !d.busy {
 			uiEnd.Call(hwnd, 0)
 		}
 		return 1
+	case 0x2: // WM_DESTROY, including exit and the handoff to an elevated window
+		if d.tray != nil {
+			d.tray.remove()
+		}
 	}
 	return 0
 }

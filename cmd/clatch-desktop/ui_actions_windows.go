@@ -22,6 +22,9 @@ type desktop struct {
 	hwnd                       uintptr
 	theme                      *desktopTheme
 	icons                      [2]uintptr
+	tray                       desktopTray
+	taskbarCreated             uintptr
+	hiddenToTray, trayMenuOpen bool
 	items                      []desktopControl
 	minSize                    uiPoint
 	ready, busy, admin, edited bool
