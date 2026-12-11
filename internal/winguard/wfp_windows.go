@@ -81,6 +81,10 @@ const (
 	matchNotEqual = 10
 	sublayerName  = "Clatch host egress"
 	filterName    = "Clatch outbound block"
+
+	requestedSublayerWeight uint16 = 0xffff
+	// Some Windows hosts return 0xfffe for a sublayer added at 0xffff.
+	adjustedSublayerWeight uint16 = 0xfffe
 )
 
 var (
@@ -164,10 +168,23 @@ func existingSublayer(engine uintptr) (bool, error) {
 		return false, err
 	}
 	defer freeMemory.Call(uintptr(unsafe.Pointer(&found)))
-	if found.key != guardKey || found.flags != persistent || found.provider != nil || windows.UTF16PtrToString(found.display.name) != sublayerName || found.weight != 0xffff {
-		return false, errors.New("existing WFP sublayer does not match Clatch ownership and persistence")
+	if err := validateSublayer(found); err != nil {
+		return false, err
 	}
 	return true, nil
+}
+
+func validateSublayer(found *sublayer) error {
+	name := windows.UTF16PtrToString(found.display.name)
+	validWeight := found.weight == requestedSublayerWeight || found.weight == adjustedSublayerWeight
+	if found.key != guardKey || found.flags != persistent || found.provider != nil || name != sublayerName || !validWeight {
+		provider := "<none>"
+		if found.provider != nil {
+			provider = found.provider.String()
+		}
+		return fmt.Errorf("Clatch WFP sublayer mismatch: key=%s (want %s), name=%q (want %q), flags=%#x (want %#x), provider=%s (want <none>), weight=%#x (want %#x or %#x)", found.key.String(), guardKey.String(), name, sublayerName, found.flags, persistent, provider, found.weight, requestedSublayerWeight, adjustedSublayerWeight)
+	}
+	return nil
 }
 
 // Each IPv4 filter blocks one closed interval. WFP's address integers use host
@@ -329,7 +346,7 @@ func stageFilters(ctx context.Context, engine uintptr, blocked []interval) error
 		}
 	} else {
 		name, _ := windows.UTF16PtrFromString(sublayerName)
-		sl := sublayer{key: guardKey, display: displayData{name: name}, flags: persistent, weight: 0xffff}
+		sl := sublayer{key: guardKey, display: displayData{name: name}, flags: persistent, weight: requestedSublayerWeight}
 		if err := call(addSublayer, engine, uintptr(unsafe.Pointer(&sl)), 0); err != nil {
 			return err
 		}
