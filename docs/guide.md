@@ -358,6 +358,27 @@ Refresh manually for a new snapshot. Quitting the client leaves the guard runnin
 
 Use this mode when applications connect to an HTTP or SOCKS proxy on the same PC. Windows Filtering Platform (WFP) filters outbound IP packets across all interfaces. IPv4 loopback (`127.0.0.0/8`), IPv6 loopback (`::1`), and the IPv4 destinations you list are exempt from Clatch's blocks. Other firewall policies still apply. Proxy TUN or VPN interfaces have no automatic exemption.
 
+<a id="windows-desktop"></a>
+
+### Windows desktop app
+
+Double-click `clatch-desktop-windows-amd64.exe` on an Intel or AMD PC, or `clatch-desktop-windows-arm64.exe` on a Windows on Arm PC. The standalone app uses the Windows display language (Chinese or English). If your release predates the desktop app, build it with Go 1.26 or newer from the repository root:
+
+```powershell
+go build -ldflags="-H=windowsgui" -o ClatchDesktop.exe ./cmd/clatch-desktop
+.\ClatchDesktop.exe
+```
+
+1. With protection off, check that your browser can reach a site through the local HTTP or SOCKS proxy. In a TUN-only setup, Clatch can block the site's address or fake IP before the proxy sees it.
+2. Enter the **remote proxy server’s IPv4 address** in the whitelist, one address or CIDR per line. Loopback is already included. If you use local services directly, add their IPv4 addresses too. The app reads `%LOCALAPPDATA%\Clatch\windows.json` first. To reuse a CLI configuration on first launch, place `windows.json` beside the desktop executable.
+3. On the local PC, choose **Preview**, check the list, then choose **Enable**. If Windows asks for administrator access, approve the prompt and choose **Enable** again in the new window. Choose **Refresh status** to compare the installed rules with the list, then open a site through your proxy to test the connection.
+
+**If a connection stops working**, choose **Remove** in the app. Closing the window or restarting Windows leaves the rules in place. You can also remove them from an elevated PowerShell with the CLI command below.
+
+<a id="windows-cli"></a>
+
+### Windows command line
+
 Choose `clatch-windows-amd64.exe` (x64) or `clatch-windows-arm64.exe` from a release containing Windows assets. Compare `Get-FileHash -Algorithm SHA256` for your download with the matching entry in `SHA256SUMS`, then rename it to `clatch.exe`. To build from this checkout before a release, run `go build -o clatch.exe ./cmd/clatch` with Go 1.26 or later.
 
 Copy the [example configuration](../deploy/windows/windows.example.json) to `windows.json`. Replace the documentation address with the IPv4 address of your proxy server using a `/32` prefix. Add any other direct destinations you rely on, including DNS, DHCP and local network services. You can inspect the format with `clatch.exe schema windows`.
@@ -389,7 +410,7 @@ headers, and `libbpf` headers; on macOS or any host without that toolchain,
 make                      # Native binary for the current host (dist/clatch-<os>-<arch>)
 make -j4 linux            # All Linux & OpenWrt binaries (amd64, arm64, armv7, riscv64) with embedded eBPF
 make darwin               # Both macOS release binaries (arm64, amd64)
-make windows              # Both Windows executables (amd64, arm64)
+make windows              # Windows CLI and desktop app (amd64, arm64)
 make -j4 release          # Linux/OpenWrt, macOS and Windows release binaries + dist/SHA256SUMS
 make verify               # Full local verification gate (matches CI)
 make help                 # List all targets and configurable variables
@@ -404,7 +425,7 @@ make -j4 release BPF_MODE=container VERSION=v0.2.0
 
 Release artifacts are written to `dist/clatch-linux-amd64`,
 `dist/clatch-linux-arm64`, `dist/clatch-linux-armv7`, `dist/clatch-linux-riscv64`,
-`dist/clatch-darwin-arm64`, `dist/clatch-darwin-amd64`, `dist/clatch-windows-amd64.exe`, `dist/clatch-windows-arm64.exe`, and `dist/SHA256SUMS`.
+`dist/clatch-darwin-arm64`, `dist/clatch-darwin-amd64`, `dist/clatch-windows-amd64.exe`, `dist/clatch-windows-arm64.exe`, `dist/clatch-desktop-windows-amd64.exe`, `dist/clatch-desktop-windows-arm64.exe`, and `dist/SHA256SUMS`.
 
 <a id="verification"></a>
 

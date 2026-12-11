@@ -42,6 +42,19 @@ jobs:
           make smoke SMOKE_BIN=./dist/clatch-linux-amd64 SMOKE_EXPECT_BPF=1
           make verify-checksums
 
+      - name: Check Windows desktop executables use the GUI subsystem
+        run: |
+          for exe in dist/clatch-desktop-windows-{amd64,arm64}.exe; do
+            file -b "$exe" | grep -F '(GUI)'
+          done
+
+      - name: Upload Windows desktop executables
+        uses: actions/upload-artifact@v4
+        with:
+          name: clatch-windows-desktop
+          path: dist/clatch-desktop-windows-*.exe
+          if-no-files-found: error
+
   test-macos:
     runs-on: macos-latest
     steps:

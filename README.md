@@ -25,14 +25,14 @@ Clatch works alongside your existing proxy. On Linux and OpenWrt, the kernel che
 
 ## Get started on your device
 
-Download the command-line tool for your device from the [latest release](https://github.com/3Craft/Clatch/releases/latest). Choose the guide for the machine that will run Clatch.
+Choose the guide for the machine that will run Clatch. Each guide covers the available downloads and how to build from source. [Browse releases](https://github.com/3Craft/Clatch/releases)
 
 | Where will it run? | What will it protect? | Setup |
 | --- | --- | --- |
 | Linux gateway with systemd | Devices that use your Debian or Ubuntu machine as their gateway | [Set up a Linux gateway](./docs/guide.md#linux) |
 | OpenWrt router | Traffic leaving the router through a protected WAN interface | [Set up OpenWrt](./docs/guide.md#openwrt) |
 | Mac | Traffic from the Mac itself, with an optional menu bar app | [Set up macOS](./docs/guide.md#macos) |
-| Windows x64 or ARM64 | The host's outgoing IP traffic when applications use a local HTTP or SOCKS proxy | [Set up Windows](./docs/guide.md#windows) |
+| Windows x64 or ARM64 | This PC’s outgoing traffic when apps use a local HTTP or SOCKS proxy | [Desktop app](./docs/guide.md#windows-desktop) · [Command line](./docs/guide.md#windows-cli) |
 
 > [!TIP]
 > On a Linux systemd gateway or Mac, review the install plan first. When you apply it, a rollback timer starts. Check that DNS and HTTPS work before you confirm and keep the new rules.
@@ -49,7 +49,7 @@ Click the shield in the menu bar to see whether protection is active, which tunn
 
 ## Check a connection
 
-On Windows, check the installed guard with `clatch windows verify --config windows.json`. On Linux, OpenWrt or macOS, use the following commands.
+On Windows, refresh the status in the desktop app or run `clatch windows verify --config windows.json` to check the installed rules. On Linux, OpenWrt or macOS, use the following commands.
 
 | Question | Command |
 | --- | --- |

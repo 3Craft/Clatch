@@ -41,4 +41,6 @@ jobs:
             dist/clatch-darwin-amd64
             dist/clatch-windows-amd64.exe
             dist/clatch-windows-arm64.exe
+            dist/clatch-desktop-windows-amd64.exe
+            dist/clatch-desktop-windows-arm64.exe
             dist/SHA256SUMS

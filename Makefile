@@ -30,7 +30,8 @@ WINDOWS_ARCHES := amd64 arm64
 LINUX_BINARIES := $(addprefix $(DIST_DIR)/clatch-linux-,$(LINUX_ARCHES))
 DARWIN_BINARIES := $(addprefix $(DIST_DIR)/clatch-darwin-,$(DARWIN_ARCHES))
 WINDOWS_BINARIES := $(patsubst %,$(DIST_DIR)/clatch-windows-%.exe,$(WINDOWS_ARCHES))
-RELEASE_BINARIES := $(LINUX_BINARIES) $(DARWIN_BINARIES) $(WINDOWS_BINARIES)
+WINDOWS_DESKTOP_BINARIES := $(patsubst %,$(DIST_DIR)/clatch-desktop-windows-%.exe,$(WINDOWS_ARCHES))
+RELEASE_BINARIES := $(LINUX_BINARIES) $(DARWIN_BINARIES) $(WINDOWS_BINARIES) $(WINDOWS_DESKTOP_BINARIES)
 CHECKSUMS_FILE := $(DIST_DIR)/SHA256SUMS
 
 GO_SRC_DIRS := cmd internal
@@ -62,7 +63,7 @@ define build_bpf_container
 		sh -ec 'clang $(BPF_CFLAGS) -I/usr/include/$$(cc -dumpmachine) -c bpf/guard.bpf.c -o $(BPF_OBJECT)'
 endef
 
-.PHONY: help build linux darwin windows bpf bpf-container release checksums verify-checksums clean \
+.PHONY: help build linux darwin windows windows-desktop bpf bpf-container release checksums verify-checksums clean \
 	fmt fmt-check vet vet-all vet-bpf test test-bpf bench check-cross check-sh smoke verify verify-quick \
 	all macos macos-all release-binaries
 
@@ -74,7 +75,9 @@ linux: $(LINUX_BINARIES) ## Build all Linux/OpenWrt binaries with embedded eBPF
 
 darwin: $(DARWIN_BINARIES) ## Build all macOS binaries (arm64, amd64)
 
-windows: $(WINDOWS_BINARIES) ## Build native Windows executables (amd64, arm64)
+windows: $(WINDOWS_BINARIES) $(WINDOWS_DESKTOP_BINARIES) ## Build Windows CLI and desktop executables (amd64, arm64)
+
+windows-desktop: $(WINDOWS_DESKTOP_BINARIES) ## Build standalone Windows desktop executables (amd64, arm64)
 
 bpf: $(BPF_OBJECT) ## Build eBPF object (BPF_MODE=auto|native|container)
 
@@ -120,6 +123,10 @@ $(DIST_DIR)/clatch-darwin-%: $(BUILD_SOURCES)
 
 $(DIST_DIR)/clatch-windows-%.exe: $(BUILD_SOURCES)
 	$(call build_go,$@,GOOS=windows GOARCH=$*,)
+
+$(DIST_DIR)/clatch-desktop-windows-%.exe: $(BUILD_SOURCES)
+	@mkdir -p $(dir $@)
+	CGO_ENABLED=0 GOOS=windows GOARCH=$* $(GO) build -trimpath -ldflags='-s -w -H=windowsgui' -o $@ ./cmd/clatch-desktop
 
 $(DIST_DIR)/clatch-linux-armv7: $(BPF_OBJECT) $(BUILD_SOURCES)
 	$(call build_go,$@,GOOS=linux GOARCH=arm GOARM=7,-tags embedded_bpf)
@@ -204,6 +211,9 @@ check-cross: ## Cross-compile check across Linux, macOS, FreeBSD, and Windows
 		arch="$${target#*/}"; \
 		printf '    build GOOS=%s GOARCH=%s\n' "$$os" "$$arch"; \
 		CGO_ENABLED=0 GOOS="$$os" GOARCH="$$arch" $(GO) build -o /dev/null ./cmd/clatch; \
+		if [ "$$os" = windows ]; then \
+			CGO_ENABLED=0 GOOS=windows GOARCH="$$arch" $(GO) build -ldflags='-H=windowsgui' -o /dev/null ./cmd/clatch-desktop; \
+		fi; \
 	done; \
 	if [ -f "$(BPF_OBJECT)" ]; then \
 		printf '    found %s -> checking Linux targets with -tags embedded_bpf\n' "$(BPF_OBJECT)"; \

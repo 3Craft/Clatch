@@ -372,7 +372,7 @@ func verifyFilters(ctx context.Context, engine uintptr, blocked []interval) erro
 		return err
 	}
 	if !found {
-		return errors.New("Windows egress guard is not installed")
+		return ErrNotInstalled
 	}
 	count := 0
 	err = visitFilters(ctx, engine, func(f *filter) error {
