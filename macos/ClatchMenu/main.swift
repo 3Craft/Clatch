@@ -298,6 +298,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+@MainActor
+private func writePreview<Content: View>(_ content: Content, to path: String) throws {
+    let host = NSHostingView(rootView: content)
+    host.frame.size = host.fittingSize
+    let window = NSWindow(contentRect: host.bounds, styleMask: [.borderless], backing: .buffered, defer: false)
+    window.appearance = NSAppearance(named: .aqua)
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { exit(1) }
+    host.cacheDisplay(in: host.bounds, to: bitmap)
+    guard let png = bitmap.representation(using: .png, properties: [:]) else { exit(1) }
+    try png.write(to: URL(fileURLWithPath: path))
+}
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 if CommandLine.arguments.count >= 3 && CommandLine.arguments[1] == "--render-preview" {
@@ -321,12 +335,7 @@ if CommandLine.arguments.count >= 3 && CommandLine.arguments[1] == "--render-pre
     let expired = try Report.read(Data(expiredFixture.utf8))
     precondition(expired.state == "degraded" && expired.canResume && !report.canResume)
     delegate.model.report = report
-    let renderer = ImageRenderer(content: Panel(openWhitelist: {}, model: delegate.model)
-        .environment(\.colorScheme, .light).background(Color.white))
-    renderer.scale = 2
-    guard let cg = renderer.cgImage,
-          let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else { exit(1) }
-    try png.write(to: URL(fileURLWithPath: CommandLine.arguments[2]))
+    try writePreview(Panel(openWhitelist: {}, model: delegate.model).background(Color.white), to: CommandLine.arguments[2])
 } else if CommandLine.arguments.count >= 3 && CommandLine.arguments[1] == "--preview-whitelist" {
     let fixture = #"{"networks":["192.0.2.12/32","198.51.100.0/24","203.0.113.7/32"],"applied":false}"#
     let result = try JSONDecoder().decode(WhitelistResult.self, from: Data(fixture.utf8))
@@ -336,15 +345,10 @@ if CommandLine.arguments.count >= 3 && CommandLine.arguments[1] == "--render-pre
     for invalid in ["192.0.2.12/24", "192.0.2.1/33", "0.0.0.0/0", "::1", "256.2.3.4", "01.2.3.4", "1.2.3.4//", "1.2.3.4;id"] {
         precondition(IPv4Network(invalid) == nil)
     }
-    let host = NSHostingView(rootView: WhitelistView(model: delegate.model).frame(width: 520, height: 390).background(Color(nsColor: .windowBackgroundColor)))
-    host.frame.size = NSSize(width: 520, height: 390)
-    let window = NSWindow(contentRect: host.bounds, styleMask: [.borderless], backing: .buffered, defer: false)
-    window.appearance = NSAppearance(named: .aqua)
-    window.contentView = host
-    host.layoutSubtreeIfNeeded()
-    guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { exit(1) }
-    host.cacheDisplay(in: host.bounds, to: bitmap)
-    try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: CommandLine.arguments[2]))
+    let preview = WhitelistView(model: delegate.model)
+        .frame(width: 520, height: 390)
+        .background(Color(nsColor: .windowBackgroundColor))
+    try writePreview(preview, to: CommandLine.arguments[2])
 } else {
     app.setActivationPolicy(.accessory)
     app.delegate = delegate
