@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -29,6 +30,10 @@ type desktop struct {
 	minSize                    uiPoint
 	ready, busy, admin, edited bool
 	results                    chan uiResult
+	pauseCancel                context.CancelFunc
+	pauseEvents                chan pauseEvent
+	findPosition               int
+	source                     string
 }
 
 type uiResult struct {
@@ -42,6 +47,7 @@ func crlf(text string) string {
 }
 
 func (d *desktop) showSource(source string) {
+	d.source = source
 	if saved, err := configPath(); err == nil && strings.EqualFold(source, saved) {
 		source = `%LOCALAPPDATA%\Clatch\windows.json`
 	}
@@ -50,6 +56,9 @@ func (d *desktop) showSource(source string) {
 
 func (d *desktop) initialize() {
 	d.admin = isElevated()
+	d.pauseEvents = make(chan pauseEvent, 3)
+	setItem(d.hwnd, idMinutes, readPreference("PauseMinutes", "15"))
+	cue(d.hwnd)
 	if d.admin {
 		setItem(d.hwnd, idAdmin, tr("Administrator", "管理员模式"))
 	}
@@ -68,9 +77,9 @@ func (d *desktop) initialize() {
 
 func (d *desktop) setBusy(value bool) {
 	d.busy = value
-	for _, id := range []int{idEntries, idRefresh, idPreview, idApply, idRemove, idAdmin} {
+	for _, id := range []int{idEntries, idRefresh, idPreview, idApply, idRemove, idAdmin, idMinutes, idPause, idLanguage, idQuery, idFind, idAddEntry, idDeleteEntry} {
 		enabled := uintptr(1)
-		if value || (id == idAdmin && d.admin) {
+		if value || (d.pauseCancel != nil && id != idPause) || (id == idAdmin && d.admin) {
 			enabled = 0
 		}
 		uiEnable.Call(controlHandle(d.hwnd, id), enabled)
@@ -100,7 +109,16 @@ func (d *desktop) elevate(text string, keepEdits bool) {
 }
 
 func (d *desktop) click(id int) {
+	if d.pauseCancel != nil && id != idPause {
+		return
+	}
 	switch id {
+	case idPause:
+		d.togglePause()
+	case idFind, idAddEntry, idDeleteEntry:
+		d.editEntry(id)
+	case idLanguage:
+		d.chooseLanguage()
 	case idRefresh, idPreview:
 		d.start(id, editText(d.hwnd))
 	case idAdmin:

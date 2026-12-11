@@ -48,6 +48,14 @@ const (
 	idAdmin
 	idBrand
 	idResultLabel
+	idLanguage
+	idMinutesLabel
+	idMinutes
+	idPause
+	idQuery
+	idFind
+	idAddEntry
+	idDeleteEntry
 )
 
 const (
@@ -59,7 +67,7 @@ const (
 	wmWorkDone   = 0x8001
 	enChange     = 0x300
 	dlgWidth     = 418
-	dlgHeight    = 252
+	dlgHeight    = 305
 	headerHeight = 50
 )
 
@@ -103,8 +111,8 @@ func controls() []desktopControl {
 		button      = 0x80
 		tab         = 0x10000
 		group       = 0x20000
-		buttonStyle = tab | 0x0b        // BS_OWNERDRAW
-		multiline   = tab | 0x04 | 0x40 // ES_MULTILINE | ES_AUTOVSCROLL
+		buttonStyle = tab | 0x0b                   // BS_OWNERDRAW
+		multiline   = tab | 0x200000 | 0x04 | 0x40 // ES_MULTILINE | ES_AUTOVSCROLL
 	)
 	return []desktopControl{
 		{idBrand, label, "CLATCH", 0, 46, 8, 165, 11, anchorLeft, anchorTop},
@@ -120,9 +128,17 @@ func controls() []desktopControl {
 		{idRoute, label, tr("Before enabling", "启用前"), 0, 22, 178, 82, 16, anchorLeft, anchorBottom},
 		{idRouteHelp, label, tr("Use a local HTTP/SOCKS proxy. Protection may interrupt TUN, Fake-IP, direct DNS and LAN access. Rules stay active after closing.", "请使用本地 HTTP/SOCKS 代理。TUN、Fake-IP、直连 DNS 和内网访问可能中断。关闭窗口后保护仍然生效。"), 0, 108, 177, 288, 29, stretch, anchorBottom},
 		{idSource, label, "", 0x4000 | 0x80, 16, 209, 386, 12, stretch, anchorBottom}, // SS_PATHELLIPSIS | SS_NOPREFIX
-		{idAdmin, button, tr("Administrator…", "管理员模式…"), buttonStyle | group, 15, 226, 86, 20, anchorLeft, anchorBottom},
-		{idRemove, button, tr("Re&move protection…", "解除保护(&M)…"), buttonStyle, 198, 226, 96, 20, anchorRight, anchorBottom},
-		{idApply, button, tr("&Enable protection…", "启用保护(&E)…"), buttonStyle, 301, 226, 102, 20, anchorRight, anchorBottom},
+		{idQuery, edit, "", tab | 0x800000 | 0x80, 16, 226, 132, 18, anchorLeft, anchorBottom},
+		{idFind, button, tr("Find next", "查找下一项"), buttonStyle, 153, 226, 64, 18, anchorLeft, anchorBottom},
+		{idAddEntry, button, tr("Add entry", "添加条目"), buttonStyle, 222, 226, 78, 18, anchorLeft, anchorBottom},
+		{idDeleteEntry, button, tr("Delete entry", "删除条目"), buttonStyle, 305, 226, 98, 18, anchorLeft, anchorBottom},
+		{idLanguage, button, "Language / 语言", buttonStyle, 16, 252, 98, 20, anchorLeft, anchorBottom},
+		{idMinutesLabel, label, tr("Pause (minutes)", "暂停时长（分钟）"), 0, 121, 255, 83, 14, anchorLeft, anchorBottom},
+		{idMinutes, edit, "", tab | 0x800000 | 0x2000, 210, 252, 43, 19, anchorLeft, anchorBottom},
+		{idPause, button, tr("Pause protection", "暂停防护"), buttonStyle, 260, 252, 143, 20, anchorLeft, anchorBottom},
+		{idAdmin, button, tr("Administrator…", "管理员模式…"), buttonStyle | group, 15, 279, 86, 20, anchorLeft, anchorBottom},
+		{idRemove, button, tr("Re&move protection…", "解除保护(&M)…"), buttonStyle, 198, 279, 96, 20, anchorRight, anchorBottom},
+		{idApply, button, tr("&Enable protection…", "启用保护(&E)…"), buttonStyle, 301, 279, 102, 20, anchorRight, anchorBottom},
 	}
 }
 
@@ -187,7 +203,11 @@ func controlHandle(hwnd uintptr, id int) uintptr {
 }
 
 func editText(hwnd uintptr) string {
-	h := controlHandle(hwnd, idEntries)
+	return itemText(hwnd, idEntries)
+}
+
+func itemText(hwnd uintptr, id int) string {
+	h := controlHandle(hwnd, id)
 	n, _, _ := uiLength.Call(h)
 	buf := make([]uint16, n+1)
 	count, _, _ := uiRead.Call(h, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
@@ -283,6 +303,13 @@ func (d *desktop) dialogProc(hwnd, msg, wParam, lParam uintptr) uintptr {
 			}
 			return 1
 		}
+	case wmPauseEvent:
+		select {
+		case event := <-d.pauseEvents:
+			d.onPauseEvent(event)
+		default:
+		}
+		return 1
 	case wmWorkDone:
 		select {
 		case result := <-d.results:
@@ -308,7 +335,8 @@ func main() {
 	defer runtime.UnlockOSThread()
 	uiUser.NewProc("SetProcessDPIAware").Call()
 	lang, _, _ := uiKernel.NewProc("GetUserDefaultUILanguage").Call()
-	chinese = lang&0x3ff == 4
+	systemChinese = lang&0x3ff == 4
+	useLanguage(readPreference("Language", "system"))
 	d := &desktop{items: controls(), results: make(chan uiResult, 1)}
 	template := dialogTemplate(d.items)
 	instance, _, _ := uiKernel.NewProc("GetModuleHandleW").Call(0)

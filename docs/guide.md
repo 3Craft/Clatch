@@ -375,6 +375,10 @@ go build -ldflags="-H=windowsgui" -o ClatchDesktop.exe ./cmd/clatch-desktop
 
 Closing or minimizing the window hides it in the taskbar notification area. Click the Clatch icon near the clock to reopen the window. If the icon is hidden, click the up arrow (`^`) first. To quit the app, right-click the Clatch icon and choose **Exit**.
 
+Use the tray menu or the window to pause a verified policy for a positive number of minutes (15 by default). Closing the window keeps the timer in the tray. Choose **Resume now** to end the pause early. Exiting the client releases the temporary WFP session, so the original protection resumes even if the client stops unexpectedly. Other firewall providers continue to apply their own rules.
+
+**Language / 语言** selects the system default, Simplified Chinese, or English. The client remembers the language and pause duration for the current Windows user. The address field finds text in the whitelist, adds an IPv4 address or canonical CIDR, or deletes an exact entry after confirmation. Choose **Enable protection** to apply the updated draft.
+
 **If a connection stops working**, reopen the window and choose **Remove protection**. Installed rules stay active after you exit the app or restart Windows. You can also remove them from an elevated PowerShell with the CLI command below.
 
 <a id="windows-cli"></a>
