@@ -70,13 +70,18 @@ type desktopTheme struct {
 	buttonFont   uintptr
 }
 
-func newDesktopTheme(hwnd uintptr) *desktopTheme {
+func newTheme(hwnd uintptr) *desktopTheme {
 	dpi, _, _ := uiUser.NewProc("GetDpiForWindow").Call(hwnd)
 	if dpi == 0 {
 		dpi = 96
 	}
 	t := &desktopTheme{hwnd: hwnd, dpi: int32(dpi), brushes: map[uintptr]uintptr{}}
 	t.readContrast()
+	return t
+}
+
+func newDesktopTheme(hwnd uintptr) *desktopTheme {
+	t := newTheme(hwnd)
 	family := tr("Segoe UI", "Microsoft YaHei UI")
 	body := t.font(family, 9, 400)
 	muted := t.font(family, 8, 400)
@@ -237,7 +242,7 @@ func (t *desktopTheme) controlColors(id int) (fg, bg tone) {
 		return noteInk, note
 	case idAllow, idResultLabel:
 		return ink, paper
-	case idEntries:
+	case idEntries, idPromptBody:
 		return ink, paper
 	case idResult:
 		return ink, field

@@ -129,6 +129,10 @@ func controls() []desktopControl {
 // DLGTEMPLATE and DLGITEMTEMPLATE are packed and contain variable length UTF-16
 // fields. Encode their wire layout explicitly, aligning each item to a DWORD.
 func dialogTemplate(items []desktopControl) []byte {
+	return encodeDialog(tr("Clatch · Windows host guard", "Clatch · Windows 网络保护"), dlgWidth, dlgHeight, 0x80cf0840, 0x40000, items)
+}
+
+func encodeDialog(caption string, width, height int, style, extendedStyle uint32, items []desktopControl) []byte {
 	var b []byte
 	word := func(n int) { b = binary.LittleEndian.AppendUint16(b, uint16(n)) }
 	dword := func(n uint32) { b = binary.LittleEndian.AppendUint32(b, n) }
@@ -138,16 +142,16 @@ func dialogTemplate(items []desktopControl) []byte {
 		}
 		word(0)
 	}
-	dword(0x80cf0040 | 0x800) // WS_POPUPWINDOW, caption, sizing/system boxes, DS_SETFONT, DS_CENTER
-	dword(0x40000)            // WS_EX_APPWINDOW
+	dword(style)
+	dword(extendedStyle)
 	word(len(items))
 	word(0)
 	word(0)
-	word(dlgWidth)
-	word(dlgHeight)
+	word(width)
+	word(height)
 	word(0)
 	word(0)
-	str(tr("Clatch · Windows host guard", "Clatch · Windows 网络保护"))
+	str(caption)
 	word(9)
 	str("Segoe UI")
 	for _, item := range items {
@@ -299,6 +303,6 @@ func main() {
 		}
 	}
 	if int32(ret) == -1 {
-		dialogMessage(0, tr("Window error", "窗口错误"), err.Error(), 0x10)
+		showPrompt(0, promptSpec{Title: tr("Clatch could not open", "Clatch 窗口打开失败"), Body: err.Error()})
 	}
 }

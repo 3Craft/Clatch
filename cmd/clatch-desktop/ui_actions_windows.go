@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"clatch-gateway/internal/winguard"
-	"golang.org/x/sys/windows"
 )
 
 var chinese bool
@@ -33,24 +32,6 @@ type uiResult struct {
 	action int
 	report winguard.Report
 	err    error
-}
-
-func dialogMessage(hwnd uintptr, title, body string, flags uint32) int32 {
-	titlePtr, err := windows.UTF16PtrFromString(title)
-	if err != nil {
-		return 0
-	}
-	bodyPtr, err := windows.UTF16PtrFromString(body)
-	if err != nil {
-		return 0
-	}
-	result, _ := windows.MessageBox(windows.HWND(hwnd), bodyPtr, titlePtr, flags)
-	return result
-}
-
-func (d *desktop) confirm(title, body string) bool {
-	// MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2. Enter defaults to No.
-	return dialogMessage(d.hwnd, title, body, 0x124) == 6
 }
 
 func crlf(text string) string {
@@ -99,13 +80,7 @@ func (d *desktop) setUnverified() {
 }
 
 func (d *desktop) elevate(text string, keepEdits bool) {
-	prompt := tr("Reopen Clatch as administrator? Review the settings in the new window and choose the action again.", "以管理员身份重新打开 Clatch？请在新窗口中核对设置，再次选择要执行的操作。")
-	if keepEdits {
-		prompt += tr("\n\nThe addresses above will be saved for the new window.", "\n\n上方地址将保存至配置文件，供新窗口使用。")
-	} else if d.edited {
-		prompt += tr("\n\nThe new window will open without your unsaved edits.", "\n\n新窗口会读取已保存的地址，放弃本次编辑。")
-	}
-	if !d.confirm(tr("Administrator access", "管理员权限"), prompt) {
+	if !showPrompt(d.hwnd, adminPrompt(keepEdits, d.edited)) {
 		return
 	}
 	if keepEdits {
@@ -138,13 +113,7 @@ func (d *desktop) click(id int) {
 			d.elevate(text, true)
 			return
 		}
-		message := tr("Allow direct IPv4 access only to the addresses below on every interface? Other direct IPv4 traffic and non-loopback IPv6 will be blocked.", "仅允许所有网卡直连以下 IPv4 地址？其他 IPv4 直连流量和非回环 IPv6 流量都将被阻断。")
-		message += "\n\n" + summarizeAddresses(r.DirectCIDRs)
-		if len(r.DirectCIDRs) == 1 && r.DirectCIDRs[0] == "127.0.0.0/8" {
-			message += tr("\n\nThere is no remote proxy address on this list. Even your proxy will be blocked from connecting to its server.", "\n\n列表中只有本机回环地址。启用后，代理也连不上远端节点。")
-		}
-		message += tr("\n\nTUN / Fake-IP, DNS or LAN access may stop working. Use Remove from the local console to restore access.", "\n\nTUN / Fake-IP、DNS 或内网访问可能中断。请在本机操作，以便随时点击“解除保护”恢复。")
-		if d.confirm(tr("Enable host protection?", "启用网络保护？"), message) {
+		if showPrompt(d.hwnd, enablePrompt(r.DirectCIDRs)) {
 			d.start(id, text)
 		}
 	case idRemove:
@@ -152,18 +121,10 @@ func (d *desktop) click(id int) {
 			d.elevate("", false)
 			return
 		}
-		if d.confirm(tr("Remove host protection?", "解除网络保护？"), tr("Remove Clatch's rules from every interface? Applications can then make direct connections subject to other firewall rules.", "移除所有网卡上的 Clatch 防护规则？应用将可按系统的其他防火墙规则直接联网。")) {
+		if showPrompt(d.hwnd, removePrompt()) {
 			d.start(id, "")
 		}
 	}
-}
-
-func summarizeAddresses(cidrs []string) string {
-	const limit = 8
-	if len(cidrs) <= limit {
-		return strings.Join(cidrs, ", ")
-	}
-	return fmt.Sprintf(tr("%s … (%d total)", "%s …（共 %d 项）"), strings.Join(cidrs[:limit], ", "), len(cidrs))
 }
 
 func (d *desktop) start(action int, text string) {
