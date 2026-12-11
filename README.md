@@ -1,365 +1,59 @@
+<div align="center">
+
+<img src="./docs/assets/clatch-mark.svg" width="80" height="80" alt="">
+
 # Clatch
 
-<p align="center">
-  <a href="./README.zh_CN.md">简体中文</a> |
-  <strong>English</strong>
-</p>
+**If your proxy goes offline, Clatch blocks direct connections to destinations outside your whitelist.**
 
-Fail-closed egress protection for Linux proxy gateways (systemd & OpenWrt) and
-macOS hosts. On Linux, `nftables` and a pinned TCX eBPF egress program enforce
-approved direct destinations independently so the kernel keeps protection
-attached across process exits and `nftables` reloads. On macOS, a dedicated PF
-anchor (`com.clatch.guard`) enforces fail-closed IPv4 egress with automatic
-`utun` tracking and rollback timers.
+[简体中文](./README.zh_CN.md) · **English**
 
-```
-LAN clients ─▶ Proxy (TPROXY / TUN) ─▶ nftables guard ─▶ TCX eBPF egress ─▶ WAN
-                                            │                  │
-                                     drops unapproved   independent kernel
-                                     direct egress      fail-closed LPM check
-```
+[![Latest release](https://img.shields.io/github/v/release/3Craft/Clatch?label=release&color=087f74)](https://github.com/3Craft/Clatch/releases/latest)
+[![License: GPL-2.0-only](https://img.shields.io/badge/license-GPL--2.0--only-475569)](./LICENSE)
 
-Clatch uses Go for configuration, kernel state, and operations, and C for the
-eBPF packet classifier. Project source is licensed under GPL-2.0-only;
-dependencies retain their upstream licenses.
+[Get started](#get-started) · [See the Mac app](#screenshots) · [Read the guide](./docs/guide.md)
 
-## Prerequisites
+</div>
 
-- **Linux kernel 6.6 or newer** with pinned TCX eBPF support and `bpffs`.
-- **Host utilities**: `nft`, `ip`, `tc`, `sysctl` (plus `conntrack` for optional
-  `clatch health --conntrack`).
-- **Linux systemd gateway target** (Debian 13+, Ubuntu 24.04+/26.04+, etc.):
-  static IPv4 configured via either `ifupdown` (`/etc/network/interfaces`) or
-  `systemd-networkd` / Netplan, `systemd`, `ping`, `traceroute`, and one
-  supported proxy core backend (`xray-core`, `v2ray-core`, `mihomo` TPROXY/TUN,
-  `sing-box` TPROXY/TUN, or `generic` TPROXY/TUN obeying `SO_MARK=128`;
-  Managed-TUN backends use `clatch-tun`).
-- **OpenWrt target** (25.12+): `netifd`, `firewall4`, `ip-full`, `tc-tiny`, and
-  optionally `kmod-nft-tproxy` for LAN capture.
-- **macOS host guard & offline verifier**: `clatch` ships native macOS binaries
-  (`clatch-darwin-arm64` / `clatch-darwin-amd64`, or build locally via `make`)
-  both as a fail-closed PF host guard (`init macos`, `install`, `status`,
-  `guard verify`, `explain --live`, `reload`, `watch`, `pf render/launchd/log`,
-  `stats`, `health`, `whitelist`, `upgrade`, `uninstall`) and as an offline
-  validator/renderer for Linux and OpenWrt configs (`config check`, `nft render`,
-  `explain`, `schema`, `doctor`). Linux-only TCX/nftables commands display a clear
-  platform hint.
-- **IPv4-only egress**: public IPv6 egress is intentionally disabled.
+---
 
-Run `clatch doctor` on any target host to verify all prerequisites in one pass.
+Suppose your browser uses a proxy on your home gateway. If the proxy stops, the gateway may still have a working internet connection. Clatch blocks an attempt to reach the website directly. It can still let the proxy connect to its own server if you’ve added that server’s IP to the direct whitelist.
 
-## Quickstart (Linux systemd gateway)
+Clatch works alongside your existing proxy. On Linux and OpenWrt, the kernel checks outgoing traffic even if the Clatch process exits. On a Mac, Clatch uses the built-in packet filter and follows the proxy tunnel when its interface changes. Public IPv6 traffic is blocked.
 
-Prepare your static IPv4 interface (`ifupdown` or `systemd-networkd`) and proxy
-service first, then:
+<a id="get-started"></a>
 
-```sh
-# 1. Generate starter profile and policy files (auto-detects local IPv4 network on Linux)
-./clatch-linux-amd64 init profile --backend xray-core --output /root/gateway-profile.json
-./clatch-linux-amd64 init policy --output /root/gateway-policy.json
+## Get started on your device
 
-# 2. Edit both files for your proxy paths and approved direct CIDRs, then check readiness
-./clatch-linux-amd64 doctor --profile /root/gateway-profile.json
+Download the command-line tool for your device from the [latest release](https://github.com/3Craft/Clatch/releases/latest). Choose the guide for the machine that will run Clatch.
 
-# 3. Review the installation plan (no changes written yet)
-./clatch-linux-amd64 install plan /root/gateway-profile.json
+| Where will it run? | What will it protect? | Setup |
+| --- | --- | --- |
+| Linux gateway with systemd | Devices that use your Debian or Ubuntu machine as their gateway | [Set up a Linux gateway](./docs/guide.md#linux) |
+| OpenWrt router | Traffic leaving the router through a protected WAN interface | [Set up OpenWrt](./docs/guide.md#openwrt) |
+| Mac | Traffic from the Mac itself, with an optional menu bar app | [Set up macOS](./docs/guide.md#macos) |
 
-# 4. Apply with a persistent local backup directory (arms a 10-minute rollback timer)
-./clatch-linux-amd64 install apply /root/gateway-profile.json /root/clatch-install
+> [!TIP]
+> On a Linux systemd gateway or Mac, review the install plan first. When you apply it, a rollback timer starts. Check that DNS and HTTPS work before you confirm and keep the new rules.
 
-# 5. Verify guard enforcement and DNS/HTTPS health, then confirm
-clatch guard verify
-clatch health
-clatch install confirm
-```
+<a id="screenshots"></a>
 
-Example templates for all supported backends are provided in `deploy/debian/`:
-- [standalone.example.json](deploy/debian/standalone.example.json) (Xray TPROXY)
-- [mihomo-tun.example.json](deploy/debian/mihomo-tun.example.json) (Mihomo managed TUN, `device: clatch-tun`)
-- [singbox-tproxy.example.json](deploy/debian/singbox-tproxy.example.json) (sing-box TPROXY, `default_mark: 128`)
-- [singbox-tun.example.json](deploy/debian/singbox-tun.example.json) (sing-box managed TUN, `interface_name: clatch-tun`)
-- [generic-tproxy.example.json](deploy/debian/generic-tproxy.example.json) (Generic contract TPROXY, `tproxy_port` + `SO_MARK=128`)
-- [policy.example.json](deploy/debian/policy.example.json) (Standalone CIDR policy source)
-- [health.example.json](deploy/debian/health.example.json) (Health check defaults)
+## A look at the Mac app
 
-`install apply` leaves an originally stopped proxy service stopped; start it and
-verify DNS before confirming. To roll back manually (even after confirmation):
+Click the shield in the menu bar to see whether protection is active, which tunnel Clatch is using, and which addresses may connect directly. The optional app is built from source. [Build the menu bar app](./docs/guide.md#macos-menu)
 
-```sh
-/root/clatch-install/clatch-recover install rollback /root/clatch-install
-```
+| Guard status | Direct whitelist |
+| :---: | :---: |
+| [<img src="./macos/ClatchMenu/preview.png" width="260" alt="Menu showing a healthy packet filter and the active utun2 proxy interface">](./macos/ClatchMenu/preview.png) | [<img src="./macos/ClatchMenu/whitelist.png" width="360" alt="Whitelist editor with a search field and three example IPv4 entries">](./macos/ClatchMenu/whitelist.png) |
 
-### Upgrade and Uninstall
+## Check a connection
 
-```sh
-# Check latest GitHub Release or safely self-upgrade with SHA-256 verification and auto-rollback
-clatch upgrade --check
-clatch upgrade
-clatch upgrade --to v0.1.3 --proxy socks5://127.0.0.1:1080
-clatch upgrade --from /tmp/clatch-linux-amd64
+Once Clatch is installed, start with the question you’re trying to answer.
 
-# Preview uninstall actions (dry run), then remove cleanly with --yes
-clatch uninstall
-clatch uninstall --yes
-clatch uninstall --keep-config --yes
-```
+| Question | Command |
+| --- | --- |
+| Is protection active? | `clatch status` |
+| Do the current rules let me reach this IP directly? | `clatch explain 1.1.1.1 --live` |
+| Are DNS and HTTPS working? | `clatch health` |
 
-## Inspect, Diagnose, and Operate
-
-All operational commands default to `/etc/clatch/config.json` (override with
-`--config`), print human-readable output by default, and emit structured JSON
-with `--json` or `CLATCH_FORMAT=json`.
-
-```sh
-clatch status                       # Local service, guard, policy, tunnel & pending state
-clatch doctor                       # Full non-destructive host & config readiness checklist
-clatch guard verify                 # Verify live nftables ruleset and pinned TCX program
-clatch config check                 # Validate config.json and approved policy capacity
-clatch explain 1.1.1.1 --live       # Explain why an IP is allowed direct egress or blocked
-clatch stats                        # Show TCX allow/deny packet counters
-clatch health                       # Run UDP/TCP DNS and direct/proxied HTTPS probes
-clatch pause                        # Temporarily pause guard for 15m (auto-resumes; resets on reboot)
-clatch pause --for 1h --reason "debug"
-clatch pause --until-resume --persist --stop-capture
-clatch resume                       # Restore guard enforcement (and any paused capture) immediately
-```
-
-`clatch pause` works uniformly across Linux systemd gateways, OpenWrt routed routers, and macOS hosts without breaking `systemd` dependencies, UCI `netifd` protocols, or `launchd` watch loops. By default it pauses only the egress guard for 15 minutes (stored in ephemeral runtime state so a reboot returns to fail-closed). Pass `--for <duration>` to adjust the auto-resume timer, `--until-resume` to pause indefinitely, `--persist` to keep the pause across reboots, and `--stop-capture` to also stop Clatch-managed TPROXY/TUN capture and restore it on `clatch resume`.
-
-### Health probes (`health.json`)
-
-`clatch health` reads defaults from the sibling `health.json` next to
-`config.json` (for example `/etc/clatch/health.json`). Explicit CLI flags
-override saved values.
-
-```json
-{
-  "expected_exits": ["203.0.113.10"],
-  "conntrack": true,
-  "direct_url": "https://www.baidu.com/",
-  "proxy_url": "https://ip.fm/myip",
-  "dns_probes": [
-    {"domain": "www.baidu.com", "type": "A"},
-    {"domain": "ip.fm", "type": "A"},
-    {"domain": "www.google.com", "type": "A"},
-    {"domain": "www.google.com", "type": "AAAA"}
-  ]
-}
-```
-
-- When `config.json` has one local IPv4 address, `health` uses it on port 53 as
-  the default DNS endpoint unless `dns` or `--dns` is set.
-- `direct_url`, `proxy_url`, and `dns_probes` are optional; omit them to use
-  Clatch's built-in defaults, or customize them for your region and routing rules.
-- Run health probes from a host whose traffic follows the gateway under test.
-  On the gateway itself, `--conntrack` verifies tracked HTTPS flows (including
-  TUN reply tuples).
-
-### Whitelist and CN GeoIP updates
-
-Across Linux systemd gateways, OpenWrt routed-WAN routers, and macOS hosts,
-`clatch whitelist` is dry-run by default and applies atomically with `--apply`
-(updating `policy.json`, live eBPF/nftables or PF guard, and active TPROXY/TUN
-capture tables):
-
-```sh
-clatch whitelist show
-clatch whitelist add 198.51.100.10/32 --apply
-clatch whitelist import --from-proxy /etc/sing-box/config.json --apply
-clatch whitelist import --file /root/direct-cidrs.txt --apply
-
-# Controlled CN GeoIP refresh (preserves custom/proxy-node/LAN entries, enforces
-# SHA-256 verification, /7 supernet block, minimum prefix count, and churn guardrails):
-clatch whitelist refresh --geoip /usr/local/share/xray/geoip.dat
-clatch whitelist refresh --geoip /usr/local/share/xray/geoip.dat --apply
-clatch whitelist refresh --source v2fly --proxy socks5://127.0.0.1:1080 --apply
-clatch whitelist refresh --source loyalsoldier --save-geoip /etc/clatch/geoip.dat --apply
-```
-
-Manual two-phase intersection transactions remain available for Linux gateways:
-
-```sh
-clatch policy stage /etc/clatch/config.json /root/policy-tx /root/new-policy.json
-clatch policy commit /etc/clatch/config.json /root/policy-tx
-```
-
-## CLI Design: Human-Friendly and Agent-Friendly
-
-- **Dual-mode output**: Clean aligned text by default; add `--json`,
-  `--format json`, or set `CLATCH_FORMAT=json` for strict machine-readable JSON
-  on every command (including structured error envelopes on failure).
-- **Self-describing CLI**:
-  - `clatch version --json` reports build version, target, and embedded BPF status.
-  - `clatch help --json` (and `clatch help COMMAND --json`) exports the full
-    command catalog, flags, defaults, mutating/root/platform metadata, and exit codes.
-  - `clatch schema --list` and `clatch schema <NAME>` print Draft 2020-12 JSON
-    Schemas for `install-profile`, `config`, `policy-source`, `health`,
-    `openwrt` (alias `routed`), and `macos`.
-  - `clatch completion bash|zsh|fish` generates dynamic shell completion bridges.
-- **Cross-platform support (Linux & macOS)**:
-  - Run `config check`, `nft render`, `pf render/launchd`, `explain` (offline on
-    any host; `--live` against Linux TCX or macOS PF), `whitelist show`/dry-run,
-    `init`, `schema`, `completion`, `upgrade`, `doctor`, `version`, and `help`
-    across platforms.
-  - Official GitHub Releases publish static Linux (`amd64`, `arm64`, `armv7`,
-    `riscv64`) and macOS (`arm64`, `amd64`) binaries with `SHA256SUMS` so
-    `clatch upgrade` works online on both Linux and macOS.
-  - On macOS, live PF host guard commands run natively when configured with a
-    `macos` config (`clatch init macos`). Platform-restricted commands exit
-    cleanly with exit code `1` and an `UNSUPPORTED_PLATFORM` hint.
-- **Exit codes**: `0` succeeded (`status` without `--strict` returns `0` even on
-  degraded reports; add `--strict` to fail non-healthy states), `1` check or
-  operation failed (or unsupported platform), `2` invalid arguments or unknown
-  command.
-
-Run `clatch help --json` and `clatch schema --list --json` for machine-readable CLI and config contracts.
-
-## OpenWrt
-
-The routed WAN profile uses `netifd`, `firewall4`, `ip-full`, and `tc-tiny` on a
-kernel with pinned TCX egress support. It is intentionally IPv4-only. Run the
-proxy as a separate service and add each proxy server endpoint to the direct
-policy.
-
-1. Install the static release binary matching your router architecture
-   (`clatch-linux-amd64` for `x86/64`, `clatch-linux-arm64` for `aarch64`,
-   `clatch-linux-armv7` for 32-bit ARMv7, or `clatch-linux-riscv64` for
-   `riscv64`) as `/usr/sbin/clatch`, then generate and validate the
-   configuration files:
-   ```sh
-   clatch init routed --lan-device br-lan --lan 192.168.56.0/24 --uplink wan:eth1 --output /etc/clatch/config.json
-   clatch init policy --networks 198.18.0.1/32,198.18.0.3/32 --output /etc/clatch/policy.json
-   clatch config check
-   ```
-   See also [deploy/openwrt/openwrt.example.json](deploy/openwrt/openwrt.example.json)
-   and [deploy/openwrt/policy.example.json](deploy/openwrt/policy.example.json).
-   Use `unmanaged_egress_devices` for interfaces whose egress remains under the
-   existing firewall (for example, a primary uplink during a guarded backup trial).
-2. Install the embedded `netifd` protocol handlers (`clatch_static.sh` and
-   auto-generated `clatch_dhcp.sh`; standalone shell references are also kept in
-   `deploy/openwrt/clatch_static.sh` and `deploy/openwrt/generate-dhcp.sh`):
-   ```sh
-   clatch install plan
-   clatch install apply
-   ```
-3. From the local console, configure each external IPv4 interface with
-   `proto=clatch_static` or `proto=clatch_dhcp` and its exact UCI `device`.
-   Disable separate WAN IPv6 interfaces and flow offloading before bringing up
-   guarded uplinks.
-4. Inspect, verify, and manage the direct whitelist using the same top-level commands as Linux gateways (all platforms share `/etc/clatch/config.json`):
-   ```sh
-   clatch status
-   clatch guard verify
-   clatch whitelist show
-   clatch whitelist add 203.0.113.10 --apply
-   clatch whitelist remove 203.0.113.10 --apply
-   clatch reload
-   clatch explain 198.18.0.1 --live
-   clatch stats
-   clatch health
-   ```
-5. For LAN TCP and UDP capture, install `kmod-nft-tproxy` and configure a
-   transparent listener on `127.0.0.1`:
-   ```sh
-   clatch tproxy start /etc/clatch/config.json 12345
-   clatch tproxy stop
-   ```
-
-## macOS Host Guard (PF)
-
-On macOS 13 or later, run `make macos-menu` with Swift 6 Command Line Tools
-to build the optional menu bar client at `dist/ClatchMenu.app`. Open the app
-and click its shield to refresh the PF status, view the detected TUN interfaces
-and direct network count, pause enforcement for a configurable number of minutes, or resume it early.
-The duration defaults to 15 minutes and remembers the last valid value.
-Actions request macOS administrator authorization and use the existing CLI at
-`/usr/local/bin/clatch`. The CLI and its parent directories must be root-owned
-without symlinks, group/other write permissions or extended ACLs.
-Use the language picker in the menu panel to follow the system language or switch
-between English and Simplified Chinese. The app remembers the selection.
-
-Choose **Manage whitelist…** to search direct networks and add an IPv4 address or
-canonical CIDR. Select an exact entry to remove it. The confirmation names the
-entry and warns about losing access to a proxy endpoint. Edits use the CLI's
-existing policy lock, live reload and rollback behavior.
-
-Refresh manually for a new snapshot. Quitting the client leaves the guard running.
-
-![Clatch Menu displaying sample guard status](macos/ClatchMenu/preview.png)
-
-On macOS, Clatch enforces fail-closed IPv4 egress via a non-invasive PF anchor
-(`com.clatch.guard`, leaving `/etc/pf.conf` untouched) that permits loopback,
-configured LAN/DHCP, approved direct CIDRs (`<clatch_direct4>`), and active
-proxy `utun` interfaces while dropping all other outbound IPv4/IPv6 traffic.
-
-```sh
-# 1. Generate policy.json (optionally importing Mihomo nodes / geoip.dat) and macOS config
-sudo clatch init policy --from-mihomo ~/path/to/clash-verge.yaml --resolve --dns 223.5.5.5 --output /etc/clatch/policy.json
-sudo clatch init macos --policy /etc/clatch/policy.json --output /etc/clatch/config.json
-
-# 2. Preview PF rules, syntax validation, and install plan
-clatch doctor
-clatch install plan
-
-# 3. Apply with automatic rollback watchdog, verify, then confirm
-sudo clatch install apply --trial 600
-sudo clatch guard verify
-clatch health
-sudo clatch install confirm
-
-# 4. Keep dynamic proxy utun / PF anchor aligned (or generate a LaunchDaemon plist)
-sudo clatch watch --sync-mihomo --dns 223.5.5.5
-sudo clatch pf launchd --sync-mihomo --output /Library/LaunchDaemons/com.clatch.guard.plist
-```
-
-See [deploy/macos/macos.example.json](deploy/macos/macos.example.json) and
-[deploy/macos/policy.example.json](deploy/macos/policy.example.json).
-
-Set `dns_upstreams` in the macOS config for resolvers that the host or proxy
-needs to reach directly. Each entry permits one IPv4 address, protocol, and
-destination port. The LAN DNS block takes precedence. The list is empty by
-default. For example, a DNS-over-TLS resolver can use
-`{"address":"1.1.1.1","protocol":"tcp","port":853}`. Run `sudo clatch reload`
-after editing the list.
-
-TUN pass rules bind new PF states to the interface that created them. After
-upgrading an active installation that used floating TUN states, reload Clatch
-before clearing the old floating states. On macOS, `sudo pfctl -i all -F states`
-clears the floating state table entries and can interrupt existing connections.
-
-## Build from Source
-
-Go 1.26 or newer builds both static Linux release binaries (`CGO_ENABLED=0`,
-embedded eBPF object) and native macOS binaries (`make` / `make build`).
-Rebuilding the eBPF object natively requires Clang with a BPF target, Linux UAPI
-headers, and `libbpf` headers; on macOS or any host without that toolchain,
-`make` automatically builds the eBPF object inside the included Debian container
-(`BPF_MODE=auto`, or pass `BPF_MODE=container` / `BPF_MODE=native` explicitly).
-
-```sh
-make                      # Native binary for the current host (dist/clatch-<os>-<arch>)
-make -j4 linux            # All Linux & OpenWrt binaries (amd64, arm64, armv7, riscv64) with embedded eBPF
-make darwin               # Both macOS release binaries (arm64, amd64)
-make -j4 release          # All Linux/OpenWrt + macOS release binaries + dist/SHA256SUMS
-make verify               # Full local verification gate (matches CI)
-make help                 # List all targets and configurable variables
-```
-
-For reproducible release builds from any host (always compiling the eBPF object
-in the included Debian container):
-
-```sh
-make -j4 release BPF_MODE=container VERSION=v0.2.0
-```
-
-Release artifacts are written to `dist/clatch-linux-amd64`,
-`dist/clatch-linux-arm64`, `dist/clatch-linux-armv7`, `dist/clatch-linux-riscv64`,
-`dist/clatch-darwin-arm64`, `dist/clatch-darwin-amd64`, and `dist/SHA256SUMS`.
-
-## Verification and Low-Level Tools
-
-- Run `make verify` for the full offline verification gate (cross-platform `go vet`, race tests, cross-builds, shell checks, and CLI JSON smoke checks).
-- Low-level subcommands (`bpf`, `nft render`, `pf`, `tproxy`,
-  `managed-tun`) remain available for advanced diagnostics and custom wiring.
-  In `clatch bpf`, passing `-` as the object path selects the embedded eBPF
-  object.
+To change which destinations are allowed, see [manage the direct whitelist](./docs/guide.md#whitelist). For upgrades, diagnostics and source builds, see the [installation and operations guide](./docs/guide.md).
