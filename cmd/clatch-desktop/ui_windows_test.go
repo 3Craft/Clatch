@@ -31,3 +31,15 @@ func TestReadEntriesFromNativeDialog(t *testing.T) {
 		t.Fatalf("dialog entries: got %q, want %q", got, entries)
 	}
 }
+
+func TestPauseMinutes(t *testing.T) {
+	got, err := pauseDuration(" 30 ")
+	if err != nil || got.Minutes() != 30 {
+		t.Fatalf("30 minutes: %v %v", got, err)
+	}
+	for _, raw := range []string{"", "-3", "0", "0.5", "9999999999999", "1m"} {
+		if _, err := pauseDuration(raw); err == nil {
+			t.Errorf("accepted %q", raw)
+		}
+	}
+}

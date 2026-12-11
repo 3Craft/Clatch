@@ -23,6 +23,8 @@ const (
 	trayShow = iota + 1
 	trayMenu
 	trayQuit
+	trayPause
+	trayWhitelist
 )
 
 var (
@@ -126,7 +128,7 @@ func (t *trayIcon) event(w, l uintptr) int {
 	return 0
 }
 
-func (t *trayIcon) menu(hwnd uintptr, busy bool) int {
+func (t *trayIcon) menu(hwnd uintptr, busy, paused bool) int {
 	menu, _, _ := uiUser.NewProc("CreatePopupMenu").Call()
 	if menu == 0 {
 		return 0
@@ -134,12 +136,25 @@ func (t *trayIcon) menu(hwnd uintptr, busy bool) int {
 	defer uiUser.NewProc("DestroyMenu").Call(menu)
 	appendItem := uiUser.NewProc("AppendMenuW")
 	open, _ := windows.UTF16PtrFromString(tr("&Open Clatch", "打开 Clatch(&O)"))
-	exit, _ := windows.UTF16PtrFromString(tr("E&xit", "退出(&X)"))
+	exit, _ := windows.UTF16PtrFromString(tr("E&xit client", "退出客户端(&X)"))
 	appendItem.Call(menu, 0, trayShow, uintptr(unsafe.Pointer(open)))
 	var flags uintptr
 	if busy {
 		flags = 1 // MF_GRAYED
 	}
+	pauseTitle := tr("Pause protection…", "暂停防护…")
+	if paused {
+		pauseTitle = tr("Resume now", "立即恢复")
+	}
+	pauseText, _ := windows.UTF16PtrFromString(pauseTitle)
+	whitelist, _ := windows.UTF16PtrFromString(tr("Manage whitelist…", "管理白名单…"))
+	appendItem.Call(menu, flags, trayPause, uintptr(unsafe.Pointer(pauseText)))
+	listFlags := flags
+	if paused {
+		listFlags = 1
+	}
+	appendItem.Call(menu, listFlags, trayWhitelist, uintptr(unsafe.Pointer(whitelist)))
+	appendItem.Call(menu, 0x800, 0, 0)
 	appendItem.Call(menu, flags, trayQuit, uintptr(unsafe.Pointer(exit)))
 	uiUser.NewProc("SetMenuDefaultItem").Call(menu, trayShow, 0)
 

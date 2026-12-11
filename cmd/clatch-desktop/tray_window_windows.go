@@ -12,7 +12,7 @@ type desktopTray interface {
 	add(hwnd, icon uintptr) bool
 	remove()
 	event(wParam, lParam uintptr) int
-	menu(hwnd uintptr, busy bool) int
+	menu(hwnd uintptr, busy, paused bool) int
 }
 
 func (d *desktop) initTray() {
@@ -62,12 +62,22 @@ func (d *desktop) trayCallback(w, l uintptr) {
 			return
 		}
 		d.trayMenuOpen = true
-		action = d.tray.menu(d.hwnd, d.busy)
+		action = d.tray.menu(d.hwnd, d.busy, d.pauseCancel != nil)
 		d.trayMenuOpen = false
 	}
 	switch action {
 	case trayShow:
 		d.restoreFromTray()
+	case trayPause:
+		if !d.busy {
+			d.restoreFromTray()
+			d.click(idPause)
+		}
+	case trayWhitelist:
+		if !d.busy && d.pauseCancel == nil {
+			d.restoreFromTray()
+			uiUser.NewProc("SetFocus").Call(controlHandle(d.hwnd, idQuery))
+		}
 	case trayQuit:
 		if !d.busy {
 			uiEnd.Call(d.hwnd, 0)

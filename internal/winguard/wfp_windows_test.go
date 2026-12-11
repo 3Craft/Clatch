@@ -129,6 +129,18 @@ func TestWFPAbortedTransaction(t *testing.T) {
 		if err := verifyFilters(ctx, engine, blocked); err == nil {
 			return errors.New("removed filters still verified")
 		}
+		if err := stageFilters(ctx, engine, blocked); err != nil {
+			return err
+		}
+		if err := stagePauseFilters(engine); err != nil {
+			return err
+		}
+		if err := verifyFilters(ctx, engine, blocked); err == nil {
+			return errors.New("paused sublayer reported fully active")
+		}
+		if err := clearFilters(ctx, engine); err == nil {
+			return errors.New("another policy edit could remove an ongoing pause")
+		}
 		return rollback
 	})
 	if !errors.Is(err, rollback) {

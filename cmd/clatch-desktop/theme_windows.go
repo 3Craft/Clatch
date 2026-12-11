@@ -71,7 +71,10 @@ type desktopTheme struct {
 }
 
 func newTheme(hwnd uintptr) *desktopTheme {
-	dpi, _, _ := uiUser.NewProc("GetDpiForWindow").Call(hwnd)
+	var dpi uintptr
+	if getDPI := uiUser.NewProc("GetDpiForWindow"); getDPI.Find() == nil {
+		dpi, _, _ = getDPI.Call(hwnd)
+	}
 	if dpi == 0 {
 		dpi = 96
 	}
