@@ -9,16 +9,38 @@ struct Report: Decodable {
     let issues: [String]?
     let details: Details?
 
-    struct Details: Decodable { let verify: Verification? }
+    struct Details: Decodable {
+        let verify: Verification?
+        let pause: PauseDetails?
+    }
+
     struct Verification: Decodable {
         let expectedNetworks: Int
         let detectedTunDevices: [String]?
         let pfEnabled: Bool
     }
 
-    static func read(_ data: Data) throws -> Report {
+    struct PauseDetails: Decodable { let expiresAt: String? }
+
+    private struct PauseResult: Decodable {
+        let paused: Bool
+        let expiresAt: String
+        let warnings: [String]?
+    }
+
+    var canResume: Bool { state == "paused" || details?.pause != nil }
+
+    static func read(_ data: Data, after action: Action = .refresh) throws -> Report {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
+        if case .pause = action {
+            let result = try decoder.decode(PauseResult.self, from: data)
+            guard result.paused else {
+                throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Clatch did not report a successful pause."))
+            }
+            return Report(state: "paused", summary: "", warnings: result.warnings, issues: nil,
+                          details: Details(verify: nil, pause: PauseDetails(expiresAt: result.expiresAt)))
+        }
         return try decoder.decode(Report.self, from: data)
     }
 }
@@ -36,7 +58,7 @@ enum Action {
     var command: String {
         switch self {
         case .refresh: return "exec /usr/local/bin/clatch status --json"
-        case .pause(let minutes): return "/usr/local/bin/clatch pause --for \(minutes)m >/dev/null\nexec /usr/local/bin/clatch status --json"
+        case .pause(let minutes): return "exec /usr/local/bin/clatch pause --for \(minutes)m --json"
         case .resume: return "/usr/local/bin/clatch resume >/dev/null\nexec /usr/local/bin/clatch status --json"
         case .list: return "exec /usr/local/bin/clatch whitelist show --all --json"
         case .add(let network): return "exec /usr/local/bin/clatch whitelist add \(network.cidr) --apply --json"
@@ -136,7 +158,7 @@ final class Model: ObservableObject {
         error = nil
         Task {
             do {
-                report = try await Task.detached { try Report.read(action.run()) }.value
+                report = try await Task.detached { try Report.read(action.run(), after: action) }.value
                 updated = Date()
             } catch {
                 report = nil
@@ -172,8 +194,10 @@ struct Panel: View {
                         row("Proxy interface", devices.isEmpty ? model.language.text("None detected") : devices.joined(separator: ", "))
                         row("Direct networks", verify.expectedNetworks.formatted(.number.locale(model.language.locale)))
                     }
-                } else {
+                } else if !report.summary.isEmpty {
                     Text(report.summary)
+                } else if let expiresAt = report.details?.pause?.expiresAt {
+                    Text(model.language.format("Scheduled to end at %@", expiresAt))
                 }
                 let notes = (report.issues ?? []) + (report.warnings ?? [])
                 if !notes.isEmpty {
@@ -203,10 +227,10 @@ struct Panel: View {
             Divider()
             HStack {
                 Button(model.language.text("Refresh")) { model.perform(.refresh) }
-                if let state = model.report?.state {
-                    if state == "paused" {
+                if let report = model.report {
+                    if report.canResume {
                         Button(model.language.text("Resume")) { model.perform(.resume) }
-                    } else if state == "healthy" || state == "degraded" {
+                    } else if report.state == "healthy" || report.state == "degraded" {
                         Button(model.language.text("Pause protection")) {
                             if let minutes = validPauseMinutes(model.pauseInput) {
                                 model.perform(.pause(minutes: minutes))
@@ -287,7 +311,15 @@ if CommandLine.arguments.count >= 3 && CommandLine.arguments[1] == "--render-pre
     for invalid in ["0", "-1", "1.5", "5;exit", String(Int.max)] {
         precondition(validPauseMinutes(invalid) == nil)
     }
-    precondition(Action.pause(minutes: 30).command.contains("--for 30m "))
+    let pauseAction = Action.pause(minutes: 30)
+    precondition(pauseAction.command.hasSuffix("--for 30m --json"))
+    let pauseFixture = #"{"paused":true,"expires_at":"2026-12-11T02:00:00Z","warnings":["auto-resume timer could not be started"]}"#
+    let paused = try Report.read(Data(pauseFixture.utf8), after: pauseAction)
+    precondition(paused.state == "paused" && paused.canResume)
+    precondition(paused.warnings == ["auto-resume timer could not be started"])
+    let expiredFixture = #"{"state":"degraded","summary":"","details":{"pause":{"expires_at":"2026-12-11T02:00:00Z"}}}"#
+    let expired = try Report.read(Data(expiredFixture.utf8))
+    precondition(expired.state == "degraded" && expired.canResume && !report.canResume)
     delegate.model.report = report
     let renderer = ImageRenderer(content: Panel(openWhitelist: {}, model: delegate.model)
         .environment(\.colorScheme, .light).background(Color.white))

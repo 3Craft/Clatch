@@ -107,6 +107,10 @@ func (e *Engine) Status(ctx context.Context, configPath string, explicit bool) (
 		rep.Issues = append(rep.Issues, fmt.Sprintf("pause lease expired at %s; run `%s` to restore guard", insp.State.ExpiresAt, ResumeCommandFor(cfg)))
 		rep.State = "degraded"
 		rep.Healthy = false
+		if rep.Details == nil {
+			rep.Details = make(map[string]any)
+		}
+		rep.Details["pause"] = pauseStatusDetails(insp)
 		return rep, nil
 	}
 	return d.Status(ctx, cfg)
@@ -137,18 +141,8 @@ func pausedStatusReport(cfg policy.LoadedConfig, d Driver, insp pause.Inspection
 	if insp.State.Persist {
 		warnings = append(warnings, "Persistent pause is enabled (--persist); protection will stay paused across reboots until resumed or expired.")
 	}
-	details := map[string]any{
-		"pause": map[string]any{
-			"paused_at":       insp.State.PausedAt,
-			"expires_at":      insp.State.ExpiresAt,
-			"remaining":       pause.FormatRemaining(insp.Remaining),
-			"persist":         insp.State.Persist,
-			"reason":          insp.State.Reason,
-			"stop_capture":    insp.State.StopCapture,
-			"saved_capture":   insp.State.SavedCapture,
-			"watchdog_pid":    insp.State.WatchdogPID,
-			"pause_file_path": insp.Path,
-		},
+	if insp.State.ExpiresAt != "" && insp.State.WatchdogPID == 0 {
+		warnings = append(warnings, "No auto-resume timer was recorded; resume manually if protection remains paused.")
 	}
 	return StatusReport{
 		State:     "paused",
@@ -159,7 +153,21 @@ func pausedStatusReport(cfg policy.LoadedConfig, d Driver, insp pause.Inspection
 		Summary:   summary,
 		Warnings:  warnings,
 		NextSteps: []string{resumeCmd},
-		Details:   details,
+		Details:   map[string]any{"pause": pauseStatusDetails(insp)},
+	}
+}
+
+func pauseStatusDetails(insp pause.Inspection) map[string]any {
+	return map[string]any{
+		"paused_at":       insp.State.PausedAt,
+		"expires_at":      insp.State.ExpiresAt,
+		"remaining":       pause.FormatRemaining(insp.Remaining),
+		"persist":         insp.State.Persist,
+		"reason":          insp.State.Reason,
+		"stop_capture":    insp.State.StopCapture,
+		"saved_capture":   insp.State.SavedCapture,
+		"watchdog_pid":    insp.State.WatchdogPID,
+		"pause_file_path": insp.Path,
 	}
 }
 

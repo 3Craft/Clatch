@@ -48,7 +48,7 @@ struct WhitelistView: View {
     var body: some View {
         let networks = model.networks ?? []
         let filtered = form.search.isEmpty ? networks : networks.filter { $0.contains(form.search) }
-        let visibleSelection = form.selected.flatMap { filtered.contains($0) ? $0 : nil }
+        let removableSelection = form.selected.flatMap { filtered.contains($0) ? IPv4Network($0) : nil }
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text(model.language.text("Direct whitelist")).font(.title2.bold())
@@ -65,7 +65,7 @@ struct WhitelistView: View {
                 Text(model.language.format("%lld of %lld entries", filtered.count, networks.count)).foregroundStyle(.secondary)
                 Spacer()
                 Button(model.language.text("Remove selected…")) { form.confirmingRemoval = true }
-                    .disabled(visibleSelection == nil || networks.count <= 1)
+                    .disabled(removableSelection == nil || networks.count <= 1)
             }
             Divider()
             HStack {
@@ -88,7 +88,7 @@ struct WhitelistView: View {
         .alert(model.language.format("Remove %@?", form.selected ?? ""), isPresented: $form.confirmingRemoval) {
             Button(model.language.text("Cancel"), role: .cancel) {}
             Button(model.language.text("Remove"), role: .destructive) {
-                if let selected = visibleSelection, let network = IPv4Network(selected) {
+                if let network = removableSelection {
                     model.manage(.remove(network))
                 }
             }
