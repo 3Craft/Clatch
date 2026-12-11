@@ -169,6 +169,9 @@ func TestEnginePauseResumeAndWatchIntegration(t *testing.T) {
 	if err != nil || st.State != "paused" || st.Healthy {
 		t.Fatalf("Status while paused = %+v err=%v", st, err)
 	}
+	if !strings.Contains(strings.Join(st.Warnings, "\n"), "No auto-resume timer was recorded") {
+		t.Fatalf("Status while paused must report the missing timer: %+v", st)
+	}
 	if vr, err := eng.Verify(ctx, cfgPath, true); !errors.Is(err, pause.ErrPaused) || vr.Passed {
 		t.Fatalf("Verify while paused = %+v err=%v", vr, err)
 	}
@@ -197,6 +200,14 @@ func TestEnginePauseResumeAndWatchIntegration(t *testing.T) {
 		PausedAt: expiredAt, ExpiresAt: expiredAt,
 	}); err != nil {
 		t.Fatal(err)
+	}
+	st, err = eng.Status(ctx, cfgPath, true)
+	if err != nil || st.State != "degraded" || st.Healthy {
+		t.Fatalf("Status with expired pause = %+v err=%v", st, err)
+	}
+	details, _ := st.Details["pause"].(map[string]any)
+	if details["expires_at"] != expiredAt {
+		t.Fatalf("Status must expose the expired lease: %+v", st)
 	}
 	watchBuf.Reset()
 	if err := eng.Watch(ctx, WatchOptions{ConfigPath: cfgPath, Once: true, JSON: true}, true, &watchBuf); err != nil {

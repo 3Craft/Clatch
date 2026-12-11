@@ -283,6 +283,18 @@ ifneq ($(HOST_OS),linux)
 endif
 	@printf '\nQuick verification gate passed.\n'
 
+##@ macOS menu client
+
+.PHONY: macos-menu
+macos-menu: ## Build the optional native menu bar app (macOS 13+)
+	mkdir -p "$(DIST_DIR)/ClatchMenu.app/Contents/MacOS"
+	mkdir -p "$(DIST_DIR)/ClatchMenu.app/Contents/Resources"
+	cp -R macos/ClatchMenu/*.lproj "$(DIST_DIR)/ClatchMenu.app/Contents/Resources/"
+	cp macos/ClatchMenu/Info.plist "$(DIST_DIR)/ClatchMenu.app/Contents/"
+	xcrun swiftc -target "$$(uname -m)-apple-macosx13.0" -swift-version 6 -O \
+		macos/ClatchMenu/*.swift -o "$(DIST_DIR)/ClatchMenu.app/Contents/MacOS/ClatchMenu"
+	codesign --force --sign - "$(DIST_DIR)/ClatchMenu.app"
+
 ##@ Help
 
 help: ## Show available targets and configurable variables

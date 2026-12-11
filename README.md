@@ -262,6 +262,26 @@ policy.
 
 ## macOS Host Guard (PF)
 
+On macOS 13 or later, run `make macos-menu` with Swift 6 Command Line Tools
+to build the optional menu bar client at `dist/ClatchMenu.app`. Open the app
+and click its shield to refresh the PF status, view the detected TUN interfaces
+and direct network count, pause enforcement for a configurable number of minutes, or resume it early.
+The duration defaults to 15 minutes and remembers the last valid value.
+Actions request macOS administrator authorization and use the existing CLI at
+`/usr/local/bin/clatch`. The CLI and its parent directories must be root-owned
+without symlinks, group/other write permissions or extended ACLs.
+Use the language picker in the menu panel to follow the system language or switch
+between English and Simplified Chinese. The app remembers the selection.
+
+Choose **Manage whitelist…** to search direct networks and add an IPv4 address or
+canonical CIDR. Select an exact entry to remove it. The confirmation names the
+entry and warns about losing access to a proxy endpoint. Edits use the CLI's
+existing policy lock, live reload and rollback behavior.
+
+Refresh manually for a new snapshot. Quitting the client leaves the guard running.
+
+![Clatch Menu displaying sample guard status](macos/ClatchMenu/preview.png)
+
 On macOS, Clatch enforces fail-closed IPv4 egress via a non-invasive PF anchor
 (`com.clatch.guard`, leaving `/etc/pf.conf` untouched) that permits loopback,
 configured LAN/DHCP, approved direct CIDRs (`<clatch_direct4>`), and active
