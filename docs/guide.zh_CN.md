@@ -275,6 +275,27 @@ TUN 放行规则将新建的 PF 连接状态绑定到创建它的接口。如果
 
 如果应用通过本机的 HTTP 或 SOCKS 代理联网，可以用 Windows 筛选平台（WFP）检查这台电脑所有接口的出站 IP 流量。Clatch 放行 IPv4 回环网段 `127.0.0.0/8`、IPv6 回环地址 `::1` 和你列出的 IPv4 地址，其余目的地址一律阻断。系统原有的防火墙规则仍然生效。TUN 或 VPN 接口也会受到这些规则约束。
 
+<a id="windows-desktop"></a>
+
+### Windows 图形客户端
+
+Intel 或 AMD 电脑双击 `clatch-desktop-windows-amd64.exe`，ARM64 电脑双击 `clatch-desktop-windows-arm64.exe`。客户端可独立运行，随 Windows 显示语言使用中文或英文。如果你下载的发行版还没有图形客户端，安装 Go 1.26 或更高版本后，在仓库根目录运行以下 PowerShell 命令。
+
+```powershell
+go build -ldflags="-H=windowsgui" -o ClatchDesktop.exe ./cmd/clatch-desktop
+.\ClatchDesktop.exe
+```
+
+1. 启用防护前，先确认浏览器能通过本机 HTTP 或 SOCKS 代理打开网页。如果你只使用 TUN 模式，Clatch 可能在代理接管流量之前，就拦住发往网站 IP 或 Fake-IP 的数据包。
+2. 在白名单中填写**远端代理服务器的 IPv4 地址**，每行一个地址或 CIDR 网段。本机回环地址已自动放行。需要直连局域网服务时，也要填入相应地址。客户端优先读取 `%LOCALAPPDATA%\Clatch\windows.json`。首次启动时，如果想沿用命令行配置，把已有的 `windows.json` 放在图形程序旁边即可。
+3. 在这台电脑上点**预览规则**，核对放行地址后点**启用保护**。如果 Windows 提示需要管理员权限，允许后在新窗口中再次点**启用保护**并确认。点**刷新状态**可以核对已安装的规则，再通过代理打开一个网页，确认连接正常。
+
+**如果启用后断网**，在窗口中点**解除保护**。关闭窗口或重启电脑后，已安装的规则仍然生效。你也可以用下文的命令在管理员 PowerShell 中移除规则。
+
+<a id="windows-cli"></a>
+
+### Windows 命令行
+
 在包含 Windows 程序的发行版中，x64 电脑选择 `clatch-windows-amd64.exe`，ARM64 电脑选择 `clatch-windows-arm64.exe`。用 `Get-FileHash -Algorithm SHA256` 计算下载文件的校验值，与 `SHA256SUMS` 中的对应条目比对，再把程序重命名为 `clatch.exe`。发行前可在本仓库用 Go 1.26 或更高版本运行 `go build -o clatch.exe ./cmd/clatch`。
 
 把[示例配置](../deploy/windows/windows.example.json)复制为 `windows.json`，将示例 IP 换成实际代理服务器的 IPv4 地址，并保留表示单个地址的 `/32`。DNS、DHCP 和局域网服务如果需要直连，也要添加相应地址。运行 `clatch.exe schema windows` 可以查看配置格式。
@@ -302,7 +323,7 @@ TUN 放行规则将新建的 PF 连接状态绑定到创建它的接口。如果
 make                      # 构建适用于当前主机的原生二进制文件（dist/clatch-<os>-<arch>）
 make -j4 linux            # 构建内嵌 eBPF 的 Linux 和 OpenWrt 二进制文件（amd64、arm64、armv7、riscv64）
 make darwin               # 构建两种架构的 macOS 发行版二进制文件（arm64、amd64）
-make windows              # 构建两个 Windows 可执行文件（amd64、arm64）
+make windows              # 构建 Windows 命令行和图形客户端（amd64、arm64）
 make -j4 release          # 构建 Linux、OpenWrt、macOS 和 Windows 程序，并生成 dist/SHA256SUMS
 make verify               # 在本地运行与 CI 一致的完整验证流程
 make help                 # 列出所有构建目标和可配置变量
@@ -314,7 +335,7 @@ make help                 # 列出所有构建目标和可配置变量
 make -j4 release BPF_MODE=container VERSION=v0.2.0
 ```
 
-构建产物包括 `dist/clatch-linux-amd64`、`dist/clatch-linux-arm64`、`dist/clatch-linux-armv7`、`dist/clatch-linux-riscv64`、`dist/clatch-darwin-arm64`、`dist/clatch-darwin-amd64`、`dist/clatch-windows-amd64.exe`、`dist/clatch-windows-arm64.exe` 和 `dist/SHA256SUMS`。
+构建产物包括 `dist/clatch-linux-amd64`、`dist/clatch-linux-arm64`、`dist/clatch-linux-armv7`、`dist/clatch-linux-riscv64`、`dist/clatch-darwin-arm64`、`dist/clatch-darwin-amd64`、`dist/clatch-windows-amd64.exe`、`dist/clatch-windows-arm64.exe`、`dist/clatch-desktop-windows-amd64.exe`、`dist/clatch-desktop-windows-arm64.exe` 和 `dist/SHA256SUMS`。
 
 <a id="verification"></a>
 

@@ -19,6 +19,40 @@ func TestWFPLayout(t *testing.T) {
 	}
 }
 
+func TestSublayerValidation(t *testing.T) {
+	name, err := windows.UTF16PtrFromString(sublayerName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	layer := sublayer{key: guardKey, display: displayData{name: name}, flags: persistent}
+	for _, weight := range []uint16{0xffff, 0xfffe} {
+		layer.weight = weight
+		if err := validateSublayer(&layer); err != nil {
+			t.Errorf("valid weight %#x: %v", weight, err)
+		}
+	}
+
+	// The observed weight adjustment must not mask drift in any other field.
+	layer.weight = 0xfffe
+	for name, change := range map[string]func(*sublayer){
+		"lower weight":  func(s *sublayer) { s.weight = 0xfffd },
+		"zero weight":   func(s *sublayer) { s.weight = 0 },
+		"foreign key":   func(s *sublayer) { s.key = guid{} },
+		"missing name":  func(s *sublayer) { s.display.name = nil },
+		"with provider": func(s *sublayer) { s.provider = &guardKey },
+		"nonpersistent": func(s *sublayer) { s.flags = 0 },
+		"unknown flags": func(s *sublayer) { s.flags |= 2 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			changed := layer
+			change(&changed)
+			if err := validateSublayer(&changed); err == nil {
+				t.Error("accepted mismatched sublayer")
+			}
+		})
+	}
+}
+
 func TestFilterInspection(t *testing.T) {
 	expected := []interval{{4, 17}, {42, 42}}
 	for _, i := range []uint32{0, 1, 2} {

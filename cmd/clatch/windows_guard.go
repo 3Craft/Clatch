@@ -2,37 +2,13 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
-	"os"
 	"runtime"
 	"strings"
 	"time"
 
 	"clatch-gateway/internal/winguard"
 )
-
-func readWindowsConfig(path string) (winguard.Config, error) {
-	var cfg winguard.Config
-	file, err := os.Open(path)
-	if err != nil {
-		return cfg, err
-	}
-	defer file.Close()
-	dec := json.NewDecoder(file)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&cfg); err != nil {
-		return cfg, fmt.Errorf("read Windows guard config: %w", err)
-	}
-	if err := dec.Decode(new(any)); err != io.EOF {
-		return cfg, fmt.Errorf("trailing JSON in Windows guard config")
-	}
-	if cfg.DirectCIDRs == nil {
-		return cfg, fmt.Errorf("Windows guard config requires a direct_cidrs array")
-	}
-	return cfg, nil
-}
 
 func runWindowsGuard(args []string) (inspection, error) {
 	if len(args) == 0 {
@@ -72,7 +48,7 @@ func runWindowsGuard(args []string) (inspection, error) {
 	}
 	var cfg winguard.Config
 	if sub != "remove" {
-		cfg, err = readWindowsConfig(config)
+		cfg, err = winguard.ReadConfig(config)
 		if err != nil {
 			return rep, err
 		}
