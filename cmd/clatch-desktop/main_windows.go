@@ -46,6 +46,8 @@ const (
 	idApply
 	idRemove
 	idAdmin
+	idBrand
+	idResultLabel
 )
 
 const (
@@ -56,49 +58,71 @@ const (
 	wmCommand    = 0x111
 	wmWorkDone   = 0x8001
 	enChange     = 0x300
-	dlgWidth     = 402
-	dlgHeight    = 322
+	dlgWidth     = 418
+	dlgHeight    = 252
+	headerHeight = 50
 )
 
 type uiRect32 struct{ left, top, right, bottom int32 }
 type uiPoint struct{ x, y int32 }
 type uiMinMaxInfo struct{ reserved, maxSize, maxPosition, minTrack, maxTrack uiPoint }
 
+// Horizontal anchors share extra width between the two working columns.
+type xAnchor int
+
+const (
+	anchorLeft xAnchor = iota
+	anchorRight
+	stretch
+	leftColumn
+	rightColumn
+	columnDivider
+)
+
+type yAnchor int
+
+const (
+	anchorTop yAnchor = iota
+	anchorBottom
+	growDown
+)
+
 type desktopControl struct {
-	id, class                      int
-	text                           string
-	style                          uint32
-	x, y, w, h                     int
-	expandX, expandY, moveX, moveY bool
+	id, class  int
+	text       string
+	style      uint32
+	x, y, w, h int
+	xAnchor    xAnchor
+	yAnchor    yAnchor
 }
 
 func controls() []desktopControl {
 	const (
-		label   = 0x82
-		edit    = 0x81
-		button  = 0x80
-		tab     = 0x10000
-		group   = 0x20000
-		border  = 0x800000
-		vscroll = 0x200000
-		// Edit styles: multiline, auto-vscroll, accept Return, read only.
-		multiline = 0x4 | 0x40
+		label       = 0x82
+		edit        = 0x81
+		button      = 0x80
+		tab         = 0x10000
+		group       = 0x20000
+		buttonStyle = tab | 0x0b        // BS_OWNERDRAW
+		multiline   = tab | 0x04 | 0x40 // ES_MULTILINE | ES_AUTOVSCROLL
 	)
 	return []desktopControl{
-		{idTitle, label, tr("Host protection", "主机网络保护"), 0, 12, 11, 96, 12, false, false, false, false},
-		{idStatus, label, tr("Checking…", "正在检查…"), 0, 110, 11, 182, 13, true, false, false, false},
-		{idRefresh, button, tr("&Refresh status", "刷新状态(&R)"), tab | group, 298, 6, 92, 18, false, false, true, false},
-		{idSource, label, "", 0x4000 | 0x80, 12, 29, 378, 11, true, false, false, false}, // SS_PATHELLIPSIS | SS_NOPREFIX
-		{idAllow, label, tr("Direct IPv4 exceptions", "允许直连的 IPv4 地址"), 0, 12, 48, 378, 12, true, false, false, false},
-		{idHelp, label, tr("Enter one proxy server IP or CIDR per line. Loopback is included automatically.", "每行填写一个代理节点 IP 或 CIDR 网段。本机回环地址会自动放行。"), 0, 12, 64, 378, 18, true, false, false, false},
-		{idEntries, edit, "", tab | group | border | vscroll | multiline | 0x1000, 12, 83, 378, 57, true, true, false, false},
-		{idRoute, label, tr("Before you enable protection", "启用前请确认"), 0, 12, 150, 378, 12, true, false, false, true},
-		{idRouteHelp, label, tr("Use a local HTTP/SOCKS proxy. TUN / Fake-IP, direct DNS and LAN access may stop working. Closing this app leaves the rules in place.", "请使用本地 HTTP/SOCKS 代理。TUN / Fake-IP、直连 DNS 和内网访问可能中断。关闭窗口后，已启用的规则仍然有效。"), 0, 12, 166, 378, 28, true, false, false, true},
-		{idResult, edit, "", tab | group | border | vscroll | multiline | 0x800, 12, 198, 378, 67, true, false, false, true},
-		{idAdmin, button, tr("Administrator…", "管理员模式…"), tab | group, 12, 293, 84, 19, false, false, false, true},
-		{idPreview, button, tr("&Preview", "预览规则(&P)"), tab, 120, 293, 82, 19, false, false, true, true},
-		{idApply, button, tr("&Enable…", "启用保护…(&E)"), tab, 208, 293, 84, 19, false, false, true, true},
-		{idRemove, button, tr("Re&move…", "解除保护…(&M)"), tab, 298, 293, 92, 19, false, false, true, true},
+		{idBrand, label, "CLATCH", 0, 46, 8, 165, 11, anchorLeft, anchorTop},
+		{idTitle, label, tr("Network protection", "网络保护"), 0, 46, 20, 165, 23, anchorLeft, anchorTop},
+		{idStatus, label, tr("Checking…", "检查中…"), 0x201, 218, 16, 103, 20, anchorRight, anchorTop}, // SS_CENTER | SS_CENTERIMAGE
+		{idRefresh, button, tr("&Refresh status", "刷新状态(&R)"), buttonStyle | group, 328, 16, 75, 20, anchorRight, anchorTop},
+		{idAllow, label, tr("Direct connections", "直连白名单"), 0, 19, 62, 180, 15, leftColumn, anchorTop},
+		{idHelp, label, tr("One IPv4 address or CIDR per line. Loopback is always allowed.", "每行一个 IPv4 地址或 CIDR 网段，自动放行本机回环。"), 0, 19, 80, 180, 23, leftColumn, anchorTop},
+		{idEntries, edit, "", multiline | group | 0x1000, 19, 106, 180, 38, leftColumn, growDown},
+		{idPreview, button, tr("&Preview rules", "预览规则(&P)"), buttonStyle, 116, 148, 83, 18, columnDivider, anchorBottom},
+		{idResultLabel, label, tr("Rule details", "规则详情"), 0, 222, 62, 177, 15, rightColumn, anchorTop},
+		{idResult, edit, "", multiline | 0x800, 222, 81, 177, 85, rightColumn, growDown}, // ES_READONLY
+		{idRoute, label, tr("Before enabling", "启用前"), 0, 22, 178, 82, 16, anchorLeft, anchorBottom},
+		{idRouteHelp, label, tr("Use a local HTTP/SOCKS proxy. Protection may interrupt TUN, Fake-IP, direct DNS and LAN access. Rules stay active after closing.", "请使用本地 HTTP/SOCKS 代理。TUN、Fake-IP、直连 DNS 和内网访问可能中断。关闭窗口后保护仍然生效。"), 0, 108, 177, 288, 29, stretch, anchorBottom},
+		{idSource, label, "", 0x4000 | 0x80, 16, 209, 386, 12, stretch, anchorBottom}, // SS_PATHELLIPSIS | SS_NOPREFIX
+		{idAdmin, button, tr("Administrator…", "管理员模式…"), buttonStyle | group, 15, 226, 86, 20, anchorLeft, anchorBottom},
+		{idRemove, button, tr("Re&move protection…", "解除保护(&M)…"), buttonStyle, 198, 226, 96, 20, anchorRight, anchorBottom},
+		{idApply, button, tr("&Enable protection…", "启用保护(&E)…"), buttonStyle, 301, 226, 102, 20, anchorRight, anchorBottom},
 	}
 }
 
@@ -175,16 +199,23 @@ func (d *desktop) layout() {
 	for _, c := range d.items {
 		r := uiRect32{int32(c.x), int32(c.y), int32(c.w), int32(c.h)}
 		uiMap.Call(d.hwnd, uintptr(unsafe.Pointer(&r)))
-		if c.moveX {
+		switch c.xAnchor {
+		case anchorRight:
 			r.left += dx
-		}
-		if c.moveY {
-			r.top += dy
-		}
-		if c.expandX {
+		case stretch:
 			r.right += dx
+		case leftColumn:
+			r.right += dx / 2
+		case rightColumn:
+			r.left += dx / 2
+			r.right += dx - dx/2
+		case columnDivider:
+			r.left += dx / 2
 		}
-		if c.expandY {
+		switch c.yAnchor {
+		case anchorBottom:
+			r.top += dy
+		case growDown:
 			r.bottom += dy
 		}
 		uiMove.Call(controlHandle(d.hwnd, c.id), uintptr(r.left), uintptr(r.top), uintptr(r.right), uintptr(r.bottom), 1)
@@ -192,9 +223,16 @@ func (d *desktop) layout() {
 }
 
 func (d *desktop) dialogProc(hwnd, msg, wParam, lParam uintptr) uintptr {
+	if d.theme != nil {
+		if result, handled := d.theme.handle(hwnd, msg, wParam, lParam); handled {
+			return result
+		}
+	}
 	switch msg {
 	case wmInitDialog:
 		d.hwnd = hwnd
+		d.theme = newDesktopTheme(hwnd)
+		d.icons = setWindowIcons(hwnd)
 		var rect uiRect32
 		uiWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&rect)))
 		d.minSize = uiPoint{rect.right - rect.left, rect.bottom - rect.top}
@@ -252,6 +290,14 @@ func main() {
 	instance, _, _ := uiKernel.NewProc("GetModuleHandleW").Call(0)
 	ret, _, err := uiDialog.Call(instance, uintptr(unsafe.Pointer(&template[0])), 0, windows.NewCallback(d.dialogProc), 0)
 	runtime.KeepAlive(template)
+	if d.theme != nil {
+		d.theme.close()
+	}
+	for _, icon := range d.icons {
+		if icon != 0 {
+			uiUser.NewProc("DestroyIcon").Call(icon)
+		}
+	}
 	if int32(ret) == -1 {
 		dialogMessage(0, tr("Window error", "窗口错误"), err.Error(), 0x10)
 	}

@@ -279,6 +279,8 @@ TUN 放行规则将新建的 PF 连接状态绑定到创建它的接口。如果
 
 ### Windows 图形客户端
 
+![Windows 客户端左侧编辑直连白名单，右侧显示对应的规则预览](./assets/windows-desktop-zh.png)
+
 Intel 或 AMD 电脑双击 `clatch-desktop-windows-amd64.exe`，ARM64 电脑双击 `clatch-desktop-windows-arm64.exe`。客户端可独立运行，随 Windows 显示语言使用中文或英文。如果你下载的发行版还没有图形客户端，安装 Go 1.26 或更高版本后，在仓库根目录运行以下 PowerShell 命令。
 
 ```powershell

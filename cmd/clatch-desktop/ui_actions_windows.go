@@ -21,6 +21,8 @@ func tr(en, zh string) string {
 
 type desktop struct {
 	hwnd                       uintptr
+	theme                      *desktopTheme
+	icons                      [2]uintptr
 	items                      []desktopControl
 	minSize                    uiPoint
 	ready, busy, admin, edited bool
@@ -55,13 +57,20 @@ func crlf(text string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\n", "\r\n")
 }
 
+func (d *desktop) showSource(source string) {
+	if saved, err := configPath(); err == nil && strings.EqualFold(source, saved) {
+		source = `%LOCALAPPDATA%\Clatch\windows.json`
+	}
+	setItem(d.hwnd, idSource, tr("Configuration · ", "配置文件 · ")+source)
+}
+
 func (d *desktop) initialize() {
 	d.admin = isElevated()
 	if d.admin {
 		setItem(d.hwnd, idAdmin, tr("Administrator", "管理员模式"))
 	}
 	text, source, err := loadEntries()
-	setItem(d.hwnd, idSource, tr("Configuration · ", "配置文件 · ")+source)
+	d.showSource(source)
 	setItem(d.hwnd, idEntries, crlf(text))
 	d.ready = true
 	d.setBusy(false)
@@ -86,7 +95,7 @@ func (d *desktop) setBusy(value bool) {
 
 func (d *desktop) setUnverified() {
 	setItem(d.hwnd, idStatus, tr("Status unconfirmed", "状态待核验"))
-	setItem(d.hwnd, idResult, tr("Refresh to compare installed rules with the addresses above. Preview shows what would be applied.", "点击“刷新状态”可核对已安装的规则与上方地址是否一致；点击“预览规则”可先查看放行范围。"))
+	setItem(d.hwnd, idResult, tr("Preview the edited list, or refresh to check it against installed rules.", "点“预览规则”查看这些地址的放行范围，或刷新状态核对已安装的规则。"))
 }
 
 func (d *desktop) elevate(text string, keepEdits bool) {
@@ -194,7 +203,7 @@ func (d *desktop) finish(result uiResult) {
 	r := result.report
 	switch result.action {
 	case idPreview:
-		preview := fmt.Sprintf(tr("Preview · %d IPv4 ranges to block\r\nAllowed: %s\r\nIPv6: loopback (::1) only.", "预览 · 将阻断 %d 个 IPv4 地址范围\r\n放行地址：%s\r\nIPv6 仅放行回环地址 ::1。"), r.IPv4Blocks, strings.Join(r.DirectCIDRs, ", "))
+		preview := fmt.Sprintf(tr("Preview only · %d IPv4 ranges would be blocked\r\nAllow IPv4   %s\r\nAllow IPv6   ::1  (loopback only)", "仅预览 · 将阻断 %d 个 IPv4 地址范围\r\nIPv4 放行　%s\r\nIPv6 放行　::1（仅本机回环）"), r.IPv4Blocks, strings.Join(r.DirectCIDRs, ", "))
 		setItem(d.hwnd, idResult, preview)
 	case idRemove:
 		setItem(d.hwnd, idStatus, tr("Off", "未启用"))
@@ -203,7 +212,7 @@ func (d *desktop) finish(result uiResult) {
 		if result.action == idApply {
 			d.edited = false
 			if path, err := configPath(); err == nil {
-				setItem(d.hwnd, idSource, tr("Configuration · ", "配置文件 · ")+path)
+				d.showSource(path)
 			}
 		}
 		if r.Active {
