@@ -124,7 +124,7 @@ $(DIST_DIR)/clatch-darwin-%: $(BUILD_SOURCES)
 $(DIST_DIR)/clatch-windows-%.exe: $(BUILD_SOURCES)
 	$(call build_go,$@,GOOS=windows GOARCH=$*,)
 
-$(DIST_DIR)/clatch-desktop-windows-%.exe: $(BUILD_SOURCES)
+$(DIST_DIR)/clatch-desktop-windows-%.exe: $(BUILD_SOURCES) cmd/clatch-desktop/clatch-mark.png
 	@mkdir -p $(dir $@)
 	CGO_ENABLED=0 GOOS=windows GOARCH=$* $(GO) build -trimpath -ldflags='-s -w -H=windowsgui' -o $@ ./cmd/clatch-desktop
 
