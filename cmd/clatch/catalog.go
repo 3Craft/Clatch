@@ -66,7 +66,8 @@ func fls(base []flagSpec, specs ...string) []flagSpec {
 }
 
 var (
-	allPlat   = []string{"linux", "darwin", "offline"}
+	allPlat   = []string{"linux", "darwin", "windows", "offline"}
+	winPlat   = []string{"windows"}
 	hostPlat  = []string{"linux", "darwin"}
 	linuxPlat = []string{"linux"}
 	fmtFlags  = []flagSpec{fl("--json|bool||Emit structured JSON"), fl("--format|string|text|Output format (text or json)|text,json")}
@@ -74,6 +75,11 @@ var (
 )
 
 var commandCatalog = []commandSpec{
+	{Name: "windows", Usage: "clatch windows plan|apply|verify|remove [flags]", Summary: "Manage Windows host egress protection for local HTTP/SOCKS proxies", Category: "Operate", Platforms: allPlat, Mutating: true, Subcommands: []string{"plan", "apply", "verify", "remove"}, Flags: fls(fmtFlags, "--config|path||Windows guard JSON file", "--yes|bool||Confirm a change to the host guard")},
+	{Name: "windows plan", Usage: "clatch windows plan --config FILE [--json]", Summary: "Preview allowed destinations without touching the host", Category: "Operate", Platforms: allPlat, Flags: fls(fmtFlags, "--config|path||Windows guard JSON file")},
+	{Name: "windows apply", Usage: "clatch windows apply --config FILE --yes [--json]", Summary: "Install or update the persistent Windows host guard", Category: "Operate", Platforms: winPlat, Mutating: true, RequiresRoot: true, Flags: fls(fmtFlags, "--config|path||Windows guard JSON file", "--yes|bool||Confirm host-wide filtering")},
+	{Name: "windows verify", Usage: "clatch windows verify --config FILE [--json]", Summary: "Check installed Windows filters against the configuration", Category: "Inspect", Platforms: winPlat, Flags: fls(fmtFlags, "--config|path||Windows guard JSON file")},
+	{Name: "windows remove", Usage: "clatch windows remove --yes [--json]", Summary: "Remove the Clatch Windows host guard", Category: "Lifecycle", Platforms: winPlat, Mutating: true, RequiresRoot: true, Flags: fls(fmtFlags, "--yes|bool||Confirm removal of host protection")},
 	{Name: "status", Usage: "clatch status [CONFIG] [--config CONFIG] [--strict] [--json]", Summary: "Show local guard, policy, and service status", Category: "Inspect", Platforms: hostPlat,
 		Flags: fls(cfgFlags, "--strict|bool||Exit 1 unless status is healthy")},
 	{Name: "doctor", Usage: "clatch doctor [--config CONFIG] [--profile PROFILE] [--openwrt CONFIG] [--json]", Summary: "Run non-destructive host and config readiness checks", Category: "Inspect", Platforms: allPlat,
@@ -222,7 +228,7 @@ func topicFor(args []string) string {
 
 func renderRootHelp() string {
 	var b strings.Builder
-	b.WriteString("Usage: clatch <command> [args] [--json]\n\nFail-closed egress protection for Linux gateways, OpenWrt routers, and macOS hosts.\nDefault config: " + policy.DefaultConfigPath + " (override with --config).\n\n")
+	b.WriteString("Usage: clatch <command> [args] [--json]\n\nEgress protection for Linux gateways, OpenWrt routers, macOS and Windows hosts.\nLinux/macOS default config: " + policy.DefaultConfigPath + ". Windows guard: clatch windows --help.\n\n")
 	for _, cat := range []string{"Inspect", "Operate", "Lifecycle", "Setup", "Low-Level"} {
 		fmt.Fprintf(&b, "%s:\n", cat)
 		for _, c := range commandCatalog {

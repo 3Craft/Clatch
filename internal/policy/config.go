@@ -8,8 +8,10 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"strings"
 )
 
 const (
@@ -74,9 +76,13 @@ func ValidInterface(name string) bool {
 	return interfaceName.MatchString(name) && name != "." && name != ".." && name != "lo"
 }
 
-// CanonicalFilePath reports whether path is an absolute, already-clean non-root file path.
-func CanonicalFilePath(path string) bool {
-	return filepath.IsAbs(path) && filepath.Clean(path) == path && path != "/"
+// CanonicalFilePath accepts native absolute file paths and, for offline
+// verification on Windows, the POSIX paths used on Linux and macOS targets.
+func CanonicalFilePath(name string) bool {
+	if filepath.IsAbs(name) {
+		return filepath.Clean(name) == name && filepath.Dir(name) != name
+	}
+	return path.IsAbs(name) && path.Clean(name) == name && name != "/" && !strings.Contains(name, `\`)
 }
 
 func filePath(path string) bool {

@@ -11,6 +11,7 @@ import (
 	"clatch-gateway/internal/deploy"
 	"clatch-gateway/internal/health"
 	"clatch-gateway/internal/policy"
+	"clatch-gateway/internal/winguard"
 )
 
 type schemaEntry struct {
@@ -29,6 +30,7 @@ func buildSchemaCatalog() map[string]schemaEntry {
 		typ               reflect.Type
 		required          []string
 	}{
+		{"windows", "Clatch Windows Host Guard", "Direct IPv4 exceptions for a local application proxy on Windows", reflect.TypeOf(winguard.Config{}), []string{"direct_cidrs"}},
 		{"install-profile", "Clatch Linux Gateway Install Profile", "Linux systemd gateway install profile (clatch install plan/apply)", reflect.TypeOf(deploy.InstallProfile{}), []string{"schema", "interface", "address", "gateway", "lan"}},
 		{"config", "Clatch Linux Gateway Runtime Config", "Linux single-arm runtime configuration (/etc/clatch/config.json)", reflect.TypeOf(policy.Config{}), []string{"interface", "diagnostic_uid", "pins", "policy", "lan", "local"}},
 		{"policy-source", "Clatch Direct Policy Source", "Approved direct IPv4/IPv6 CIDR policy source (policy.json)", reflect.TypeOf(policy.Source{}), []string{"schema", "networks"}},

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 )
 
@@ -16,7 +17,7 @@ func TestMacOSConfigValidationAndWhitelist(t *testing.T) {
 	if err := os.WriteFile(polPath, []byte(`{"schema":1,"networks":["198.51.100.10/32","203.0.113.0/24"]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	rawCfg := `{"schema":1,"platform":"macos","policy":"` + polPath + `"}`
+	rawCfg := `{"schema":1,"platform":"macos","policy":` + strconv.Quote(polPath) + `}`
 	if err := os.WriteFile(cfgPath, []byte(rawCfg), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +92,7 @@ func TestReadMacOSDNSUpstreams(t *testing.T) {
 		{"port overflow", `{"address":"192.0.2.53","protocol":"tcp","port":65536}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			raw := `{"schema":1,"platform":"macos","policy":"` + policyPath + `","dns_upstreams":[` + tc.entry + `]}`
+			raw := `{"schema":1,"platform":"macos","policy":` + strconv.Quote(policyPath) + `,"dns_upstreams":[` + tc.entry + `]}`
 			if err := os.WriteFile(configPath, []byte(raw), 0600); err != nil {
 				t.Fatal(err)
 			}

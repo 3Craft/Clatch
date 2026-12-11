@@ -76,6 +76,8 @@ func execute(args []string, stdout, stderr io.Writer) int {
 		rep, err = runNFT(rest)
 	case "pf":
 		rep, err = runPF(rest, stdout, stderr)
+	case "windows":
+		rep, err = runWindowsGuard(rest)
 	case "health":
 		rep, err = runHealth(rest)
 	case "status":

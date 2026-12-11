@@ -21,6 +21,7 @@ func TestPackageLayeringAndBoundaries(t *testing.T) {
 	repoRoot := filepath.Join("..", "..")
 	allowedInternalImports := map[string][]string{
 		"internal/system":     {},
+		"internal/winguard":   {},
 		"internal/device":     {"internal/system"},
 		"internal/policy":     {"internal/system"},
 		"internal/guard":      {"internal/policy", "internal/system"},

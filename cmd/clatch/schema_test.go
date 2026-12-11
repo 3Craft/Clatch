@@ -11,6 +11,7 @@ import (
 	"clatch-gateway/internal/deploy"
 	"clatch-gateway/internal/health"
 	"clatch-gateway/internal/policy"
+	"clatch-gateway/internal/winguard"
 )
 
 type schemaNode struct {
@@ -97,6 +98,7 @@ func TestSchemaPropertiesMatchGoStructsRecursively(t *testing.T) {
 		{"health", reflect.TypeOf(health.Defaults{})},
 		{"openwrt", reflect.TypeOf(policy.RoutedConfig{})},
 		{"macos", reflect.TypeOf(policy.MacOSConfig{})},
+		{"windows", reflect.TypeOf(winguard.Config{})},
 	}
 	if len(pairs) != len(schemaCatalog) {
 		t.Fatalf("test pairs (%d) out of sync with schemaCatalog (%d)", len(pairs), len(schemaCatalog))

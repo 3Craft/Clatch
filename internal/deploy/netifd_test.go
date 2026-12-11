@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -22,7 +23,7 @@ func TestNetifdInstallAndGenerateDHCP(t *testing.T) {
 	if err := os.WriteFile(policyPath, []byte(`{"schema":1,"networks":["198.18.0.1/32"]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfgJSON := `{"schema":1,"lan_devices":["br-lan"],"lan":["192.168.56.0/24"],"uplinks":[{"network":"wan","device":"eth1"}],"policy":"` + policyPath + `"}`
+	cfgJSON := `{"schema":1,"lan_devices":["br-lan"],"lan":["192.168.56.0/24"],"uplinks":[{"network":"wan","device":"eth1"}],"policy":` + strconv.Quote(policyPath) + `}`
 	if err := os.WriteFile(cfgPath, []byte(cfgJSON), 0600); err != nil {
 		t.Fatal(err)
 	}

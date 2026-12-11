@@ -39,6 +39,9 @@ func runPlatformHealth(_ context.Context, _ policy.LoadedConfig, _ health.Reques
 	return health.Report{}, unsupportedPlatformError("health")
 }
 func runHostDoctorChecks() []deploy.ProfileCheck {
+	if runtime.GOOS == "windows" && (runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64") {
+		return []deploy.ProfileCheck{{ID: "host.os", Status: "pass", Message: "Windows host guard (WFP). Use clatch windows verify --config FILE to check installed filters."}}
+	}
 	return []deploy.ProfileCheck{{ID: "host.os", Status: "pass", Message: "Offline verifier mode (" + runtime.GOOS + ")"}}
 }
 func checkDoctorProfile(path string) []deploy.ProfileCheck {

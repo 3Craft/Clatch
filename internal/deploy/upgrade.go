@@ -81,6 +81,11 @@ type githubAsset struct {
 // Supports online upgrades from GitHub Releases (with mandatory SHA256SUMS verification),
 // local file upgrades via FromFile, and legacy self-replace invocations from a temporary binary.
 func Upgrade(ctx context.Context, opts UpgradeOptions) (UpgradeResult, error) {
+	// Windows locks running executables. Only advertise a replacement after
+	// checking the release; the user installs it once Clatch has exited.
+	if runtime.GOOS == "windows" && !opts.CheckOnly {
+		return UpgradeResult{}, fmt.Errorf("Windows upgrades require a manual replacement: use clatch upgrade --check, verify the release executable against SHA256SUMS, then close Clatch and replace the .exe")
+	}
 	if opts.Repo == "" {
 		if envRepo := strings.TrimSpace(os.Getenv("CLATCH_UPGRADE_REPO")); envRepo != "" {
 			opts.Repo = envRepo
@@ -519,7 +524,11 @@ func releaseAssetName(goos, goarch string) string {
 	if goos == "linux" && goarch == "arm" {
 		arch = "armv7"
 	}
-	return fmt.Sprintf("clatch-%s-%s", goos, arch)
+	name := fmt.Sprintf("clatch-%s-%s", goos, arch)
+	if goos == "windows" {
+		return name + ".exe"
+	}
+	return name
 }
 
 func upgradeUserAgent(currentVer string) string {

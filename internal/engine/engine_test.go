@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -92,7 +93,7 @@ func TestEngineUnifiedWorkflows(t *testing.T) {
 	if err := os.WriteFile(polPath, []byte(`{"schema":1,"networks":["198.51.100.0/24"]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(cfgPath, []byte(`{"schema":1,"platform":"macos","policy":"`+polPath+`"}`), 0600); err != nil {
+	if err := os.WriteFile(cfgPath, []byte(`{"schema":1,"platform":"macos","policy":`+strconv.Quote(polPath)+`}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -128,7 +129,7 @@ func TestEngineUnifiedWorkflows(t *testing.T) {
 
 	// Unsupported topology returns ErrUnsupportedPlatform.
 	routedPath := filepath.Join(dir, "routed.json")
-	if err := os.WriteFile(routedPath, []byte(`{"schema":1,"lan_devices":["br-lan"],"lan":["192.168.1.0/24"],"uplinks":[{"network":"wan","device":"eth1"}],"policy":"`+polPath+`"}`), 0600); err != nil {
+	if err := os.WriteFile(routedPath, []byte(`{"schema":1,"lan_devices":["br-lan"],"lan":["192.168.1.0/24"],"uplinks":[{"network":"wan","device":"eth1"}],"policy":`+strconv.Quote(polPath)+`}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	_, err = eng.Verify(ctx, routedPath, true)
@@ -148,7 +149,7 @@ func TestEnginePauseResumeAndWatchIntegration(t *testing.T) {
 	if err := os.WriteFile(polPath, []byte(`{"schema":1,"networks":["198.51.100.0/24"]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(cfgPath, []byte(`{"schema":1,"platform":"macos","policy":"`+polPath+`","state_dir":"`+stateDir+`"}`), 0600); err != nil {
+	if err := os.WriteFile(cfgPath, []byte(`{"schema":1,"platform":"macos","policy":`+strconv.Quote(polPath)+`,"state_dir":`+strconv.Quote(stateDir)+`}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 

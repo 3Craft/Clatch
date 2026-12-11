@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -55,7 +56,7 @@ func TestCrossPlatformOfflineVerifier(t *testing.T) {
 	mustWriteJSON(t, approvedPath, approved)
 	mustWriteJSON(t, cfgPath, cfg)
 
-	owrtRaw := `{"schema":1,"lan_devices":["br-lan"],"lan":["192.168.56.0/24"],"uplinks":[{"network":"wan","device":"eth1"}],"policy":"` + sourcePath + `"}`
+	owrtRaw := `{"schema":1,"lan_devices":["br-lan"],"lan":["192.168.56.0/24"],"uplinks":[{"network":"wan","device":"eth1"}],"policy":` + strconv.Quote(sourcePath) + `}`
 	if err := os.WriteFile(owrtPath, []byte(owrtRaw), 0600); err != nil {
 		t.Fatal(err)
 	}

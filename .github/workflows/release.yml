@@ -18,7 +18,7 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Build eBPF object and static Linux/OpenWrt + macOS release binaries
+      - name: Build eBPF object and Linux, macOS and Windows release binaries
         run: |
           BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           make -j4 release BPF_MODE=container VERSION="${GITHUB_REF_NAME}" COMMIT="${GITHUB_SHA::7}" BUILD_TIME="${BUILD_TIME}"
@@ -39,4 +39,6 @@ jobs:
             dist/clatch-linux-riscv64
             dist/clatch-darwin-arm64
             dist/clatch-darwin-amd64
+            dist/clatch-windows-amd64.exe
+            dist/clatch-windows-arm64.exe
             dist/SHA256SUMS

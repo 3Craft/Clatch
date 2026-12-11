@@ -35,7 +35,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang libbpf-dev linux-libc-dev
 
-      - name: Build static Linux/OpenWrt & macOS binaries and verify embedded_bpf
+      - name: Build release binaries and verify Linux embedded_bpf
         run: |
           make -j4 release VERSION=ci COMMIT="${GITHUB_SHA::7}"
           make vet-bpf test-bpf TEST_FLAGS="-race -v"
@@ -57,3 +57,41 @@ jobs:
           make test TEST_FLAGS="-race -v"
           make darwin VERSION=ci COMMIT="${GITHUB_SHA::7}"
           make smoke SMOKE_BIN="./dist/clatch-darwin-$(go env GOARCH)"
+
+  test-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run native Windows unit tests
+        env:
+          CLATCH_TEST_WFP_TRANSACTION: '1'
+        run: go test ./...
+
+      - name: Build and smoke-test the Windows CLI
+        shell: pwsh
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $exe = Join-Path $env:RUNNER_TEMP 'clatch.exe'
+          go build -trimpath -o $exe ./cmd/clatch
+          $version = & $exe version --json | ConvertFrom-Json
+          if ($version.goos -ne 'windows' -or $version.goarch -ne (go env GOARCH)) {
+            throw 'Unexpected Windows CLI build target'
+          }
+          $policy = Join-Path $env:RUNNER_TEMP 'Clatch smoke test/policy.json'
+          & $exe init policy --networks 192.0.2.10/32 --output $policy
+          if ((Get-Content -Raw -LiteralPath $policy | ConvertFrom-Json).networks -notcontains '192.0.2.10/32') {
+            throw 'Generated policy is missing the requested network'
+          }
+          $guard = Join-Path $env:RUNNER_TEMP 'Clatch smoke test/guard.json'
+          '{"direct_cidrs":["192.0.2.10/32"]}' | Set-Content -LiteralPath $guard -Encoding utf8NoBOM
+          $plan = & $exe windows plan --config $guard --json | ConvertFrom-Json
+          if ($plan.action -ne 'plan' -or $plan.direct_cidrs -notcontains '192.0.2.10/32' -or $plan.ipv4_blocks -lt 1) {
+            throw 'Windows guard plan did not reflect the configured network'
+          }

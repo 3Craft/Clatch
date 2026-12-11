@@ -2,7 +2,7 @@
 
 [项目首页](../README.zh_CN.md) · [English guide](guide.md)
 
-**安装**　[运行要求](#requirements) · [Linux 网关](#linux) · [OpenWrt 路由器](#openwrt) · [macOS 主机](#macos)
+**安装**　[运行要求](#requirements) · [Linux 网关](#linux) · [OpenWrt 路由器](#openwrt) · [macOS 主机](#macos) · [Windows 主机](#windows)
 
 **运维**　[状态与诊断](#operations) · [健康探测](#health) · [直连白名单](#whitelist) · [升级与卸载](#upgrade)
 
@@ -269,6 +269,28 @@ TUN 放行规则将新建的 PF 连接状态绑定到创建它的接口。如果
 
 ![Clatch 菜单栏客户端显示的防护状态示例](../macos/ClatchMenu/preview.png)
 
+<a id="windows"></a>
+
+## 保护 Windows 主机
+
+如果应用通过本机的 HTTP 或 SOCKS 代理联网，可以用 Windows 筛选平台（WFP）检查这台电脑所有接口的出站 IP 流量。Clatch 放行 IPv4 回环网段 `127.0.0.0/8`、IPv6 回环地址 `::1` 和你列出的 IPv4 地址，其余目的地址一律阻断。系统原有的防火墙规则仍然生效。TUN 或 VPN 接口也会受到这些规则约束。
+
+在包含 Windows 程序的发行版中，x64 电脑选择 `clatch-windows-amd64.exe`，ARM64 电脑选择 `clatch-windows-arm64.exe`。用 `Get-FileHash -Algorithm SHA256` 计算下载文件的校验值，与 `SHA256SUMS` 中的对应条目比对，再把程序重命名为 `clatch.exe`。发行前可在本仓库用 Go 1.26 或更高版本运行 `go build -o clatch.exe ./cmd/clatch`。
+
+把[示例配置](../deploy/windows/windows.example.json)复制为 `windows.json`，将示例 IP 换成实际代理服务器的 IPv4 地址，并保留表示单个地址的 `/32`。DNS、DHCP 和局域网服务如果需要直连，也要添加相应地址。运行 `clatch.exe schema windows` 可以查看配置格式。
+
+> [!WARNING]
+> 请在本机控制台应用规则。白名单如果漏了远程管理地址，远程连接可能立即中断。Windows 版没有试用回滚计时器，请保留管理员终端和可执行文件，以便移除规则。
+
+```powershell
+.\clatch.exe windows plan --config .\windows.json
+# 检查预览后，在管理员 PowerShell 中运行
+.\clatch.exe windows apply --config .\windows.json --yes
+.\clatch.exe windows verify --config .\windows.json
+```
+
+`verify` 会核对已安装的 WFP 规则和配置，实际连通性还需分别测试代理和直连地址。退出命令行后规则仍然生效，重启后由基本筛选引擎（BFE）加载。修改配置后再次运行 `apply`，即可在一个事务中替换规则。要恢复原有的出站规则，在管理员终端运行 `.\clatch.exe windows remove --yes`，即使配置文件丢失也能移除。
+
 <a id="build"></a>
 
 ## 从源码构建
@@ -280,7 +302,8 @@ TUN 放行规则将新建的 PF 连接状态绑定到创建它的接口。如果
 make                      # 构建适用于当前主机的原生二进制文件（dist/clatch-<os>-<arch>）
 make -j4 linux            # 构建内嵌 eBPF 的 Linux 和 OpenWrt 二进制文件（amd64、arm64、armv7、riscv64）
 make darwin               # 构建两种架构的 macOS 发行版二进制文件（arm64、amd64）
-make -j4 release          # 构建全部 Linux、OpenWrt 和 macOS 发行版二进制文件，并生成 dist/SHA256SUMS
+make windows              # 构建两个 Windows 可执行文件（amd64、arm64）
+make -j4 release          # 构建 Linux、OpenWrt、macOS 和 Windows 程序，并生成 dist/SHA256SUMS
 make verify               # 在本地运行与 CI 一致的完整验证流程
 make help                 # 列出所有构建目标和可配置变量
 ```
@@ -291,7 +314,7 @@ make help                 # 列出所有构建目标和可配置变量
 make -j4 release BPF_MODE=container VERSION=v0.2.0
 ```
 
-构建产物包括 `dist/clatch-linux-amd64`、`dist/clatch-linux-arm64`、`dist/clatch-linux-armv7`、`dist/clatch-linux-riscv64`、`dist/clatch-darwin-arm64`、`dist/clatch-darwin-amd64` 和 `dist/SHA256SUMS`。
+构建产物包括 `dist/clatch-linux-amd64`、`dist/clatch-linux-arm64`、`dist/clatch-linux-armv7`、`dist/clatch-linux-riscv64`、`dist/clatch-darwin-arm64`、`dist/clatch-darwin-amd64`、`dist/clatch-windows-amd64.exe`、`dist/clatch-windows-arm64.exe` 和 `dist/SHA256SUMS`。
 
 <a id="verification"></a>
 
