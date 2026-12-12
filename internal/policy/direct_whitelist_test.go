@@ -28,7 +28,8 @@ func setupRoutedFixture(t *testing.T, networksJSON string) (string, string) {
 
 func TestWhitelistSources(t *testing.T) {
 	_, path := setupRoutedFixture(t, `["192.0.2.0/24", "198.51.100.8/32"]`)
-	snapshot := `{"schema":1,"codes":["cn"],"networks":["192.0.2.0/25", "198.51.100.8/32"]}`
+	digest := strings.Repeat("a", 64)
+	snapshot := `{"schema":1,"codes":["cn"],"sha256":"` + digest + `","source":"/tmp/clatch-geoip-loyalsoldier-42","networks":["192.0.2.0/25", "198.51.100.8/32"]}`
 	write := func(data string) {
 		t.Helper()
 		if err := os.WriteFile(GeoIPStatePath(path), []byte(data), 0600); err != nil {
@@ -40,6 +41,9 @@ func TestWhitelistSources(t *testing.T) {
 	if err != nil || result.Sources == nil || !slices.Equal(result.Sources.CustomNetworks, []string{"192.0.2.0/24"}) {
 		t.Fatalf("lost broader custom prefix: %+v, %v", result.Sources, err)
 	}
+	if result.Sources.GeoIPSHA256 != "" || result.Sources.GeoIPPreset != "loyalsoldier" {
+		t.Fatalf("incomplete snapshot should retain only the source hint: %+v", result.Sources)
+	}
 	result, err = ManagePolicyFileWhitelist(DirectWhitelistRequest{Action: "remove", Inputs: []string{"192.0.2.0/24"}}, path, nil)
 	if err != nil || result.Sources == nil || result.Sources.CustomNetworks == nil || len(result.Sources.CustomNetworks) != 0 || result.TotalNetworks != 1 {
 		t.Fatalf("GeoIP-only policy: %+v, %v", result.Sources, err)
@@ -47,6 +51,15 @@ func TestWhitelistSources(t *testing.T) {
 	src, err := ReadSource(path)
 	if err != nil {
 		t.Fatal(err)
+	}
+	full := strings.Replace(snapshot, "/25", "/24", 1)
+	write(strings.Replace(full, "/tmp/clatch-geoip-loyalsoldier-42", "preset:v2fly (https://github.com/v2fly/geoip/releases/latest/download/geoip.dat)", 1))
+	if got := whitelistSources(path, src.Metadata, src.Prefixes); got == nil || got.GeoIPSHA256 != digest || got.GeoIPPreset != "v2fly" {
+		t.Fatalf("lost complete snapshot metadata: %+v", got)
+	}
+	write(strings.Replace(full, "/tmp/clatch-geoip-loyalsoldier-42", "/private/geoip.dat", 1))
+	if got := whitelistSources(path, src.Metadata, src.Prefixes); got == nil || got.GeoIPPreset != "" {
+		t.Fatalf("unexpected private source hint: %+v", got)
 	}
 	src.Metadata["geoip"] = map[string]any{"sha256": "different"}
 	if whitelistSources(path, src.Metadata, src.Prefixes) != nil {

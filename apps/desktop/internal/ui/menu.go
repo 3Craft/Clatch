@@ -61,8 +61,9 @@ func (m *Model) Panel() {
 			ui.Divider()
 			ui.Row().Style(s.Gap(10)).Children(func() {
 				ui.Button(l.Manage() + "…").Disabled(m.locked).OnClick(m.OpenList)
+				ui.Button(l.BlockLog() + "…").Disabled(m.locked).OnClick(m.OpenLog)
 				ui.Spacer()
-				ui.Button(l.Quit()).Disabled(m.locked).OnClick(m.Quit)
+				ui.Button(t("Quit", "退出客户端")).Disabled(m.locked).OnClick(m.Quit)
 			})
 		})
 		m.confirm(l, false)
@@ -124,7 +125,11 @@ func (m *Model) Whitelist() {
 			ui.Show(func() bool { return len(m.state.Get().GeoIPCodes) > 0 }, func() {
 				ui.Row().Style(s.Background(tint), s.Padding(10, 12), s.Radius(8), s.Gap(10)).Children(func() {
 					ui.Text(func() string { return "GeoIP " + strings.Join(m.state.Get().GeoIPCodes, ", ") }).Style(s.FontWeight(s.Semibold), s.TextColor(accent), s.Grow(1), s.MaxLines(2))
-					ui.Text(t("Read only", "只读")).Style(caption)
+					ui.Show(func() bool { return m.state.Get().HasGeoIPUpdate() }, func() {
+						ui.Button(t("Update…", "更新…")).Disabled(m.blocked(client.UpdateGeoIP)).OnClick(m.action(client.UpdateGeoIP))
+					}, func() {
+						ui.Text(t("Read only", "只读")).Style(caption)
+					})
 				})
 			})
 			ui.Row().Style(s.Gap(10)).Children(func() {

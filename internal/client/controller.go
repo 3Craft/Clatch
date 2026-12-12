@@ -28,11 +28,14 @@ const (
 	ConfirmQuit
 	EnableWatch
 	DisableWatch
+	UpdateGeoIP
+	ApplyGeoIP // authorization phase of UpdateGeoIP, never requested directly
 )
 
 type Confirmation struct {
 	Action  Action
 	CIDR    string
+	GeoIP   GeoIPSelection
 	Minutes int
 	Save    bool
 }
@@ -56,11 +59,16 @@ type State struct {
 
 	// Only custom entries can be edited. An empty slice is a loaded
 	// GeoIP-only list, while nil indicates no successful read.
-	Networks   []string
-	GeoIPCodes []string
+	Networks    []string
+	GeoIPCodes  []string
+	GeoIP       GeoIPSelection
+	GeoIPResult *GeoIPResult
 }
 
 func (s State) LastNetwork() bool { return len(s.Networks) <= 1 && len(s.GeoIPCodes) == 0 }
+func (s State) HasGeoIPUpdate() bool {
+	return len(s.GeoIPCodes) == 1 && s.GeoIPCodes[0] == "CN" && s.GeoIP.StateSHA256 != ""
+}
 
 func (s State) IsChinese() bool { return s.Language == "zh" || s.Language == "system" && s.Chinese }
 func (s State) Edited() bool    { return s.Draft != s.Saved }
@@ -82,6 +90,8 @@ func (s State) Can(a Action) bool {
 		return true
 	case List:
 		return s.Mac
+	case UpdateGeoIP:
+		return s.Mac && s.Networks != nil && s.HasGeoIPUpdate() && !s.Status.CanResume
 	case EnableWatch:
 		return s.Mac && s.Status.State == "healthy" && !s.Status.CanResume &&
 			(s.Status.WatchService == "absent" || s.Status.WatchService == "unloaded")
@@ -217,7 +227,15 @@ func (c *Controller) Edit(text string) {
 	c.publish()
 }
 
-func (s *State) clearFeedback()          { s.Problem = nil; s.Covered = ""; s.Changed = ""; s.LastAction = Idle }
+func (s *State) setWhitelist(w Whitelist) {
+	s.Networks, s.GeoIPCodes = w.Networks, w.GeoIPCodes
+	s.GeoIP = GeoIPSelection{Preset: w.UpdatePreset(), StateSHA256: w.GeoIPStateSHA256}
+}
+
+func (s *State) clearFeedback() {
+	s.Problem, s.GeoIPResult = nil, nil
+	s.Covered, s.Changed, s.LastAction = "", "", Idle
+}
 func (s *State) invalidate()             { s.Status = Status{}; s.Updated = time.Time{} }
 func (s *State) setStatus(status Status) { s.Status = status; s.Updated = time.Now() }
 
@@ -233,6 +251,8 @@ func (c *Controller) Request(a Action, value string) {
 	}
 	p := &Confirmation{Action: a}
 	switch a {
+	case UpdateGeoIP:
+		p.GeoIP = s.GeoIP
 	case Preview, Apply:
 		report, err := c.win.PreviewEntries(s.Draft)
 		if err != nil {
@@ -337,12 +357,14 @@ func (c *Controller) Confirm(p *Confirmation) {
 }
 
 type response struct {
-	status Status
-	list   Whitelist
-	report winguard.Report
-	saved  bool
-	path   string
-	err    error
+	status       Status
+	list         Whitelist
+	geoIP        *GeoIPResult
+	applyStarted bool
+	report       winguard.Report
+	saved        bool
+	path         string
+	err          error
 }
 
 func (c *Controller) execute(p Confirmation) {
@@ -362,7 +384,7 @@ func (c *Controller) execute(p Confirmation) {
 	go func() {
 		var r response
 		if c.mac != nil {
-			r = c.macRequest(p)
+			r = c.macRequest(id, p)
 		} else {
 			r = c.winRequest(p, draft)
 		}
@@ -386,7 +408,7 @@ func (c *Controller) post(id uint64, fn func()) {
 	})
 }
 
-func (c *Controller) macRequest(p Confirmation) (r response) {
+func (c *Controller) macRequest(id uint64, p Confirmation) (r response) {
 	ctx := context.Background()
 	switch p.Action {
 	case Refresh:
@@ -403,6 +425,25 @@ func (c *Controller) macRequest(p Confirmation) (r response) {
 		r.list, r.err = c.mac.Add(ctx, p.CIDR)
 	case Delete:
 		r.list, r.err = c.mac.Remove(ctx, p.CIDR)
+	case UpdateGeoIP:
+		result, err := c.mac.UpdateGeoIP(ctx, p.GeoIP, func() {
+			r.applyStarted = true
+			c.post(id, func() {
+				c.state.Busy = ApplyGeoIP
+				c.publish()
+			})
+		})
+		if err != nil {
+			r.err = err
+			return r
+		}
+		r.geoIP = &result
+		r.list, r.err = c.mac.List(ctx)
+		if result.Applied {
+			var statusErr error
+			r.status, statusErr = c.mac.Status(ctx)
+			r.err = errors.Join(r.err, statusErr)
+		}
 	}
 	return r
 }
@@ -410,6 +451,24 @@ func (c *Controller) macRequest(p Confirmation) (r response) {
 func (c *Controller) finishMac(p Confirmation, r response) {
 	s := &c.state
 	s.Problem = r.err
+	if p.Action == UpdateGeoIP {
+		s.GeoIPResult = r.geoIP
+		if r.geoIP != nil {
+			s.setWhitelist(r.list)
+			if r.status.State != "" {
+				s.setStatus(r.status)
+			} else if r.geoIP.Applied {
+				s.invalidate()
+			}
+		} else if r.applyStarted && !errors.Is(r.err, ErrCancelled) && !errors.Is(r.err, ErrTouchID) {
+			// A timeout or an invalid receipt can leave the outcome unknown.
+			s.invalidate()
+			s.setWhitelist(Whitelist{})
+		} else if errors.Is(r.err, ErrGeoIPChanged) {
+			s.setWhitelist(Whitelist{})
+		}
+		return
+	}
 	if r.err != nil {
 		unauthorized := errors.Is(r.err, ErrCancelled) || errors.Is(r.err, ErrTouchID)
 		watchChange := p.Action == EnableWatch || p.Action == DisableWatch
@@ -423,7 +482,7 @@ func (c *Controller) finishMac(p Confirmation, r response) {
 			s.Status.CanResume = canResume
 		}
 		if p.Action == List || p.Action == Add || p.Action == Delete {
-			s.Networks, s.GeoIPCodes = nil, nil
+			s.setWhitelist(Whitelist{})
 		}
 		return
 	}
@@ -433,7 +492,7 @@ func (c *Controller) finishMac(p Confirmation, r response) {
 		r.status.WatchService = s.Status.WatchService
 		s.setStatus(r.status)
 	case List, Add, Delete:
-		s.Networks, s.GeoIPCodes = r.list.Networks, r.list.GeoIPCodes
+		s.setWhitelist(r.list)
 		if r.list.Applied {
 			s.invalidate()
 			s.LastAction = p.Action

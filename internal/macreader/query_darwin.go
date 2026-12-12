@@ -1,4 +1,4 @@
-// Package macreader implements the two read-only queries in the launchd job.
+// Package macreader implements read-only queries in the launchd job.
 // Keep engine and policy dependencies out of the desktop application.
 package macreader
 

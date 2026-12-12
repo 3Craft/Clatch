@@ -109,6 +109,7 @@ var commandCatalog = []commandSpec{
 			"--source|string||GeoIP HTTPS preset for refresh|v2fly,loyalsoldier",
 			"--url|string||Explicit HTTPS URL to geoip.dat for refresh",
 			"--sha256|string||Expected SHA-256 hex digest for geoip.dat",
+			"--expect-geoip-state|string||Refresh only if sources.geoip_state_sha256 from whitelist show still matches",
 			"--sha256-url|string||HTTPS URL to .sha256sum file for refresh",
 			"--proxy|string||HTTP/HTTPS/SOCKS5 proxy URL for GeoIP download",
 			"--save-geoip|path||Save verified downloaded geoip.dat to path",

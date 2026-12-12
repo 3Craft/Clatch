@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"clatch-gateway/internal/client"
+	"clatch-gateway/internal/geoip"
 )
 
 // Only validated, displayable fields cross the local socket. In particular,
@@ -118,8 +119,11 @@ func decodeWhitelist(data []byte, action string) (client.Whitelist, error) {
 		Applied        *bool    `json:"applied"`
 		AlreadyCovered []string `json:"already_covered"`
 		Sources        *struct {
-			GeoIPCodes     []string `json:"geoip_codes"`
-			CustomNetworks []string `json:"custom_networks"`
+			GeoIPCodes       []string `json:"geoip_codes"`
+			GeoIPPreset      string   `json:"geoip_preset"`
+			GeoIPSHA256      string   `json:"geoip_sha256"`
+			GeoIPStateSHA256 string   `json:"geoip_state_sha256"`
+			CustomNetworks   []string `json:"custom_networks"`
 		} `json:"sources"`
 	}
 	if err := json.Unmarshal(data, &result); err != nil {
@@ -160,6 +164,16 @@ func decodeWhitelist(data []byte, action string) (client.Whitelist, error) {
 			return client.Whitelist{}, errors.New("unknown custom network")
 		}
 		out.Networks, out.GeoIPCodes = sources.CustomNetworks, sources.GeoIPCodes
+		switch sources.GeoIPPreset {
+		case "v2fly", "loyalsoldier":
+			out.GeoIPPreset = sources.GeoIPPreset
+		}
+		if geoip.ValidSHA256(sources.GeoIPSHA256) {
+			out.GeoIPSHA256 = sources.GeoIPSHA256
+		}
+		if geoip.ValidSHA256(sources.GeoIPStateSHA256) {
+			out.GeoIPStateSHA256 = sources.GeoIPStateSHA256
+		}
 	}
 	return out, nil
 }

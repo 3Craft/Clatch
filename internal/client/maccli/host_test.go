@@ -165,13 +165,20 @@ func TestWhitelistContract(t *testing.T) {
 
 func TestWhitelistSourceContract(t *testing.T) {
 	res := policy.DirectWhitelistResult{Action: "show", Networks: []string{"192.0.2.0/24", "203.0.113.7/32"},
-		Sources: &policy.WhitelistSources{GeoIPCodes: []string{"CN"}, CustomNetworks: []string{"203.0.113.7/32"}}}
+		Sources: &policy.WhitelistSources{GeoIPCodes: []string{"CN"}, CustomNetworks: []string{"203.0.113.7/32"}, GeoIPPreset: "loyalsoldier", GeoIPSHA256: strings.Repeat("b", 64), GeoIPStateSHA256: strings.Repeat("c", 64)}}
 	read := func() (client.Whitelist, error) {
 		return readerStub(t, encode(t, res), "show").List(t.Context())
 	}
 	list, err := read()
 	if err != nil || !slices.Equal(list.GeoIPCodes, []string{"CN"}) || !slices.Equal(list.Networks, res.Sources.CustomNetworks) {
 		t.Fatalf("grouped result: %+v, %v", list, err)
+	}
+	if list.UpdatePreset() != "loyalsoldier" || list.GeoIPSHA256 != res.Sources.GeoIPSHA256 || list.GeoIPStateSHA256 != res.Sources.GeoIPStateSHA256 {
+		t.Fatalf("missing snapshot hints: %+v", list)
+	}
+	res.Sources.GeoIPPreset, res.Sources.GeoIPSHA256, res.Sources.GeoIPStateSHA256 = "/private/geoip.dat", "invalid", "invalid"
+	if list, err := read(); err != nil || list.UpdatePreset() != "v2fly" || list.GeoIPPreset != "" || list.GeoIPSHA256 != "" || list.GeoIPStateSHA256 != "" {
+		t.Fatalf("forwarded unchecked snapshot hints: %+v, %v", list, err)
 	}
 	res.Sources.CustomNetworks = []string{}
 	if list, err := read(); err != nil || list.Networks == nil || len(list.Networks) != 0 {

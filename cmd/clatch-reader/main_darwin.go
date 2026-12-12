@@ -33,7 +33,7 @@ func run() int {
 	if err != nil || uid == 0 {
 		return 1
 	}
-	if err := maccli.ServeReader(os.Stdin, uint32(uid), macreader.Read); err != nil {
+	if err := maccli.ServeReader(os.Stdin, uint32(uid), macreader.Read, macreader.StreamBlocks); err != nil {
 		return 1
 	}
 	return 0

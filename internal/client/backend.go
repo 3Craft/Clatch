@@ -16,6 +16,7 @@ var (
 	ErrVerifyPermission  = errors.New("administrator access required to verify protection")
 	ErrCancelled         = errors.New("authorization cancelled")
 	ErrTouchID           = errors.New("Touch ID authorization cancelled or unavailable")
+	ErrGeoIPChanged      = errors.New("GeoIP selection changed")
 	ErrSaved             = errors.New("draft saved but protection could not be applied")
 )
 
@@ -47,13 +48,34 @@ type Verification struct {
 }
 
 type Whitelist struct {
-	Networks       []string
-	GeoIPCodes     []string
-	Applied        bool
-	AlreadyCovered []string
+	Networks         []string
+	GeoIPCodes       []string
+	GeoIPPreset      string
+	GeoIPSHA256      string
+	GeoIPStateSHA256 string
+	Applied          bool
+	AlreadyCovered   []string
 }
 
-// Mac performs authorized, immediate single-entry changes through the CLI.
+// Older readers and local imports have no preset hint. The confirmation
+// always names the actual built-in source before a network request.
+func (w Whitelist) UpdatePreset() string {
+	if w.GeoIPPreset == "loyalsoldier" {
+		return "loyalsoldier"
+	}
+	return "v2fly"
+}
+
+type GeoIPSelection struct {
+	Preset, StateSHA256 string
+}
+
+type GeoIPResult struct {
+	Applied        bool
+	Added, Removed int
+}
+
+// Mac performs authorized, immediate changes through the CLI.
 type Mac interface {
 	Settings
 	Status(context.Context) (Status, error)
@@ -63,6 +85,7 @@ type Mac interface {
 	List(context.Context) (Whitelist, error)
 	Add(context.Context, string) (Whitelist, error)
 	Remove(context.Context, string) (Whitelist, error)
+	UpdateGeoIP(ctx context.Context, selection GeoIPSelection, onApply func()) (GeoIPResult, error)
 }
 
 // Windows keeps the local settings draft separate from the persistent filters.

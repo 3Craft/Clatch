@@ -8,18 +8,16 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"net"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"clatch-gateway/internal/geoip"
 	"clatch-gateway/internal/system"
-	xproxy "golang.org/x/net/proxy"
 )
 
 const (
@@ -29,32 +27,9 @@ const (
 	DefaultGeoIPCNMinPrefixes = 1000
 	// DefaultGeoIPMaxChurnPercent rejects sudden >35% churn against the previous snapshot unless --force is set.
 	DefaultGeoIPMaxChurnPercent = 35
-	// MaxGeoIPDownloadBytes caps remote geoip.dat downloads at 32 MiB.
-	MaxGeoIPDownloadBytes = 32 << 20
 	// MaxGeoIPPolicyPrefixes guards against exhausting the kernel eBPF LPM trie capacity.
 	MaxGeoIPPolicyPrefixes = 65536
 )
-
-// GeoIPSourcePreset describes a well-known upstream HTTPS geoip.dat release with paired SHA-256 verification.
-type GeoIPSourcePreset struct {
-	Name      string
-	URL       string
-	SHA256URL string
-}
-
-// BuiltinGeoIPSources lists trusted upstream HTTPS presets for `clatch whitelist refresh --source`.
-var BuiltinGeoIPSources = map[string]GeoIPSourcePreset{
-	"v2fly": {
-		Name:      "v2fly",
-		URL:       "https://github.com/v2fly/geoip/releases/latest/download/geoip.dat",
-		SHA256URL: "https://github.com/v2fly/geoip/releases/latest/download/geoip.dat.sha256sum",
-	},
-	"loyalsoldier": {
-		Name:      "loyalsoldier",
-		URL:       "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat",
-		SHA256URL: "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat.sha256sum",
-	},
-}
 
 // GeoIPRefreshState tracks the exact prefixes managed by the last GeoIP refresh alongside policy.json
 // so subsequent refreshes replace stale GeoIP entries while preserving all custom/node/LAN entries.
@@ -74,6 +49,7 @@ type GeoIPRefreshRequest struct {
 	SourcePreset    string   // Built-in HTTPS preset ("v2fly" or "loyalsoldier")
 	URL             string   // Explicit HTTPS URL to geoip.dat
 	SHA256          string   // Expected hex SHA-256 digest (optional for local; required for raw URL without SHA256URL)
+	ExpectStateHash string   // Optional digest of the GeoIP snapshot shown before confirmation
 	SHA256URL       string   // Optional HTTPS URL to a .sha256sum file
 	ProxyURL        string   // Optional http/https/socks5 proxy URL for remote downloads
 	SaveGeoIP       string   // Optional local path to cache the verified downloaded geoip.dat
@@ -127,6 +103,12 @@ type GeoIPRefreshResult struct {
 // GeoIPStatePath returns the sibling state snapshot file path for a policy.json file.
 func GeoIPStatePath(policyPath string) string {
 	return policyPath + ".geoip-state.json"
+}
+
+// The same dataset can be imported with different regions. Compare the
+// entire snapshot, independently of the digest of the downloaded file.
+func geoIPStateDigest(data []byte) string {
+	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
 // RefreshLoadedGeoIP previews or atomically applies a guarded GeoIP refresh for any loaded Clatch config
@@ -194,6 +176,11 @@ func runPolicyGeoIPRefresh(ctx context.Context, policyPath string, mandatoryLAN 
 	hasPrevState := stateReadErr == nil
 	if stateReadErr != nil && !errors.Is(stateReadErr, os.ErrNotExist) {
 		return GeoIPRefreshResult{}, fmt.Errorf("read GeoIP state %s: %w", statePath, stateReadErr)
+	}
+	// On apply this check and the writes share the policy lock. A reader
+	// query before an administrator prompt cannot protect that interval.
+	if want := req.ExpectStateHash; want != "" && (!hasPrevState || geoIPStateDigest(oldStateBytes) != want) {
+		return GeoIPRefreshResult{}, errors.New("GeoIP state changed, refresh the whitelist before updating")
 	}
 	var prevState GeoIPRefreshState
 	var prevGeoIP []netip.Prefix
@@ -477,21 +464,30 @@ func loadGeoIPDataset(ctx context.Context, req GeoIPRefreshRequest) (data []byte
 	}
 
 	expectedSHA := strings.ToLower(strings.TrimSpace(req.SHA256))
-	if expectedSHA != "" && !isValidSHA256Hex(expectedSHA) {
+	if expectedSHA != "" && !geoip.ValidSHA256(expectedSHA) {
 		return nil, "", "", false, fmt.Errorf("invalid --sha256 digest %q (expected 64 hex characters)", req.SHA256)
 	}
 
 	if req.GeoIPPath != "" {
-		info, err := os.Stat(req.GeoIPPath)
+		file, err := openGeoIPFile(req.GeoIPPath)
 		if err != nil {
 			return nil, "", "", false, err
 		}
-		if info.Size() > MaxGeoIPDownloadBytes {
-			return nil, "", "", false, fmt.Errorf("geoip file %s exceeds %d byte limit", req.GeoIPPath, MaxGeoIPDownloadBytes)
-		}
-		raw, err := os.ReadFile(req.GeoIPPath)
+		defer file.Close()
+		info, err := file.Stat()
 		if err != nil {
 			return nil, "", "", false, err
+		}
+		if !info.Mode().IsRegular() {
+			return nil, "", "", false, fmt.Errorf("expected a regular GeoIP file at %s", req.GeoIPPath)
+		}
+		// A staged file can grow after Stat. Limit the read itself.
+		raw, err := io.ReadAll(io.LimitReader(file, geoip.MaxBytes+1))
+		if err != nil {
+			return nil, "", "", false, err
+		}
+		if len(raw) > geoip.MaxBytes {
+			return nil, "", "", false, fmt.Errorf("geoip file %s exceeds %d byte limit", req.GeoIPPath, geoip.MaxBytes)
 		}
 		sum := sha256.Sum256(raw)
 		actual := hex.EncodeToString(sum[:])
@@ -508,168 +504,9 @@ func loadGeoIPDataset(ctx context.Context, req GeoIPRefreshRequest) (data []byte
 		return raw, absPath, actual, verified, nil
 	}
 
-	downloadURL := req.URL
-	shaURL := req.SHA256URL
-	sourceLabel = req.URL
-	if req.SourcePreset != "" {
-		preset, ok := BuiltinGeoIPSources[strings.ToLower(strings.TrimSpace(req.SourcePreset))]
-		if !ok {
-			return nil, "", "", false, fmt.Errorf("unknown --source preset %q (expected v2fly or loyalsoldier)", req.SourcePreset)
-		}
-		downloadURL = preset.URL
-		if shaURL == "" && expectedSHA == "" {
-			shaURL = preset.SHA256URL
-		}
-		sourceLabel = "preset:" + preset.Name + " (" + preset.URL + ")"
-	}
-
-	if err := requireHTTPSURL(downloadURL); err != nil {
-		return nil, "", "", false, fmt.Errorf("invalid geoip URL: %w", err)
-	}
-	if shaURL != "" {
-		if err := requireHTTPSURL(shaURL); err != nil {
-			return nil, "", "", false, fmt.Errorf("invalid sha256 URL: %w", err)
-		}
-	}
-	if expectedSHA == "" && shaURL == "" {
-		return nil, "", "", false, fmt.Errorf("remote GeoIP download requires SHA-256 verification: pass --sha256, --sha256-url, or use --source v2fly|loyalsoldier")
-	}
-
-	client, err := buildGeoIPHTTPClient(req.ProxyURL, req.HTTPClient)
-	if err != nil {
-		return nil, "", "", false, err
-	}
-
-	if expectedSHA == "" && shaURL != "" {
-		shaBytes, err := fetchHTTPSBytes(ctx, client, shaURL, 64<<10)
-		if err != nil {
-			return nil, "", "", false, fmt.Errorf("download SHA-256 checksum from %s: %w", shaURL, err)
-		}
-		parsed, err := parseSHA256Checksum(string(shaBytes), filepath.Base(downloadURL))
-		if err != nil {
-			return nil, "", "", false, fmt.Errorf("parse SHA-256 checksum from %s: %w", shaURL, err)
-		}
-		expectedSHA = parsed
-	}
-
-	raw, err := fetchHTTPSBytes(ctx, client, downloadURL, MaxGeoIPDownloadBytes)
-	if err != nil {
-		return nil, "", "", false, fmt.Errorf("download geoip.dat from %s: %w", downloadURL, err)
-	}
-	sum := sha256.Sum256(raw)
-	actual := hex.EncodeToString(sum[:])
-	if actual != expectedSHA {
-		return nil, "", "", false, fmt.Errorf("SHA-256 mismatch for %s: got %s, want %s", downloadURL, actual, expectedSHA)
-	}
-	return raw, sourceLabel, actual, true, nil
-}
-
-func requireHTTPSURL(raw string) error {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Scheme != "https" || u.Host == "" {
-		return fmt.Errorf("URL must use https:// with a valid host (%q)", raw)
-	}
-	return nil
-}
-
-func isValidSHA256Hex(s string) bool {
-	if len(s) != 64 {
-		return false
-	}
-	for i := range len(s) {
-		c := s[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-			return false
-		}
-	}
-	return true
-}
-
-func parseSHA256Checksum(content, filename string) (string, error) {
-	var firstValid string
-	for line := range strings.SplitSeq(strings.TrimSpace(content), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 0 {
-			continue
-		}
-		digest := strings.ToLower(strings.TrimSpace(fields[0]))
-		if !isValidSHA256Hex(digest) {
-			continue
-		}
-		if len(fields) == 1 {
-			return digest, nil
-		}
-		target := strings.TrimPrefix(fields[1], "*")
-		if filepath.Base(target) == filename || target == "geoip.dat" {
-			return digest, nil
-		}
-		if firstValid == "" {
-			firstValid = digest
-		}
-	}
-	if firstValid != "" {
-		return firstValid, nil
-	}
-	return "", fmt.Errorf("no valid 64-char hex SHA-256 digest found")
-}
-
-func buildGeoIPHTTPClient(proxyRaw string, base *http.Client) (*http.Client, error) {
-	if base != nil {
-		return base, nil
-	}
-	tr := &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		DialContext:           (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-		TLSHandshakeTimeout:   15 * time.Second,
-		ResponseHeaderTimeout: 30 * time.Second,
-	}
-	if strings.TrimSpace(proxyRaw) != "" {
-		pu, err := url.Parse(strings.TrimSpace(proxyRaw))
-		if err != nil || pu.Scheme == "" || pu.Host == "" {
-			return nil, fmt.Errorf("invalid --proxy URL %q", proxyRaw)
-		}
-		switch strings.ToLower(pu.Scheme) {
-		case "http", "https":
-			tr.Proxy = http.ProxyURL(pu)
-		case "socks5", "socks5h":
-			dialer, err := xproxy.FromURL(pu, &net.Dialer{Timeout: 15 * time.Second})
-			if err != nil {
-				return nil, fmt.Errorf("configure SOCKS5 proxy %q: %w", proxyRaw, err)
-			}
-			tr.Proxy = nil
-			tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-				if cd, ok := dialer.(xproxy.ContextDialer); ok {
-					return cd.DialContext(ctx, network, addr)
-				}
-				return dialer.Dial(network, addr)
-			}
-		default:
-			return nil, fmt.Errorf("unsupported --proxy scheme %q (expected http, https, or socks5)", pu.Scheme)
-		}
-	}
-	return &http.Client{Transport: tr, Timeout: 90 * time.Second}, nil
-}
-
-func fetchHTTPSBytes(ctx context.Context, client *http.Client, targetURL string, limit int64) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", "clatch-geoip-refresh")
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d from %s", resp.StatusCode, targetURL)
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("response from %s exceeds %d byte limit", targetURL, limit)
-	}
-	return data, nil
+	raw, sourceLabel, shaHex, err := geoip.Download(ctx, geoip.Source{
+		Preset: req.SourcePreset, URL: req.URL, SHA256: expectedSHA, SHA256URL: req.SHA256URL,
+		ProxyURL: req.ProxyURL, HTTPClient: req.HTTPClient,
+	})
+	return raw, sourceLabel, shaHex, err == nil, err
 }

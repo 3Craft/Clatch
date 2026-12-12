@@ -49,6 +49,23 @@ func TestClassifyErrorAllCodes(t *testing.T) {
 	}
 }
 
+func TestWhitelistRefreshStateFlag(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	opts, err := parseUnifiedWhitelistArgs([]string{"refresh", "--geoip", "geoip.dat", "--expect-geoip-state", digest, "--apply"})
+	if err != nil || opts.expectStateHash != digest || !opts.apply || len(opts.inputs) != 0 {
+		t.Fatalf("unexpected refresh arguments: %+v %v", opts, err)
+	}
+	for _, args := range [][]string{
+		{"refresh", "--expect-geoip-state="},
+		{"refresh", "--expect-geoip-state", strings.Repeat("z", 64)},
+		{"add", "--expect-geoip-state", digest},
+	} {
+		if _, err := parseUnifiedWhitelistArgs(args); err == nil {
+			t.Fatalf("accepted %v", args)
+		}
+	}
+}
+
 func TestHelpAndCompletionContractAlignment(t *testing.T) {
 	// Ensure critical commands, subcommands, and flags remain synchronized in commandCatalog.
 	requiredCmds := []string{
@@ -83,7 +100,7 @@ func TestHelpAndCompletionContractAlignment(t *testing.T) {
 		return false
 	}
 	for cmd, flags := range map[string][]string{
-		"whitelist":  {"--from-mihomo", "--from-proxy", "--proxy-kind", "--resolve", "--dns", "--geoip", "--geoip-code", "--source", "--url", "--sha256", "--sha256-url", "--proxy", "--max-churn", "--force"},
+		"whitelist":  {"--from-mihomo", "--from-proxy", "--proxy-kind", "--resolve", "--dns", "--geoip", "--geoip-code", "--source", "--url", "--sha256", "--expect-geoip-state", "--sha256-url", "--proxy", "--max-churn", "--force"},
 		"install":    {"--trial", "--config", "--profile"},
 		"init":       {"--policy", "--from-mihomo", "--from-proxy", "--proxy-kind", "--tproxy-port", "--resolve", "--anchor", "--tun-cidr", "--expect-empty-aaaa"},
 		"pf":         {"--tun", "--main", "--label", "--force", "--sync-mihomo", "--interface", "--limit"},

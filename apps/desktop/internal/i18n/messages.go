@@ -22,6 +22,7 @@ func (l Locale) Text(en, zh string) string {
 
 func (l Locale) Title() string     { return l.Text("Network protection", "网络保护") }
 func (l Locale) Whitelist() string { return l.Text("Direct whitelist", "直连白名单") }
+func (l Locale) BlockLog() string  { return l.Text("Block log", "拦截日志") }
 func (l Locale) Quit() string      { return l.Text("Quit Clatch", "退出客户端") }
 func (l Locale) Open() string      { return l.Text("Open Clatch", "打开 Clatch") }
 func (l Locale) Manage() string    { return l.Text("Manage whitelist", "管理白名单") }
@@ -62,11 +63,21 @@ func (l Locale) Status(s client.State) string {
 
 func (l Locale) Feedback(s client.State) string {
 	t := l.Text
+	switch s.Busy {
+	case client.UpdateGeoIP:
+		return t("Downloading and verifying GeoIP CN…", "正在下载并校验 GeoIP CN…")
+	case client.ApplyGeoIP:
+		return t("Authorizing and applying GeoIP CN…", "正在请求授权并应用 GeoIP CN…")
+	}
 	if s.Busy != client.Idle {
 		return t("Working…", "正在处理…")
 	}
 	if err := s.Problem; err != nil {
 		switch {
+		case s.GeoIPResult != nil && s.GeoIPResult.Applied:
+			return t("GeoIP CN applied. Could not refresh the whitelist or protection status.", "GeoIP CN 已应用，未能重新读取白名单或防护状态。")
+		case errors.Is(err, client.ErrGeoIPChanged):
+			return t("GeoIP settings changed. Refresh the whitelist before updating.", "GeoIP 设置已变更，请先刷新白名单。")
 		case errors.Is(err, client.ErrInput):
 			return t("Enter one IPv4 address or an aligned CIDR such as 192.0.2.0/24.", "请输入一个 IPv4 地址或对齐的网段，例如 192.0.2.0/24。")
 		case errors.Is(err, client.ErrMinutes):
@@ -90,6 +101,12 @@ func (l Locale) Feedback(s client.State) string {
 		default:
 			return err.Error()
 		}
+	}
+	if result := s.GeoIPResult; result != nil {
+		if !result.Applied {
+			return t("GeoIP CN is up to date.", "GeoIP CN 已是最新。")
+		}
+		return fmt.Sprintf(t("GeoIP CN updated. Added %d networks, removed %d.", "GeoIP CN 已更新，新增 %d 个网段，移除 %d 个。"), result.Added, result.Removed)
 	}
 	if s.Covered != "" {
 		return t("Already allowed by ", "已放行于 ") + s.Covered
@@ -129,6 +146,15 @@ func (l Locale) Confirm(s client.State) Prompt {
 	t := l.Text
 	p := s.Prompt
 	switch p.Action {
+	case client.UpdateGeoIP:
+		source := "V2Fly"
+		if p.GeoIP.Preset == "loyalsoldier" {
+			source = "Loyalsoldier"
+		}
+		return Prompt{t("Update GeoIP CN?", "更新 GeoIP CN？"),
+			fmt.Sprintf(t("Clatch will download GeoIP data from %s and verify its SHA-256 checksum. Applying the update may require administrator authorization. Custom entries will be preserved.",
+				"将从 %s 下载 GeoIP 数据并校验 SHA-256。应用更新时可能需要管理员授权，已有自定义条目会保留。"), source),
+			"", t("Update", "确认更新")}
 	case client.EnableWatch:
 		return Prompt{t("Enable background guard?", "启用后台守护？"),
 			t("After authorization, macOS will start Clatch now and at boot. It checks PF rules and proxy interfaces every 3 seconds and repairs changes, even after you quit the menu app. Pauses are respected.",
