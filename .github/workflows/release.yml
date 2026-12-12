@@ -11,6 +11,7 @@ permissions:
 env:
   GOWORK: "off"
 
+# Both toolchains share the module and build caches. Restore them once per job.
 jobs:
   binaries:
     runs-on: ubuntu-latest
@@ -19,6 +20,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          cache-dependency-path: '**/go.sum'
 
       - name: Build CLI binaries including embedded eBPF
         run: |
@@ -29,7 +31,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: apps/desktop/go.mod
-          cache-dependency-path: apps/desktop/go.sum
+          cache: false
       - run: make -j2 windows-desktop
       - uses: actions/upload-artifact@v7
         with:

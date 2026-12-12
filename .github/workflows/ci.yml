@@ -11,6 +11,7 @@ permissions:
 env:
   GOWORK: "off"
 
+# Both toolchains share the module and build caches. Restore them once per job.
 jobs:
   test-and-build:
     runs-on: ubuntu-latest
@@ -20,6 +21,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          cache-dependency-path: '**/go.sum'
 
       - name: Check Go formatting
         run: make fmt-check
@@ -51,7 +53,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: apps/desktop/go.mod
-          cache-dependency-path: apps/desktop/go.sum
+          cache: false
       - name: Build the MyGo desktop executables with their own toolchain
         run: |
           make -j2 release VERSION=ci COMMIT="${GITHUB_SHA::7}"
@@ -79,6 +81,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          cache-dependency-path: '**/go.sum'
 
       - name: Run Go vet, unit tests, and macOS binary smoke checks
         run: |
@@ -90,7 +93,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: apps/desktop/go.mod
-          cache-dependency-path: apps/desktop/go.sum
+          cache: false
       - name: Verify desktop module, previews, and both Mac architectures
         run: |
           make desktop-verify
@@ -115,6 +118,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          cache-dependency-path: '**/go.sum'
 
       - name: Run native Windows unit tests
         env:
@@ -148,7 +152,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: apps/desktop/go.mod
-          cache-dependency-path: apps/desktop/go.sum
+          cache: false
       - name: Run desktop tests and render Windows previews
         working-directory: apps/desktop
         shell: pwsh
