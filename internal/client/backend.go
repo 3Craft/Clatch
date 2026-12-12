@@ -1,0 +1,76 @@
+// Package client owns desktop interactions independently of windows and widgets.
+// Only the process entry point selects a concrete host adapter.
+package client
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"clatch-gateway/internal/winguard"
+)
+
+var (
+	ErrVerifyPermission = errors.New("administrator access required to verify protection")
+	ErrCancelled        = errors.New("authorization cancelled")
+	ErrSaved            = errors.New("draft saved but protection could not be applied")
+)
+
+type Preferences struct {
+	Language string // system, zh, en
+	Minutes  int
+	Chinese  bool // system preference, independent of the override
+}
+
+type Settings interface {
+	Preferences() Preferences
+	SetLanguage(language string) error
+	SetMinutes(minutes int) error
+}
+
+type Status struct {
+	State, Summary   string
+	Issues, Warnings []string
+	Verify           *Verification
+	CanResume        bool
+	ExpiresAt        string
+}
+
+type Verification struct {
+	PFEnabled        bool
+	TUNDevices       []string
+	ExpectedNetworks int
+}
+
+type Whitelist struct {
+	Networks       []string
+	Applied        bool
+	AlreadyCovered []string
+}
+
+// Mac performs authorized, immediate single-entry changes through the CLI.
+type Mac interface {
+	Settings
+	Status(context.Context) (Status, error)
+	Pause(context.Context, time.Duration) (Status, error)
+	Resume(context.Context) (Status, error)
+	List(context.Context) (Whitelist, error)
+	Add(context.Context, string) (Whitelist, error)
+	Remove(context.Context, string) (Whitelist, error)
+}
+
+// Windows keeps the local settings draft separate from the persistent filters.
+// TimedPause must run until the session is closed, including retries.
+type Windows interface {
+	Settings
+	LoadEntries() (text, source string, err error)
+	PreviewEntries(text string) (winguard.Report, error)
+	SaveEntries(text string) error
+	ConfigPath() (string, error)
+	ApplyEntries(context.Context, string) (winguard.Report, error)
+	VerifyEntries(context.Context, string) (winguard.Report, error)
+	RemoveGuard(context.Context) (winguard.Report, error)
+	IsElevated() bool
+	RestartElevated() error
+	TimedPause(context.Context, string, time.Duration, func(time.Time), func(error)) error
+}

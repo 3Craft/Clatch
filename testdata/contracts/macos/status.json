@@ -1,0 +1,29 @@
+{
+  "state": "healthy",
+  "healthy": true,
+  "mode": "macos",
+  "guard_mode": "pf-single-layer",
+  "config": "/etc/clatch/config.json",
+  "summary": "macOS PF anchor clatch (2 direct CIDRs, tun=[utun2])",
+  "details": {
+    "policy": "/etc/clatch/policy.json",
+    "anchor": "clatch",
+    "pf_token_set": true,
+    "verify": {
+      "passed": true,
+      "mode": "macos",
+      "guard_mode": "pf-single-layer",
+      "config": "/etc/clatch/config.json",
+      "anchor": "clatch",
+      "pf_enabled": true,
+      "main_anchor_attached": true,
+      "anchor_rule_count": 5,
+      "expected_networks": 2,
+      "live_table_networks": 2,
+      "table_matches_policy": true,
+      "detected_tun_devices": ["utun2"],
+      "anchor_tun_devices": ["utun2"],
+      "tun_matches": true
+    }
+  }
+}

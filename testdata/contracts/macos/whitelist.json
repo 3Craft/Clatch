@@ -1,0 +1,10 @@
+{
+  "action": "show",
+  "config": "/etc/clatch/config.json",
+  "policy": "/etc/clatch/policy.json",
+  "applied": false,
+  "unchanged": true,
+  "total_networks": 2,
+  "host_entries": ["192.0.2.12/32"],
+  "networks": ["192.0.2.12/32", "198.51.100.0/24"]
+}

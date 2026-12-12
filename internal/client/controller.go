@@ -1,0 +1,513 @@
+package client
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"clatch-gateway/internal/winguard"
+)
+
+type Action uint8
+
+const (
+	Idle Action = iota
+	Refresh
+	Preview
+	Apply
+	Disable
+	Elevate
+	Pause
+	Resume
+	List
+	Add
+	Delete
+	ConfirmQuit
+)
+
+type Confirmation struct {
+	Action  Action
+	CIDR    string
+	Minutes int
+	Save    bool
+}
+
+type State struct {
+	Preferences
+	Mac, Admin       bool
+	Status           Status
+	Updated          time.Time
+	Busy             Action
+	Prompt           *Confirmation
+	Problem          error
+	Covered, Changed string
+	LastAction       Action
+	MinutesText      string
+
+	// Windows keeps a draft independent of the last saved and verified versions.
+	Draft, Saved, Source string
+	Plan                 *winguard.Report
+	Retrying, Exit       bool
+
+	// A nil list indicates that the user has not authorized a successful read.
+	Networks []string
+}
+
+func (s State) IsChinese() bool { return s.Language == "zh" || s.Language == "system" && s.Chinese }
+func (s State) Edited() bool    { return s.Draft != s.Saved }
+func (s State) Locked() bool    { return s.Busy != Idle || s.Prompt != nil || s.Exit }
+func (s State) CanEdit() bool   { return !s.Locked() && (s.Mac || !s.Status.CanResume) }
+
+func (s State) Can(a Action) bool {
+	if s.Locked() {
+		return false
+	}
+	if a == ConfirmQuit {
+		return !s.Mac && (s.Status.CanResume || s.Edited())
+	}
+	if !s.Mac && s.Status.CanResume {
+		return a == Resume && !s.Retrying
+	}
+	switch a {
+	case Refresh:
+		return true
+	case List:
+		return s.Mac
+	case Add, Delete:
+		return !s.Mac || s.Networks != nil && !s.Status.CanResume
+	case Apply, Preview, Disable:
+		return !s.Mac
+	case Elevate:
+		return !s.Mac && !s.Admin
+	case Pause:
+		if s.Status.CanResume || s.Edited() {
+			return false
+		}
+		return s.Status.State == "healthy" || s.Mac && s.Status.State == "degraded"
+	case Resume:
+		return s.Status.CanResume
+	}
+	return false
+}
+
+// Controller is confined to the desktop event loop. dispatch marshals worker
+// completions back to that loop. A request captures an immutable snapshot;
+// windows may be hidden and reopened without affecting the operation.
+type Controller struct {
+	state       State
+	settings    Settings
+	mac         Mac
+	win         Windows
+	dispatch    func(func())
+	changed     func(State)
+	cancelPause context.CancelFunc
+	generation  uint64
+	closed      bool
+}
+
+func NewMac(h Mac, dispatch func(func())) *Controller {
+	c := newController(h, dispatch)
+	c.mac = h
+	c.state.Mac = true
+	return c
+}
+
+func NewWindows(h Windows, dispatch func(func())) *Controller {
+	c := newController(h, dispatch)
+	c.win = h
+	c.state.Admin = h.IsElevated()
+	text, path, err := h.LoadEntries()
+	c.state.Source = path
+	c.state.Problem = err
+	c.state.Draft = strings.ReplaceAll(text, "\r\n", "\n")
+	c.state.Saved = c.state.Draft
+	return c
+}
+
+func newController(settings Settings, dispatch func(func())) *Controller {
+	pref := settings.Preferences()
+	if !ValidLanguage(pref.Language) {
+		pref.Language = "system"
+	}
+	if !ValidMinutes(pref.Minutes) {
+		pref.Minutes = 15
+	}
+	return &Controller{settings: settings, dispatch: dispatch, state: State{Preferences: pref, MinutesText: strconv.Itoa(pref.Minutes)}}
+}
+
+// Observe registers the owner of the shared UI signal. Snapshots and their
+// slices are read-only. No observer runs on a background goroutine.
+func (c *Controller) Observe(changed func(State)) { c.changed = changed; c.publish() }
+func (c *Controller) State() State                { return c.state }
+func (c *Controller) publish() {
+	if !c.closed && c.changed != nil {
+		c.changed(c.state)
+	}
+}
+func (c *Controller) Close() {
+	c.closed = true
+	if c.cancelPause != nil {
+		c.cancelPause()
+	}
+}
+
+// A successful preference retry may clear its own error, never a failed
+// guard operation or a configuration read error.
+type preferenceError struct{ error }
+
+func (e preferenceError) Unwrap() error { return e.error }
+
+func (s *State) preferenceResult(err error) bool {
+	if err != nil {
+		s.Problem = preferenceError{err}
+		return false
+	}
+	if _, ok := s.Problem.(preferenceError); ok {
+		s.Problem = nil
+	}
+	return true
+}
+
+func (c *Controller) SetLanguage(lang string) {
+	if c.closed || c.state.Locked() || !ValidLanguage(lang) || lang == c.state.Language {
+		return
+	}
+	if c.state.preferenceResult(c.settings.SetLanguage(lang)) {
+		c.state.Language = lang
+	}
+	c.publish()
+}
+
+func (c *Controller) SetMinutes(text string) {
+	if c.closed || !c.state.CanEdit() || text == c.state.MinutesText {
+		return
+	}
+	c.state.MinutesText = text
+	if minutes, err := Minutes(text); err == nil && minutes != c.state.Minutes {
+		if c.state.preferenceResult(c.settings.SetMinutes(minutes)) {
+			c.state.Minutes = minutes
+		}
+	}
+	c.publish()
+}
+
+func (c *Controller) Edit(text string) {
+	s := &c.state
+	if c.closed || s.Mac || !s.CanEdit() || text == s.Draft {
+		return
+	}
+	s.Draft = text
+	s.Plan = nil
+	s.clearFeedback()
+	s.invalidate()
+	c.publish()
+}
+
+func (s *State) clearFeedback()          { s.Problem = nil; s.Covered = ""; s.Changed = ""; s.LastAction = Idle }
+func (s *State) invalidate()             { s.Status = Status{}; s.Updated = time.Time{} }
+func (s *State) setStatus(status Status) { s.Status = status; s.Updated = time.Now() }
+
+// Request never performs a privileged mutation on the initial click. The UI
+// renders Prompt and passes the exact pointer back after explicit confirmation.
+func (c *Controller) Request(a Action, value string) {
+	s := &c.state
+	if c.closed || !s.Can(a) {
+		return
+	}
+	if a != ConfirmQuit {
+		s.clearFeedback()
+	}
+	p := &Confirmation{Action: a}
+	switch a {
+	case Preview, Apply:
+		report, err := c.win.PreviewEntries(s.Draft)
+		if err != nil {
+			s.Plan = nil
+			s.Problem = err
+			c.publish()
+			return
+		}
+		s.Plan = &report
+		if a == Preview {
+			c.publish()
+			return
+		}
+	case Add, Delete:
+		cidr, err := CanonicalIPv4(value)
+		if err != nil {
+			s.Problem = err
+			c.publish()
+			return
+		}
+		p.CIDR = cidr
+		if s.Mac && a == Delete {
+			if !slices.Contains(s.Networks, cidr) {
+				s.Problem = ErrNotFound
+				c.publish()
+				return
+			}
+			if len(s.Networks) <= 1 {
+				s.Problem = ErrLastEntry
+				c.publish()
+				return
+			}
+		}
+		if !s.Mac {
+			next, cover, err := editDraft(s.Draft, cidr, a == Delete)
+			if err == nil && cover == "" {
+				_, err = c.win.PreviewEntries(next)
+			}
+			if err != nil || cover != "" {
+				s.Problem = err
+				s.Covered = cover
+				c.publish()
+				return
+			}
+			if a == Add {
+				c.Edit(next)
+				return
+			}
+		}
+	case Pause:
+		minutes, err := Minutes(s.MinutesText)
+		if err != nil {
+			s.Problem = err
+			c.publish()
+			return
+		}
+		p.Minutes = minutes
+	case Resume, Refresh, List:
+		c.execute(*p)
+		return
+	}
+	if !s.Mac && !s.Admin && (a == Apply || a == Disable || a == Pause || a == Elevate) {
+		p.Action = Elevate
+		p.Save = a == Apply || a == Elevate && s.Edited()
+	}
+	s.Prompt = p
+	c.publish()
+}
+
+func (c *Controller) Cancel() {
+	if c.state.Prompt != nil {
+		c.state.Prompt = nil
+		c.publish()
+	}
+}
+
+func (c *Controller) Confirm(p *Confirmation) {
+	if c.closed || p == nil || c.state.Prompt != p {
+		return
+	}
+	c.state.Prompt = nil
+	if !c.state.Can(p.Action) {
+		c.publish()
+		return
+	}
+	if p.Action == ConfirmQuit {
+		c.state.Exit = true
+		c.publish()
+		return
+	}
+	if !c.state.Mac && p.Action == Delete {
+		next, _, err := editDraft(c.state.Draft, p.CIDR, true)
+		if err != nil {
+			c.state.Problem = err
+			c.publish()
+			return
+		}
+		c.Edit(next)
+		return
+	}
+	c.execute(*p)
+}
+
+type response struct {
+	status Status
+	list   Whitelist
+	report winguard.Report
+	saved  bool
+	path   string
+	err    error
+}
+
+func (c *Controller) execute(p Confirmation) {
+	s := &c.state
+	s.Busy = p.Action
+	c.publish()
+	if c.win != nil && p.Action == Resume {
+		c.cancelPause()
+		return
+	}
+	c.generation++
+	id, draft := c.generation, s.Draft
+	if c.win != nil && p.Action == Pause {
+		c.startSession(id, draft, p.Minutes)
+		return
+	}
+	go func() {
+		var r response
+		if c.mac != nil {
+			r = c.macRequest(p)
+		} else {
+			r = c.winRequest(p, draft)
+		}
+		c.post(id, func() {
+			c.state.Busy = Idle
+			if c.mac != nil {
+				c.finishMac(p, r)
+			} else {
+				c.finishWindows(p, r)
+			}
+			c.publish()
+		})
+	}()
+}
+
+func (c *Controller) post(id uint64, fn func()) {
+	c.dispatch(func() {
+		if !c.closed && id == c.generation {
+			fn()
+		}
+	})
+}
+
+func (c *Controller) macRequest(p Confirmation) (r response) {
+	ctx := context.Background()
+	switch p.Action {
+	case Refresh:
+		r.status, r.err = c.mac.Status(ctx)
+	case Pause:
+		r.status, r.err = c.mac.Pause(ctx, time.Duration(p.Minutes)*time.Minute)
+	case Resume:
+		r.status, r.err = c.mac.Resume(ctx)
+	case List:
+		r.list, r.err = c.mac.List(ctx)
+	case Add:
+		r.list, r.err = c.mac.Add(ctx, p.CIDR)
+	case Delete:
+		r.list, r.err = c.mac.Remove(ctx, p.CIDR)
+	}
+	return r
+}
+
+func (c *Controller) finishMac(p Confirmation, r response) {
+	s := &c.state
+	s.Problem = r.err
+	if r.err != nil {
+		if p.Action != List && !(s.Status.CanResume && errors.Is(r.err, ErrCancelled)) {
+			s.invalidate()
+		}
+		if p.Action == List || p.Action == Add || p.Action == Delete {
+			s.Networks = nil
+		}
+		return
+	}
+	switch p.Action {
+	case List, Add, Delete:
+		s.Networks = r.list.Networks
+		if r.list.Applied {
+			s.invalidate()
+			s.LastAction = p.Action
+			s.Changed = p.CIDR
+		}
+		if len(r.list.AlreadyCovered) > 0 {
+			s.Covered = r.list.AlreadyCovered[0]
+		}
+	default:
+		s.setStatus(r.status)
+	}
+}
+
+func (c *Controller) winRequest(p Confirmation, draft string) (r response) {
+	ctx := context.Background()
+	switch p.Action {
+	case Elevate:
+		if p.Save {
+			if r.err = c.win.SaveEntries(draft); r.err != nil {
+				return r
+			}
+			r.saved = true
+		}
+		r.err = c.win.RestartElevated()
+	case Refresh:
+		r.report, r.err = c.win.VerifyEntries(ctx, draft)
+	case Apply:
+		r.report, r.err = c.win.ApplyEntries(ctx, draft)
+		r.saved = r.err == nil || errors.Is(r.err, ErrSaved)
+	case Disable:
+		r.report, r.err = c.win.RemoveGuard(ctx)
+	}
+	if r.saved {
+		r.path, _ = c.win.ConfigPath()
+	}
+	return r
+}
+
+func (c *Controller) finishWindows(p Confirmation, r response) {
+	s := &c.state
+	if r.saved {
+		s.Saved = s.Draft
+		s.Source = r.path
+	}
+	s.Problem = r.err
+	if p.Action == Elevate {
+		s.Exit = r.err == nil
+		return
+	}
+	s.Plan = nil
+	if r.err != nil {
+		s.invalidate()
+		return
+	}
+	if p.Action == Disable || !r.report.Active {
+		s.setStatus(Status{State: "inactive"})
+	} else {
+		s.setStatus(Status{State: "healthy"})
+		s.Plan = &r.report
+	}
+}
+
+// One dynamic WFP session belongs to the process. The callback for a failing
+// close reports a retry, not completion. Only the final return permits a read.
+func (c *Controller) startSession(id uint64, draft string, minutes int) {
+	ctx, cancel := context.WithCancel(context.Background())
+	c.cancelPause = cancel
+	go func() {
+		defer cancel()
+		err := c.win.TimedPause(ctx, draft, time.Duration(minutes)*time.Minute, func(end time.Time) {
+			c.post(id, func() {
+				c.state.Busy = Idle
+				c.state.Plan = nil
+				c.state.setStatus(Status{State: "paused", CanResume: true, ExpiresAt: end.Format(time.RFC3339)})
+				c.publish()
+			})
+		}, func(err error) {
+			c.post(id, func() {
+				c.state.Busy = Idle
+				c.state.Retrying = true
+				c.state.Problem = err
+				c.publish()
+			})
+		})
+		c.post(id, func() {
+			c.cancelPause = nil
+			s := &c.state
+			s.Busy = Idle
+			// The timer can expire while a quit dialog is open. Its
+			// confirmation no longer describes the current session.
+			s.Prompt = nil
+			s.Retrying = false
+			s.invalidate()
+			if err != nil {
+				s.Problem = err
+				c.publish()
+				return
+			}
+			c.Request(Refresh, "")
+		})
+	}()
+}
