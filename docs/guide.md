@@ -4,16 +4,17 @@
 
 **Install**  [Requirements](#requirements) · [Linux gateway](#linux) · [OpenWrt router](#openwrt) · [macOS host](#macos) · [Windows host](#windows)
 
+**Desktop**  [Mac menu bar](#macos-menu) · [Windows app](#windows-desktop) · [Upgrade and rollback](#desktop-rollback) · [Desktop development](../apps/desktop/README.md)
+
 **Operate**  [Status and diagnostics](#operations) · [Health checks](#health) · [Direct whitelist](#whitelist) · [Upgrade and uninstall](#upgrade)
 
 **Reference**  [CLI](#cli) · [Build from source](#build) · [Verification](#verification)
 
-Fail-closed egress protection for Linux proxy gateways (systemd & OpenWrt) and
-macOS hosts. On Linux, `nftables` and a pinned TCX eBPF egress program enforce
+Clatch protects Linux proxy gateways (systemd and OpenWrt), Macs and Windows PCs. On Linux, `nftables` and a pinned TCX eBPF egress program enforce
 approved direct destinations independently so the kernel keeps protection
 attached across process exits and `nftables` reloads. On macOS, a dedicated PF
 anchor (`com.clatch.guard`) enforces fail-closed IPv4 egress with automatic
-`utun` tracking and rollback timers.
+`utun` tracking and rollback timers. On Windows, persistent Windows Filtering Platform (WFP) filters restrict direct connections across all interfaces.
 
 ```
 LAN clients ─▶ Proxy (TPROXY / TUN) ─▶ nftables guard ─▶ TCX eBPF egress ─▶ WAN
@@ -23,8 +24,7 @@ LAN clients ─▶ Proxy (TPROXY / TUN) ─▶ nftables guard ─▶ TCX eBPF eg
 ```
 
 Clatch uses Go for configuration, kernel state, and operations, and C for the
-eBPF packet classifier. Project source is licensed under GPL-2.0-only;
-dependencies retain their upstream licenses.
+eBPF packet classifier. The optional macOS and Windows apps share a MyGo interface. Project source is licensed under GPL-2.0-only. Dependencies retain their upstream licenses.
 
 <a id="requirements"></a>
 
@@ -49,9 +49,10 @@ dependencies retain their upstream licenses.
   validator/renderer for Linux and OpenWrt configs (`config check`, `nft render`,
   `explain`, `schema`, `doctor`). Linux-only TCX/nftables commands display a clear
   platform hint.
+- **Windows x64 or ARM64** needs a local HTTP or SOCKS proxy and administrator access to change WFP filters. You can preview a policy without elevation.
 - **IPv4-only egress**: public IPv6 egress is intentionally disabled.
 
-Run `clatch doctor` on any target host to verify all prerequisites in one pass.
+Run `clatch doctor` on Linux, OpenWrt or macOS to check prerequisites. For Windows, see [preview and verify](#windows-cli).
 
 <a id="linux"></a>
 
@@ -117,7 +118,7 @@ clatch uninstall --keep-config --yes
 
 ## Inspect, Diagnose, and Operate
 
-All operational commands default to `/etc/clatch/config.json` (override with
+On Linux, OpenWrt and macOS, these commands default to `/etc/clatch/config.json` (override with
 `--config`), print human-readable output by default, and emit structured JSON
 with `--json` or `CLATCH_FORMAT=json`.
 
@@ -211,7 +212,7 @@ clatch policy commit /etc/clatch/config.json /root/policy-tx
     command catalog, flags, defaults, mutating/root/platform metadata, and exit codes.
   - `clatch schema --list` and `clatch schema <NAME>` print Draft 2020-12 JSON
     Schemas for `install-profile`, `config`, `policy-source`, `health`,
-    `openwrt` (alias `routed`), and `macos`.
+    `openwrt` (alias `routed`), `macos`, and `windows`.
   - `clatch completion bash|zsh|fish` generates dynamic shell completion bridges.
 - **Cross-platform support (Linux & macOS)**:
   - Run `config check`, `nft render`, `pf render/launchd`, `explain` (offline on
@@ -229,7 +230,7 @@ clatch policy commit /etc/clatch/config.json /root/policy-tx
   operation failed (or unsupported platform), `2` invalid arguments or unknown
   command.
 
-Run `clatch help --json` and `clatch schema --list --json` for machine-readable CLI and config contracts.
+Use [`clatch windows`](#windows-cli) for the Windows host guard. Run `clatch help --json` and `clatch schema --list --json` for machine-readable CLI and config contracts.
 
 <a id="openwrt"></a>
 
@@ -265,7 +266,7 @@ policy.
    `proto=clatch_static` or `proto=clatch_dhcp` and its exact UCI `device`.
    Disable separate WAN IPv6 interfaces and flow offloading before bringing up
    guarded uplinks.
-4. Inspect, verify, and manage the direct whitelist using the same top-level commands as Linux gateways (all platforms share `/etc/clatch/config.json`):
+4. Inspect, verify, and manage the direct whitelist using the same top-level commands as Linux gateways (both default to `/etc/clatch/config.json`):
    ```sh
    clatch status
    clatch guard verify
@@ -332,25 +333,26 @@ clears the floating state table entries and can interrupt existing connections.
 
 ### Use the menu bar client
 
-On macOS 13 or later, run `make macos-menu` with Swift 6 Command Line Tools
-to build the optional menu bar client at `dist/ClatchMenu.app`. Open the app
-and click its shield to refresh the PF status, view the detected TUN interfaces
-and direct network count, pause enforcement for a configurable number of minutes, or resume it early.
-The duration defaults to 15 minutes and remembers the last valid value.
-Actions request macOS administrator authorization and use the existing CLI at
-`/usr/local/bin/clatch`. The CLI and its parent directories must be root-owned
-without symlinks, group/other write permissions or extended ACLs.
-Use the language picker in the menu panel to follow the system language or switch
-between English and Simplified Chinese. The app remembers the selection.
+Install and verify the [Mac host guard](#macos) first. The menu bar app requires macOS 13 or later and a compatible CLI at `/usr/local/bin/clatch`. It checks for `cli_schema_version` 1 in `version --json`. The executable, `/usr/local` and `/usr/local/bin` must be root-owned, free of symlinks and extended ACLs, and unwritable by group and others.
 
-Choose **Manage whitelist…** to search direct networks and add an IPv4 address or
-canonical CIDR. Select an exact entry to remove it. The confirmation names the
-entry and warns about losing access to a proxy endpoint. Edits use the CLI's
-existing policy lock, live reload and rollback behavior.
+On macOS, build the app with Go 1.27.3 or newer and the Apple Command Line Tools. Run these commands at the repository root.
 
-Refresh manually for a new snapshot. Quitting the client leaves the guard running.
+```sh
+make macos-menu
+open dist/ClatchMenu.app
+```
 
-![Clatch Menu displaying sample guard status](../macos/ClatchMenu/preview.png)
+If a [release](https://github.com/3Craft/Clatch/releases) includes a desktop ZIP for your Mac, select `clatch-desktop-darwin-arm64` for Apple silicon or `clatch-desktop-darwin-amd64` for Intel. Compare `shasum -a 256` on that ZIP with the matching line in `SHA256SUMS` before extracting it. Archives ending in `-adhoc.zip` lack a Developer ID signature and Apple notarization. For a trusted local build, use the source instructions above. See [signing and packaging](../apps/desktop/README.md).
+
+1. Open the menu and choose **Refresh**. Administrator authorization is required for CLI operations, including reads. The panel shows the latest check of PF, proxy interfaces and direct network count. Refresh again after an external change or a timeout.
+2. Choose **Manage whitelist…**, authorize the read, and search for an entry. Add one IPv4 address or an aligned CIDR, or select an exact entry to remove. **Changes take effect immediately** after confirmation and authorization. Keep at least one entry. Removing a proxy endpoint may break connectivity. A message will identify an existing network that already covers the address. Refresh the panel after a change.
+3. To allow direct connections temporarily, enter a positive number of minutes and confirm **Pause protection**. The default is 15 minutes. Quitting leaves both the guard and any pause schedule in place. Refresh after expiry to verify recovery. Choose **Resume now** before editing a paused policy. If recovery fails, run `sudo /usr/local/bin/clatch resume` and check `sudo /usr/local/bin/clatch status`.
+
+The app remembers the last valid duration and language choice (system, English or Simplified Chinese).
+
+| Protection panel | Direct whitelist |
+| :---: | :---: |
+| [<img src="./assets/desktop/menu-en.png" width="260" alt="Sample Mac guard status">](./assets/desktop/menu-en.png) | [<img src="./assets/desktop/whitelist-en.png" width="360" alt="Mac whitelist with example IPv4 entries">](./assets/desktop/whitelist-en.png) |
 
 <a id="windows"></a>
 
@@ -362,24 +364,24 @@ Use this mode when applications connect to an HTTP or SOCKS proxy on the same PC
 
 ### Windows desktop app
 
-Double-click `clatch-desktop-windows-amd64.exe` on an Intel or AMD PC, or `clatch-desktop-windows-arm64.exe` on a Windows on Arm PC. The standalone app uses the Windows display language (Chinese or English). If your release predates the desktop app, build it with Go 1.26 or newer from the repository root:
+Choose `clatch-desktop-windows-amd64.exe` for Intel/AMD or `clatch-desktop-windows-arm64.exe` for Windows on Arm. Compare the file's `Get-FileHash -Algorithm SHA256` result with the same [release](https://github.com/3Craft/Clatch/releases)'s `SHA256SUMS` before opening it. The desktop app runs independently of the CLI. You can also [build it from source](#build).
 
-```powershell
-go build -ldflags="-H=windowsgui" -o ClatchDesktop.exe ./cmd/clatch-desktop
-.\ClatchDesktop.exe
-```
+![Windows sample whitelist and rule details](./assets/desktop/windows-en.png)
 
-1. With protection off, check that your browser can reach a site through the local HTTP or SOCKS proxy. In a TUN-only setup, Clatch can block the site's address or fake IP before the proxy sees it.
-2. Enter the **remote proxy server’s IPv4 address** in the whitelist, one address or CIDR per line. Loopback is already included. If you use local services directly, add their IPv4 addresses too. The app reads `%LOCALAPPDATA%\Clatch\windows.json` first. To reuse a CLI configuration on first launch, place `windows.json` beside the desktop executable.
-3. On the local PC, choose **Preview**, check the list, then choose **Enable**. If Windows asks for administrator access, approve the prompt and choose **Enable** again in the new window. Choose **Refresh status** to compare the installed rules with the list, then open a site through your proxy to test the connection.
+> [!WARNING]
+> Apply from the local PC. Windows has no trial rollback timer. A missing exception can cut off remote access immediately. An empty list permits loopback only.
 
-Closing or minimizing the window hides it in the taskbar notification area. Click the Clatch icon near the clock to reopen the window. If the icon is hidden, click the up arrow (`^`) first. To quit the app, right-click the Clatch icon and choose **Exit**.
+1. Confirm that your browser can use the local HTTP or SOCKS proxy. In a TUN-only setup, Clatch may block the destination or Fake-IP before the proxy sees it.
+2. Enter the **remote proxy server's IPv4 address**, then any direct DNS, DHCP or LAN services you need, one IPv4 address or aligned CIDR per line. The app reads `%LOCALAPPDATA%\Clatch\windows.json`. It imports an adjacent `windows.json` only when the saved file is absent. A broken saved file is reported.
+3. Use **Find**, **Add** or **Delete…** to edit the draft. Deletion requires an exact entry and confirmation. Choose **Preview rules** to inspect the resulting policy offline. Edits invalidate the previous verification.
+4. Choose **Enable protection…** and review the exceptions. If Windows asks for elevation, the app saves the draft before reopening. Check the list again in the administrator window, choose **Enable protection…** and confirm. The new window receives no automatic request to change protection.
+5. Choose **Refresh** to compare the installed rules with your list. If necessary, use **Administrator…**. **Unverified** means the app could not establish the current state. A draft can be saved even if applying the filters fails. Resolve any error, verify again and test a proxied connection.
 
-Use the tray menu or the window to pause a verified policy for a positive number of minutes (15 by default). Closing the window keeps the timer in the tray. Choose **Resume now** to end the pause early. Exiting the client releases the temporary WFP session, so the original protection resumes even if the client stops unexpectedly. Other firewall providers continue to apply their own rules.
+When the tray icon is available, closing or minimizing hides the window. Click the icon near the clock to reopen it or right-click for **Manage whitelist**, **Pause protection** and **Quit Clatch**. If the whitelist has unsaved edits or a pause is in progress, Clatch asks for confirmation before quitting. The app remembers your language and pause duration (15 minutes by default).
 
-**Language / 语言** selects the system default, Simplified Chinese, or English. The client remembers the language and pause duration for the current Windows user. The address field finds text in the whitelist, adds an IPv4 address or canonical CIDR, or deletes an exact entry after confirmation. Choose **Enable protection** to apply the updated draft.
+Pause is available for a verified policy with no unsaved edits. Confirming a pause temporarily permits direct connections, subject to other firewall rules. Hiding the window keeps the timer running. **Resume now**, expiry or exiting the process ends the temporary WFP session. If recovery is retrying, check the final status before relying on protection.
 
-**If a connection stops working**, reopen the window and choose **Remove protection**. Installed rules stay active after you exit the app or restart Windows. You can also remove them from an elevated PowerShell with the CLI command below.
+Installed filters persist when the client exits and across Windows restarts. If a change breaks connectivity, **Remove protection…** removes Clatch's filters after confirmation and allows direct connections subject to other firewall rules. This also works with a damaged configuration. The [Windows CLI](#windows-cli) offers the same recovery action.
 
 <a id="windows-cli"></a>
 
@@ -401,43 +403,60 @@ Copy the [example configuration](../deploy/windows/windows.example.json) to `win
 
 `verify` compares installed WFP filters with your configuration. Test a proxied connection and a direct destination separately. The filters persist after the CLI exits and load when the Base Filtering Engine starts. Edit the file and apply again to replace the policy transactionally. To restore the previous host filtering, run `.\clatch.exe windows remove --yes` in an elevated console. Removal works even if the configuration file has been lost.
 
+<a id="desktop-rollback"></a>
+
+## Upgrade or roll back the desktop app
+
+Keep one writer at a time. Finish or cancel pending operations, resume any paused policy and quit the running client before opening another version. Avoid concurrent CLI writes. Back up the current configuration and policy. On Windows include `%LOCALAPPDATA%\Clatch\windows.json` if present. Keep the Mac CLI and installed protection in place.
+
+For an upgrade, replace the entire app bundle or executable with the verified build for your architecture. The new clients reuse the existing preferences and Windows configuration. Refresh and check the loaded policy before making any changes. `clatch upgrade` handles the CLI separately.
+
+To return to the previous user interface, use [v0.5.0](https://github.com/3Craft/Clatch/releases/tag/v0.5.0).
+
+- **Windows** — Download that release's `clatch-desktop-windows-amd64.exe` or `clatch-desktop-windows-arm64.exe`, verify it against that release's `SHA256SUMS` and open it under the same Windows account.
+- **macOS** — Build the Swift app from the tag with Go and Swift 6 Command Line Tools. The Mac ZIP attached to v0.5.0 is absent from that release's checksum file. In a checkout with the tag available, extract a separate source tree and build there.
+
+```sh
+legacy="$(mktemp -d)"
+git archive v0.5.0 | tar -x -C "$legacy"
+make -C "$legacy" macos-menu
+open "$legacy/dist/ClatchMenu.app"
+```
+
+Refresh in the older app and verify connectivity. Switching clients does not restore earlier policy contents or require removing the guard.
+
 <a id="build"></a>
 
-## Build from Source
+## Build from source
 
-Go 1.26 or newer builds both static Linux release binaries (`CGO_ENABLED=0`,
-embedded eBPF object) and native macOS binaries (`make` / `make build`).
-Rebuilding the eBPF object natively requires Clang with a BPF target, Linux UAPI
-headers, and `libbpf` headers; on macOS or any host without that toolchain,
-`make` automatically builds the eBPF object inside the included Debian container
-(`BPF_MODE=auto`, or pass `BPF_MODE=container` / `BPF_MODE=native` explicitly).
+The root module requires Go 1.26 or newer. Linux and OpenWrt binaries embed the eBPF object. Native compilation uses Clang with a BPF target, Linux UAPI headers and `libbpf` headers. By default `make` uses native tools on Linux and the included Debian container elsewhere. Select `BPF_MODE=container` to use Docker explicitly.
 
 ```sh
-make                      # Native binary for the current host (dist/clatch-<os>-<arch>)
-make -j4 linux            # All Linux & OpenWrt binaries (amd64, arm64, armv7, riscv64) with embedded eBPF
-make darwin               # Both macOS release binaries (arm64, amd64)
-make windows              # Windows CLI and desktop app (amd64, arm64)
-make -j4 release          # Linux/OpenWrt, macOS and Windows release binaries + dist/SHA256SUMS
-make verify               # Full local verification gate (matches CI)
-make help                 # List all targets and configurable variables
+make                      # CLI for the current host in dist/
+make -j4 linux            # Linux and OpenWrt CLI, amd64, arm64, armv7, riscv64
+make darwin               # Both macOS CLI binaries
+make -j4 release-cli      # Eight CLI binaries including both Windows architectures
+make help                 # All targets and configurable variables
 ```
 
-For reproducible release builds from any host (always compiling the eBPF object
-in the included Debian container):
+The [MyGo desktop module](../apps/desktop/README.md) requires Go 1.27.3 or newer. Run Make targets at the repository root in a Unix shell. Mac packaging requires macOS and Apple Command Line Tools.
 
 ```sh
-make -j4 release BPF_MODE=container VERSION=v0.2.0
+make windows-desktop      # Windows app for amd64 and arm64
+make windows              # Windows CLI and desktop app
+make macos-menu           # dist/ClatchMenu.app for this Mac
+make macos-packages       # Two Mac desktop ZIPs, ad hoc by default
+make -j4 release          # Eight CLI binaries, two Windows apps and intermediate SHA256SUMS
 ```
 
-Release artifacts are written to `dist/clatch-linux-amd64`,
-`dist/clatch-linux-arm64`, `dist/clatch-linux-armv7`, `dist/clatch-linux-riscv64`,
-`dist/clatch-darwin-arm64`, `dist/clatch-darwin-amd64`, `dist/clatch-windows-amd64.exe`, `dist/clatch-windows-arm64.exe`, `dist/clatch-desktop-windows-amd64.exe`, `dist/clatch-desktop-windows-arm64.exe`, and `dist/SHA256SUMS`.
+See [release packaging](../apps/desktop/README.md) for signing requirements and the final checksum manifest covering all 12 assets.
 
 <a id="verification"></a>
 
-## Verification and Low-Level Tools
+## Verification and low-level tools
 
-- Run `make verify` for the full offline verification gate (cross-platform `go vet`, race tests, cross-builds, shell checks, and CLI JSON smoke checks).
+- `make verify` checks the root module, including formatting, cross-platform vet and builds, race tests, shell syntax and CLI JSON contracts.
+- `make desktop-verify` checks the desktop module, including tests and cross-builds for macOS and Windows on amd64 and arm64. `make verify-all` runs both sets of checks. `make desktop-preview` renders sample views under `dist/previews`. These checks cannot confirm actual kernel enforcement.
 - Low-level subcommands (`bpf`, `nft render`, `pf`, `tproxy`,
   `managed-tun`) remain available for advanced diagnostics and custom wiring.
   In `clatch bpf`, passing `-` as the object path selects the embedded eBPF

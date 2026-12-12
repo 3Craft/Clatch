@@ -7,7 +7,12 @@ CC ?= cc
 DOCKER ?= docker
 PYTHON ?= python3
 
+# The desktop and gateway must build independently, even inside a go.work.
+export GOWORK := off
 DIST_DIR ?= dist
+DESKTOP_DIR := apps/desktop
+CLATCH_PREVIEW_DIR ?= $(DIST_DIR)/previews
+MACOS_ZIP_SUFFIX ?= -adhoc
 VERSION ?= $(shell git describe --tags --exact-match 2>/dev/null || echo dev)
 COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || true)
 BUILD_TIME ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -31,7 +36,9 @@ LINUX_BINARIES := $(addprefix $(DIST_DIR)/clatch-linux-,$(LINUX_ARCHES))
 DARWIN_BINARIES := $(addprefix $(DIST_DIR)/clatch-darwin-,$(DARWIN_ARCHES))
 WINDOWS_BINARIES := $(patsubst %,$(DIST_DIR)/clatch-windows-%.exe,$(WINDOWS_ARCHES))
 WINDOWS_DESKTOP_BINARIES := $(patsubst %,$(DIST_DIR)/clatch-desktop-windows-%.exe,$(WINDOWS_ARCHES))
-RELEASE_BINARIES := $(LINUX_BINARIES) $(DARWIN_BINARIES) $(WINDOWS_BINARIES) $(WINDOWS_DESKTOP_BINARIES)
+MACOS_DESKTOP_ZIPS := $(patsubst %,$(DIST_DIR)/clatch-desktop-darwin-%$(MACOS_ZIP_SUFFIX).zip,$(DARWIN_ARCHES))
+CLI_BINARIES := $(LINUX_BINARIES) $(DARWIN_BINARIES) $(WINDOWS_BINARIES)
+RELEASE_BINARIES := $(CLI_BINARIES) $(WINDOWS_DESKTOP_BINARIES)
 CHECKSUMS_FILE := $(DIST_DIR)/SHA256SUMS
 
 GO_SRC_DIRS := cmd internal
@@ -44,6 +51,8 @@ VET_TARGETS := $(LINUX_GO_TARGETS) $(CROSS_NONLINUX_TARGETS)
 
 LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.buildTime=$(BUILD_TIME)
 GO_BUILD_FLAGS := -trimpath -ldflags='$(LDFLAGS)'
+DESKTOP_BUILD_FLAGS := -trimpath -tags=mygo_noinspector,mygo_nodownload
+DESKTOP_LDFLAGS := -s -w -X github.com/egoist/mygo.production=1
 TEST_FLAGS ?= -race
 SMOKE_BIN ?=
 SMOKE_EXPECT_BPF ?= 0
@@ -63,7 +72,7 @@ define build_bpf_container
 		sh -ec 'clang $(BPF_CFLAGS) -I/usr/include/$$(cc -dumpmachine) -c bpf/guard.bpf.c -o $(BPF_OBJECT)'
 endef
 
-.PHONY: help build linux darwin windows windows-desktop bpf bpf-container release checksums verify-checksums clean \
+.PHONY: help build linux darwin windows windows-desktop bpf bpf-container release release-cli checksums verify-checksums finalize-release clean \
 	fmt fmt-check vet vet-all vet-bpf test test-bpf bench check-cross check-sh smoke verify verify-quick \
 	all macos macos-all release-binaries
 
@@ -77,18 +86,21 @@ darwin: $(DARWIN_BINARIES) ## Build all macOS binaries (arm64, amd64)
 
 windows: $(WINDOWS_BINARIES) $(WINDOWS_DESKTOP_BINARIES) ## Build Windows CLI and desktop executables (amd64, arm64)
 
-windows-desktop: $(WINDOWS_DESKTOP_BINARIES) ## Build standalone Windows desktop executables (amd64, arm64)
+windows-desktop: ## Package Windows executables with icons and manifests (amd64, arm64)
+	@GO="$(GO)" bash $(DESKTOP_DIR)/packaging/windows/package.sh "$(abspath $(DIST_DIR))" "$(VERSION)"
 
 bpf: $(BPF_OBJECT) ## Build eBPF object (BPF_MODE=auto|native|container)
 
 bpf-container: ## Force-rebuild eBPF object inside the Debian container
 	$(build_bpf_container)
 
-release: $(RELEASE_BINARIES) $(CHECKSUMS_FILE) ## Build all release binaries and SHA256SUMS
+release-cli: $(CLI_BINARIES) ## Build the eight CLI binaries without the desktop toolchain
+
+release: $(RELEASE_BINARIES) $(CHECKSUMS_FILE) ## Build CLI and Windows desktop executables with SHA256SUMS
 
 checksums: $(CHECKSUMS_FILE) ## Generate dist/SHA256SUMS for release binaries
 
-verify-checksums: $(CHECKSUMS_FILE) ## Verify dist/SHA256SUMS
+verify-checksums: ## Verify the current SHA256SUMS without regenerating it
 	@printf '==> verify checksums\n'
 	@if command -v sha256sum >/dev/null 2>&1; then \
 		(cd $(DIST_DIR) && sha256sum -c $(notdir $(CHECKSUMS_FILE))); \
@@ -124,10 +136,6 @@ $(DIST_DIR)/clatch-darwin-%: $(BUILD_SOURCES)
 $(DIST_DIR)/clatch-windows-%.exe: $(BUILD_SOURCES)
 	$(call build_go,$@,GOOS=windows GOARCH=$*,)
 
-$(DIST_DIR)/clatch-desktop-windows-%.exe: $(BUILD_SOURCES) cmd/clatch-desktop/clatch-mark.png
-	@mkdir -p $(dir $@)
-	CGO_ENABLED=0 GOOS=windows GOARCH=$* $(GO) build -trimpath -ldflags='-s -w -H=windowsgui' -o $@ ./cmd/clatch-desktop
-
 $(DIST_DIR)/clatch-linux-armv7: $(BPF_OBJECT) $(BUILD_SOURCES)
 	$(call build_go,$@,GOOS=linux GOARCH=arm GOARM=7,-tags embedded_bpf)
 
@@ -139,12 +147,24 @@ $(HOST_BINARY): $(BUILD_SOURCES)
 	$(call build_go,$@,GOOS=$(HOST_OS) GOARCH=$(HOST_ARCH),)
 endif
 
-$(CHECKSUMS_FILE): $(RELEASE_BINARIES)
-	@if command -v sha256sum >/dev/null 2>&1; then \
-		(cd $(DIST_DIR) && sha256sum $(notdir $(RELEASE_BINARIES)) > $(notdir $(CHECKSUMS_FILE))); \
+# Hash only explicitly selected assets. The publication job receives completed
+# binaries and signed packages from other runners and must never rebuild them.
+define write_checksums
+	@set -e; cd "$(DIST_DIR)"; \
+	tmp="$$(mktemp .SHA256SUMS.XXXXXX)"; trap 'rm -f "$$tmp"' EXIT; \
+	if command -v sha256sum >/dev/null 2>&1; then \
+		sha256sum $(notdir $(1)) > "$$tmp"; \
 	else \
-		(cd $(DIST_DIR) && shasum -a 256 $(notdir $(RELEASE_BINARIES)) > $(notdir $(CHECKSUMS_FILE))); \
-	fi
+		shasum -a 256 $(notdir $(1)) > "$$tmp"; \
+	fi; \
+	chmod 0644 "$$tmp"; mv "$$tmp" SHA256SUMS
+endef
+
+$(CHECKSUMS_FILE): $(RELEASE_BINARIES)
+	$(call write_checksums,$(RELEASE_BINARIES))
+
+finalize-release: ## Hash prebuilt CLI, Windows and macOS packages without rebuilding
+	$(call write_checksums,$(RELEASE_BINARIES) $(MACOS_DESKTOP_ZIPS))
 
 ##@ Verification & Quality
 
@@ -211,9 +231,6 @@ check-cross: ## Cross-compile check across Linux, macOS, FreeBSD, and Windows
 		arch="$${target#*/}"; \
 		printf '    build GOOS=%s GOARCH=%s\n' "$$os" "$$arch"; \
 		CGO_ENABLED=0 GOOS="$$os" GOARCH="$$arch" $(GO) build -o /dev/null ./cmd/clatch; \
-		if [ "$$os" = windows ]; then \
-			CGO_ENABLED=0 GOOS=windows GOARCH="$$arch" $(GO) build -ldflags='-H=windowsgui' -o /dev/null ./cmd/clatch-desktop; \
-		fi; \
 	done; \
 	if [ -f "$(BPF_OBJECT)" ]; then \
 		printf '    found %s -> checking Linux targets with -tags embedded_bpf\n' "$(BPF_OBJECT)"; \
@@ -290,8 +307,10 @@ smoke: ## Validate CLI JSON contracts (version, help, schema)
 		printf '    warn: neither %s nor jq found; skipped JSON parse check\n' "$(PYTHON)"; \
 	fi
 
-verify: fmt-check vet-all test check-cross check-sh smoke ## Run full local verification gate (matches CI)
-	@printf '\nAll verification gates passed.\n'
+verify: fmt-check vet-all test check-cross check-sh smoke ## Verify the root module without desktop dependencies
+	@printf '\nRoot module verification passed.\n'
+
+verify-all: verify desktop-verify ## Verify the root and desktop modules
 
 verify-quick: fmt-check vet test check-sh smoke ## Run fast verification gate
 ifneq ($(HOST_OS),linux)
@@ -300,17 +319,51 @@ ifneq ($(HOST_OS),linux)
 endif
 	@printf '\nQuick verification gate passed.\n'
 
-##@ macOS menu client
+##@ MyGo desktop
 
-.PHONY: macos-menu
-macos-menu: ## Build the optional native menu bar app (macOS 13+)
-	mkdir -p "$(DIST_DIR)/ClatchMenu.app/Contents/MacOS"
-	mkdir -p "$(DIST_DIR)/ClatchMenu.app/Contents/Resources"
-	cp -R macos/ClatchMenu/*.lproj "$(DIST_DIR)/ClatchMenu.app/Contents/Resources/"
-	cp macos/ClatchMenu/Info.plist "$(DIST_DIR)/ClatchMenu.app/Contents/"
-	xcrun swiftc -target "$$(uname -m)-apple-macosx13.0" -swift-version 6 -O \
-		macos/ClatchMenu/*.swift -o "$(DIST_DIR)/ClatchMenu.app/Contents/MacOS/ClatchMenu"
-	codesign --force --sign - "$(DIST_DIR)/ClatchMenu.app"
+.PHONY: desktop-verify desktop-preview macos-menu macos-packages force-desktop
+
+# Let Go track embedded resources and local module dependencies. A static
+# Makefile list of .go files misses icon, translation and other asset changes.
+force-desktop:
+
+$(WINDOWS_DESKTOP_BINARIES): windows-desktop
+	@test -s "$@"
+
+$(DIST_DIR)/clatch-desktop-darwin-%: force-desktop
+	@mkdir -p "$(dir $@)"
+	cd $(DESKTOP_DIR) && CGO_ENABLED=0 GOOS=darwin GOARCH=$* $(GO) build $(DESKTOP_BUILD_FLAGS) -ldflags='$(DESKTOP_LDFLAGS)' -o "$(abspath $@)" .
+
+desktop-verify: ## Check desktop formatting, native tests, vet and all desktop targets
+	@set -e; cd $(DESKTOP_DIR); \
+	for script in packaging/*/*.sh; do bash -n "$$script"; done; \
+	unformatted="$$($(GOFMT) -l .)"; \
+	if [ -n "$$unformatted" ]; then printf 'Unformatted desktop files:\n%s\n' "$$unformatted"; exit 1; fi; \
+	$(GO) test ./...; \
+	for target in $(addprefix darwin/,$(DARWIN_ARCHES)) $(addprefix windows/,$(WINDOWS_ARCHES)); do \
+		export CGO_ENABLED=0 GOOS="$${target%/*}" GOARCH="$${target#*/}"; \
+		printf '    vet/build desktop %s\n' "$$target"; \
+		$(GO) vet ./...; \
+		flags='$(DESKTOP_LDFLAGS)'; \
+		if [ "$$GOOS" = windows ]; then flags="$$flags -H=windowsgui"; fi; \
+		$(GO) build $(DESKTOP_BUILD_FLAGS) -ldflags="$$flags" -o /dev/null .; \
+	done
+
+desktop-preview: ## Render desktop fixtures without touching live protection
+	@mkdir -p "$(CLATCH_PREVIEW_DIR)"
+	cd $(DESKTOP_DIR) && CLATCH_PREVIEW_DIR="$(abspath $(CLATCH_PREVIEW_DIR))" $(GO) test -count=1 -run '^TestRenderPreviews$$' ./internal/ui
+	@set -e; for view in windows menu whitelist; do for lang in en zh; do \
+		png="$(CLATCH_PREVIEW_DIR)/$$view-$$lang.png"; \
+		test -s "$$png" || { echo "Missing desktop preview: $$png" >&2; exit 1; }; \
+	done; done
+
+macos-menu: $(DIST_DIR)/clatch-desktop-darwin-$(HOST_ARCH) ## Build a native ClatchMenu.app (macOS 13+)
+	@bash $(DESKTOP_DIR)/packaging/macos/package.sh app "$<" "$(DIST_DIR)" "$(VERSION)"
+
+macos-packages: $(addprefix $(DIST_DIR)/clatch-desktop-darwin-,$(DARWIN_ARCHES)) ## Package both Mac architectures, ad hoc unless signing is configured
+	@set -e; for binary in $^; do \
+		bash $(DESKTOP_DIR)/packaging/macos/package.sh zip "$$binary" "$(DIST_DIR)" "$(VERSION)"; \
+	done
 
 ##@ Help
 
@@ -325,3 +378,6 @@ help: ## Show available targets and configurable variables
 	@printf '  %-18s %s (default: %s)\n' 'TEST_FLAGS' 'Extra flags for go test' "$(TEST_FLAGS)"
 	@printf '  %-18s %s (default: %s)\n' 'SMOKE_BIN' 'Existing binary path for make smoke' '<temp host build>'
 	@printf '  %-18s %s (default: %s)\n' 'SMOKE_EXPECT_BPF' 'Require embedded_bpf=true in make smoke (0|1)' "$(SMOKE_EXPECT_BPF)"
+	@printf '  %-18s %s (default: %s)\n' 'CLATCH_PREVIEW_DIR' 'Desktop preview destination' "$(CLATCH_PREVIEW_DIR)"
+	@printf '  %-18s %s (default: %s)\n' 'MACOS_SIGN_IDENTITY' 'Developer ID Application identity' 'ad hoc'
+	@printf '  %-18s %s (default: %s)\n' 'MACOS_NOTARY_PROFILE' 'Notarytool keychain profile' 'not notarized'

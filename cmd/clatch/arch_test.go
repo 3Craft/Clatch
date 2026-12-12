@@ -20,69 +20,82 @@ const modulePrefix = "clatch-gateway/"
 func TestPackageLayeringAndBoundaries(t *testing.T) {
 	repoRoot := filepath.Join("..", "..")
 	allowedInternalImports := map[string][]string{
-		"internal/client":         {"internal/winguard"},
-		"internal/client/winhost": {"internal/client", "internal/system", "internal/winguard"},
-		"internal/client/maccli":  {"internal/client", "internal/system"},
-		"internal/bootstrap":      {"internal/capture", "internal/deploy", "internal/engine", "internal/gateway", "internal/macos", "internal/policy"},
-		"internal/cli":            {"internal/capture", "internal/deploy", "internal/diagnostic", "internal/engine", "internal/firewall", "internal/gateway", "internal/guard", "internal/health", "internal/macos", "internal/pause", "internal/policy", "internal/proxy", "internal/system", "internal/winguard"},
-		"internal/system":         {},
-		"internal/winguard":       {},
-		"internal/device":         {"internal/system"},
-		"internal/policy":         {"internal/system"},
-		"internal/guard":          {"internal/policy", "internal/system"},
-		"internal/firewall":       {"internal/policy", "internal/system"},
-		"internal/proxy":          {"internal/policy", "internal/system"},
-		"internal/pause":          {"internal/policy", "internal/system"},
-		"internal/engine":         {"internal/pause", "internal/policy", "internal/system"},
-		"internal/health":         {"internal/policy", "internal/system"},
-		"internal/diagnostic":     {"internal/policy", "internal/system"},
-		"internal/macos":          {"internal/engine", "internal/firewall", "internal/pause", "internal/policy", "internal/system"},
-		"internal/gateway":        {"internal/device", "internal/engine", "internal/firewall", "internal/guard", "internal/health", "internal/pause", "internal/policy", "internal/proxy", "internal/system"},
-		"internal/capture":        {"internal/device", "internal/firewall", "internal/gateway", "internal/pause", "internal/policy", "internal/proxy", "internal/system"},
-		"internal/deploy":         {"internal/firewall", "internal/gateway", "internal/guard", "internal/macos", "internal/pause", "internal/policy", "internal/proxy", "internal/system"},
+		"cmd/clatch":                    {"internal/bootstrap", "internal/cli"},
+		"internal/system":               {},
+		"internal/winguard":             {},
+		"internal/client":               {"internal/winguard"},
+		"internal/client/winhost":       {"internal/client", "internal/system", "internal/winguard"},
+		"internal/client/maccli":        {"internal/client", "internal/system"},
+		"apps/desktop":                  {"internal/client", "internal/client/winhost", "internal/client/maccli", "apps/desktop/internal/shell"},
+		"apps/desktop/internal/ui":      {"internal/client", "apps/desktop/assets", "apps/desktop/internal/i18n"},
+		"apps/desktop/internal/shell":   {"internal/client", "apps/desktop/assets", "apps/desktop/internal/ui", "apps/desktop/internal/i18n", "apps/desktop/internal/wintray"},
+		"apps/desktop/internal/wintray": {},
+		"apps/desktop/internal/i18n":    {"internal/client"},
+		"apps/desktop/assets":           {},
+		"internal/device":               {"internal/system"},
+		"internal/policy":               {"internal/system"},
+		"internal/guard":                {"internal/policy", "internal/system"},
+		"internal/firewall":             {"internal/policy", "internal/system"},
+		"internal/proxy":                {"internal/policy", "internal/system"},
+		"internal/pause":                {"internal/policy", "internal/system"},
+		"internal/engine":               {"internal/pause", "internal/policy", "internal/system"},
+		"internal/health":               {"internal/policy", "internal/system"},
+		"internal/diagnostic":           {"internal/policy", "internal/system"},
+		"internal/macos":                {"internal/engine", "internal/firewall", "internal/pause", "internal/policy", "internal/system"},
+		"internal/gateway":              {"internal/device", "internal/engine", "internal/firewall", "internal/guard", "internal/health", "internal/pause", "internal/policy", "internal/proxy", "internal/system"},
+		"internal/capture":              {"internal/device", "internal/firewall", "internal/gateway", "internal/pause", "internal/policy", "internal/proxy", "internal/system"},
+		"internal/deploy":               {"internal/firewall", "internal/gateway", "internal/guard", "internal/macos", "internal/pause", "internal/policy", "internal/proxy", "internal/system"},
+		"internal/bootstrap":            {"internal/capture", "internal/deploy", "internal/engine", "internal/gateway", "internal/macos", "internal/policy"},
+		"internal/cli":                  {"internal/capture", "internal/deploy", "internal/diagnostic", "internal/engine", "internal/firewall", "internal/gateway", "internal/guard", "internal/health", "internal/macos", "internal/pause", "internal/policy", "internal/proxy", "internal/system", "internal/winguard"},
 	}
 
 	fset := token.NewFileSet()
-	err := filepath.WalkDir(filepath.Join(repoRoot, "internal"), func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return err
-		}
-		rel, err := filepath.Rel(repoRoot, path)
-		if err != nil {
-			return err
-		}
-		pkg := filepath.ToSlash(filepath.Dir(rel))
-		allowed, known := allowedInternalImports[pkg]
-		if !known {
-			t.Errorf("unregistered internal package %q (%s): add its layer boundary to TestPackageLayeringAndBoundaries", pkg, rel)
+	for _, dir := range []string{"cmd", "internal", "apps/desktop"} {
+		err := filepath.WalkDir(filepath.Join(repoRoot, dir), func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return err
+			}
+			rel, err := filepath.Rel(repoRoot, path)
+			if err != nil {
+				return err
+			}
+			pkg := filepath.ToSlash(filepath.Dir(rel))
+			allowed, known := allowedInternalImports[pkg]
+			if !known {
+				t.Errorf("unregistered internal package %q (%s): add its layer boundary to TestPackageLayeringAndBoundaries", pkg, rel)
+				return nil
+			}
+			file, err := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
+			if err != nil {
+				t.Errorf("parse %s: %v", rel, err)
+				return nil
+			}
+			for _, imp := range file.Imports {
+				target := strings.Trim(imp.Path.Value, `"`)
+				if !strings.HasPrefix(pkg, "apps/desktop/") && pkg != "apps/desktop" &&
+					(strings.HasPrefix(target, "github.com/egoist/mygo") || strings.HasPrefix(target, modulePrefix+"apps/")) {
+					t.Errorf("%s imports desktop dependency %s", rel, target)
+				}
+				if pkg == "internal/firewall" && target == "os/exec" {
+					t.Errorf("%s imports os/exec: internal/firewall must stay pure rendering (use internal/system or caller for exec)", rel)
+				}
+				if !strings.HasPrefix(target, modulePrefix) {
+					continue
+				}
+				local := strings.TrimPrefix(target, modulePrefix)
+				if strings.HasPrefix(local, "cmd/") {
+					t.Errorf("%s imports %s: internal packages must not depend on cmd/", rel, local)
+					continue
+				}
+				if !slices.Contains(allowed, local) {
+					t.Errorf("%s (pkg %s) imports disallowed internal package %s (allowed: %v)", rel, pkg, local, allowed)
+				}
+			}
 			return nil
-		}
-		file, err := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
+		})
 		if err != nil {
-			t.Errorf("parse %s: %v", rel, err)
-			return nil
+			t.Fatalf("walk %s: %v", dir, err)
 		}
-		for _, imp := range file.Imports {
-			target := strings.Trim(imp.Path.Value, `"`)
-			if pkg == "internal/firewall" && target == "os/exec" {
-				t.Errorf("%s imports os/exec: internal/firewall must stay pure rendering (use internal/system or caller for exec)", rel)
-			}
-			if !strings.HasPrefix(target, modulePrefix) {
-				continue
-			}
-			local := strings.TrimPrefix(target, modulePrefix)
-			if strings.HasPrefix(local, "cmd/") {
-				t.Errorf("%s imports %s: internal packages must not depend on cmd/", rel, local)
-				continue
-			}
-			if !slices.Contains(allowed, local) {
-				t.Errorf("%s (pkg %s) imports disallowed internal package %s (allowed: %v)", rel, pkg, local, allowed)
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("walk internal/: %v", err)
 	}
 }
 
@@ -97,7 +110,7 @@ func TestCanonicalExitAndAtomicWriteHygiene(t *testing.T) {
 	osExitCount := 0
 	fset := token.NewFileSet()
 
-	for _, dir := range []string{"cmd", "internal"} {
+	for _, dir := range []string{"cmd", "internal", "apps/desktop"} {
 		err := filepath.WalkDir(filepath.Join(repoRoot, dir), func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 				return err

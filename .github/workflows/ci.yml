@@ -5,13 +5,19 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
+env:
+  GOWORK: "off"
+
 jobs:
   test-and-build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
 
@@ -37,19 +43,29 @@ jobs:
 
       - name: Build release binaries and verify Linux embedded_bpf
         run: |
-          make -j4 release VERSION=ci COMMIT="${GITHUB_SHA::7}"
+          make -j4 release-cli VERSION=ci COMMIT="${GITHUB_SHA::7}"
           make vet-bpf test-bpf TEST_FLAGS="-race -v"
           make smoke SMOKE_BIN=./dist/clatch-linux-amd64 SMOKE_EXPECT_BPF=1
+          test "$(./dist/clatch-linux-amd64 version --short)" = ci
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: apps/desktop/go.mod
+          cache-dependency-path: apps/desktop/go.sum
+      - name: Build the MyGo desktop executables with their own toolchain
+        run: |
+          make -j2 release VERSION=ci COMMIT="${GITHUB_SHA::7}"
           make verify-checksums
 
       - name: Check Windows desktop executables use the GUI subsystem
         run: |
           for exe in dist/clatch-desktop-windows-{amd64,arm64}.exe; do
             file -b "$exe" | grep -F '(GUI)'
+            grep -aFq 'PerMonitorV2' "$exe"
           done
 
       - name: Upload Windows desktop executables
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: clatch-windows-desktop
           path: dist/clatch-desktop-windows-*.exe
@@ -58,9 +74,9 @@ jobs:
   test-macos:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
 
@@ -71,12 +87,32 @@ jobs:
           make darwin VERSION=ci COMMIT="${GITHUB_SHA::7}"
           make smoke SMOKE_BIN="./dist/clatch-darwin-$(go env GOARCH)"
 
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: apps/desktop/go.mod
+          cache-dependency-path: apps/desktop/go.sum
+      - name: Verify desktop module, previews, and both Mac architectures
+        run: |
+          make desktop-verify
+          make desktop-preview
+          make macos-menu macos-packages
+          codesign --verify --strict dist/ClatchMenu.app
+          for arch in arm64 amd64; do
+            ditto -x -k "dist/clatch-desktop-darwin-$arch-adhoc.zip" "$RUNNER_TEMP/$arch"
+            codesign --verify --strict "$RUNNER_TEMP/$arch/ClatchMenu.app"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: clatch-macos-previews
+          path: dist/previews/*.png
+          if-no-files-found: error
+
   test-windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
 
@@ -108,3 +144,23 @@ jobs:
           if ($plan.action -ne 'plan' -or $plan.direct_cidrs -notcontains '192.0.2.10/32' -or $plan.ipv4_blocks -lt 1) {
             throw 'Windows guard plan did not reflect the configured network'
           }
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: apps/desktop/go.mod
+          cache-dependency-path: apps/desktop/go.sum
+      - name: Run desktop tests and render Windows previews
+        working-directory: apps/desktop
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          go vet ./...
+          go test ./...
+          $env:CLATCH_PREVIEW_DIR = Join-Path $env:GITHUB_WORKSPACE 'dist/previews'
+          New-Item -ItemType Directory -Force -Path $env:CLATCH_PREVIEW_DIR
+          go test -count=1 -run '^TestRenderPreviews$' ./internal/ui
+      - uses: actions/upload-artifact@v7
+        with:
+          name: clatch-windows-previews
+          path: dist/previews/*.png
+          if-no-files-found: error

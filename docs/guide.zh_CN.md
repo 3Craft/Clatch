@@ -4,13 +4,16 @@
 
 **安装**　[运行要求](#requirements) · [Linux 网关](#linux) · [OpenWrt 路由器](#openwrt) · [macOS 主机](#macos) · [Windows 主机](#windows)
 
+**桌面**　[Mac 菜单栏](#macos-menu) · [Windows 客户端](#windows-desktop) · [升级与回退](#desktop-rollback) · [桌面端开发](../apps/desktop/README.md#zh-cn)
+
 **运维**　[状态与诊断](#operations) · [健康探测](#health) · [直连白名单](#whitelist) · [升级与卸载](#upgrade)
 
 **参考**　[命令行接口](#cli) · [从源码构建](#build) · [验证](#verification)
 
-Clatch 为 Linux 代理网关（systemd 和 OpenWrt）及 macOS 主机提供出口防护，默认阻断未经允许的直连流量。
+Clatch 为 Linux 代理网关（systemd 和 OpenWrt）、macOS 和 Windows 主机提供出口防护，默认阻断未经允许的直连流量。
 在 Linux 上，`nftables` 和固定在内核中的 TCX eBPF 出站程序分别检查直连目的地址。即使进程退出或 `nftables` 重载，内核仍会执行防护策略。
 在 macOS 上，Clatch 使用专用 PF 锚点 `com.clatch.guard` 保护 IPv4 出站流量，自动跟踪代理的 `utun` 接口，并支持定时回滚。
+在 Windows 上，Clatch 通过 Windows 筛选平台（WFP）的持久规则限制所有网卡的直连流量。
 
 ```text
 局域网客户端 ─▶ 代理（TPROXY / TUN）─▶ nftables 防护 ─▶ TCX eBPF 出站检查 ─▶ WAN
@@ -19,7 +22,7 @@ Clatch 为 Linux 代理网关（systemd 和 OpenWrt）及 macOS 主机提供出�
                                       └─ 丢弃未经允许的直连流量
 ```
 
-Clatch 使用 Go 管理配置、内核状态和运维操作，使用 C 编写 eBPF 数据包分类器。项目源码采用 GPL-2.0-only 许可证，依赖项沿用各自的上游许可证。
+Clatch 使用 Go 管理配置、内核状态和运维操作，使用 C 编写 eBPF 数据包分类器。可选的 macOS 和 Windows 客户端共用 MyGo 界面。项目源码采用 GPL-2.0-only 许可证，依赖项沿用各自的上游许可证。
 
 <a id="requirements"></a>
 
@@ -30,9 +33,10 @@ Clatch 使用 Go 管理配置、内核状态和运维操作，使用 C 编写 eB
 - **Linux systemd 网关**（如 Debian 13+、Ubuntu 24.04+/26.04+）需要通过 `ifupdown`（`/etc/network/interfaces`）或 `systemd-networkd` / Netplan 配置静态 IPv4，并安装 `systemd`、`ping` 和 `traceroute`。代理后端可选 `xray-core`、`v2ray-core`、`mihomo`（TPROXY/TUN）、`sing-box`（TPROXY/TUN），或遵循 `SO_MARK=128` 约定的 `generic` 后端（TPROXY/TUN）。托管 TUN 后端使用 `clatch-tun` 接口。
 - **OpenWrt 路由器**需要 25.12 或更高版本，以及 `netifd`、`firewall4`、`ip-full` 和 `tc-tiny`。如需接管局域网流量，还可安装 `kmod-nft-tproxy`。
 - **macOS 主机防护与离线验证**可使用原生二进制文件 `clatch-darwin-arm64` 或 `clatch-darwin-amd64`，也可运行 `make` 在本机构建。PF 主机防护支持 `init macos`、`install`、`status`、`guard verify`、`explain --live`、`reload`、`watch`、`pf render/launchd/log`、`stats`、`health`、`whitelist`、`upgrade` 和 `uninstall`。也可使用 `config check`、`nft render`、`explain`、`schema` 和 `doctor` 离线检查 Linux 和 OpenWrt 配置或生成规则。仅适用于 Linux 的 TCX/nftables 命令会提示所需平台。
+- **Windows x64 或 ARM64 主机**需要本机 HTTP 或 SOCKS 代理。修改 WFP 规则需要管理员权限，预览规则无需提权。
 - **公网出口仅支持 IPv4**，Clatch 会阻断公网 IPv6 出站流量。
 
-可在目标主机上运行 `clatch doctor`，一次检查各项运行要求。
+在 Linux、OpenWrt 或 macOS 上运行 `clatch doctor` 检查运行要求。Windows 请参阅[预览和核验规则](#windows-cli)。
 
 <a id="linux"></a>
 
@@ -97,7 +101,7 @@ clatch uninstall --keep-config --yes
 
 ## 状态检查、诊断与日常运维
 
-运维命令默认读取 `/etc/clatch/config.json`，可用 `--config` 指定其他配置文件。默认输出便于阅读的文本。要获取结构化 JSON，可添加 `--json` 或设置环境变量 `CLATCH_FORMAT=json`。
+在 Linux、OpenWrt 和 macOS 上，以下运维命令默认读取 `/etc/clatch/config.json`，可用 `--config` 指定其他配置文件。默认输出便于阅读的文本。要获取结构化 JSON，可添加 `--json` 或设置环境变量 `CLATCH_FORMAT=json`。
 
 ```sh
 clatch status                       # 查看本机服务、出口防护、策略、隧道的状态以及待处理操作
@@ -175,7 +179,7 @@ clatch policy commit /etc/clatch/config.json /root/policy-tx
 - **查询命令与配置规范**
   - `clatch version --json` 显示构建版本、目标平台和 BPF 是否已嵌入。
   - `clatch help --json` 导出完整命令目录，包括参数、默认值、退出码，以及各命令是否更改系统状态、是否需要 root 权限和适用平台。`clatch help COMMAND --json` 可查询单个命令。
-  - `clatch schema --list` 列出配置模式，`clatch schema <NAME>` 输出对应的 JSON Schema（Draft 2020-12）。支持 `install-profile`、`config`、`policy-source`、`health`、`openwrt`（别名 `routed`）和 `macos`。
+  - `clatch schema --list` 列出配置模式，`clatch schema <NAME>` 输出对应的 JSON Schema（Draft 2020-12）。支持 `install-profile`、`config`、`policy-source`、`health`、`openwrt`（别名 `routed`）、`macos` 和 `windows`。
   - `clatch completion bash|zsh|fish` 为相应的 shell 生成动态补全脚本。
 - **跨平台支持（Linux 和 macOS）**
   - 两个平台都支持 `config check`、`nft render`、`pf render/launchd`、`whitelist show` 和白名单变更预览，以及 `init`、`schema`、`completion`、`upgrade`、`doctor`、`version` 和 `help`。`explain` 可在任意主机上离线运行，添加 `--live` 可查询 Linux TCX 或 macOS PF 的当前状态。
@@ -183,7 +187,7 @@ clatch policy commit /etc/clatch/config.json /root/policy-tx
   - 在 macOS 上，用 `clatch init macos` 生成 `macos` 配置后，即可原生运行 PF 主机防护命令。若当前平台不支持某个命令，该命令以退出码 `1` 结束，并提示 `UNSUPPORTED_PLATFORM`。
 - **退出码**。`0` 表示成功。默认情况下，即使检测到状态降级，`status` 也会返回 `0`。添加 `--strict` 后，任何非健康状态都会使检查失败。`1` 表示检查或操作失败，或平台不支持该命令。`2` 表示参数无效或命令未知。
 
-运行 `clatch help --json` 和 `clatch schema --list --json` 即可获取机器可读的命令定义和配置规范。
+管理 Windows 主机防护请使用 [`clatch windows`](#windows-cli)。运行 `clatch help --json` 和 `clatch schema --list --json` 即可获取机器可读的命令定义和配置规范。
 
 <a id="openwrt"></a>
 
@@ -205,7 +209,7 @@ clatch policy commit /etc/clatch/config.json /root/policy-tx
    clatch install apply
    ```
 3. 在本地控制台为每个对外 IPv4 接口设置 `proto=clatch_static` 或 `proto=clatch_dhcp`，并填写与该接口对应的 UCI `device`。启用受保护的上行链路前，先禁用独立的 WAN IPv6 接口和流量卸载（flow offloading）。
-4. 使用与 Linux 网关相同的顶层命令查看状态、验证防护并管理直连白名单。各平台的配置文件路径均为 `/etc/clatch/config.json`。
+4. 使用与 Linux 网关相同的顶层命令查看状态、验证防护并管理直连白名单。两者的默认配置文件路径均为 `/etc/clatch/config.json`。
    ```sh
    clatch status
    clatch guard verify
@@ -259,15 +263,26 @@ TUN 放行规则将新建的 PF 连接状态绑定到创建它的接口。如果
 
 ### 使用菜单栏客户端
 
-在 macOS 13 或更高版本上，安装 Swift 6 命令行工具后，运行 `make macos-menu` 即可构建可选的菜单栏客户端 `dist/ClatchMenu.app`。打开应用，点击菜单栏中的盾牌图标，即可刷新 PF 状态，查看检测到的 TUN 接口和直连网段数，也可以暂停或提前恢复防护。暂停时长以分钟计，默认为 15 分钟，客户端会记住上次输入的有效值。
+先安装并核验 [Mac 主机防护](#macos)。菜单栏客户端需要 macOS 13 或更高版本，并且只调用 `/usr/local/bin/clatch`。客户端会检查 `version --json` 返回的 `cli_schema_version` 是否为 1。可执行文件、`/usr/local` 和 `/usr/local/bin` 均须归 root 所有，均不得是符号链接、带有扩展 ACL 或允许组用户和其他用户写入。
 
-执行这些操作时，客户端会请求 macOS 管理员授权，并调用现有的 `/usr/local/bin/clatch`。此文件及其各级父目录都必须归 root 所有，均不得是符号链接，不得允许组用户或其他用户写入，也不得带有扩展 ACL。菜单面板的「语言」选项支持「跟随系统」、英语和简体中文，客户端会记住选择。
+在 Mac 上安装 Go 1.27.3 或更高版本和 Apple 命令行工具后，在仓库根目录运行以下命令。
 
-选择 **管理白名单…** 可以搜索直连网段，也可以添加单个 IPv4 地址或使用网络地址表示的 CIDR 网段。要移除条目，先选中对应条目。确认框会列出要移除的条目，并提醒你移除代理节点的放行条目可能导致代理连接中断。白名单变更沿用 CLI 的策略锁、实时重载和回滚机制。
+```sh
+make macos-menu
+open dist/ClatchMenu.app
+```
 
-点击「刷新」可获取最新状态。退出菜单栏客户端后，防护会继续运行。
+如[发行版](https://github.com/3Craft/Clatch/releases)提供对应的桌面 ZIP 包，Apple 芯片机型选择 `clatch-desktop-darwin-arm64`，Intel 机型选择 `clatch-desktop-darwin-amd64`。解压前用 `shasum -a 256` 计算 ZIP 的校验值，并与同版 `SHA256SUMS` 核对。以 `-adhoc.zip` 结尾的包只使用临时签名，缺少 Developer ID 签名和 Apple 公证。也可以按上面的步骤从可信源码在本机构建。详见[打包与签名](../apps/desktop/README.md#zh-cn)。
 
-![Clatch 菜单栏客户端显示的防护状态示例](../macos/ClatchMenu/preview.png)
+1. 点开菜单栏图标，再点**刷新**。读取状态和执行更改都需要请求管理员授权。面板会显示上次核验时的 PF 状态、代理接口和直连网段数。如在其他地方改过规则或遇到操作超时，请重新刷新。
+2. 点**管理白名单…**，授权读取后即可搜索网段。可以添加一个 IPv4 地址或对齐的 CIDR 网段，也可以选中要移除的精确条目。**确认并授权后立即生效**，至少保留一个条目。移除代理节点可能导致断连。如果已有网段覆盖目标地址，客户端会提示。改动后请回到面板刷新。
+3. 如需临时允许直连，输入正整数分钟数，确认**暂停防护**。默认时长为 15 分钟。退出客户端会保留当前防护和暂停计划。到期后请刷新，确认防护已经恢复。暂停期间如需编辑白名单，先点**立即恢复**。若恢复失败，运行 `sudo /usr/local/bin/clatch resume`，再用 `sudo /usr/local/bin/clatch status` 核验。
+
+客户端会记住上次有效的暂停时长，以及跟随系统、英语或简体中文的语言选择。
+
+| 防护面板 | 直连白名单 |
+| :---: | :---: |
+| [<img src="./assets/desktop/menu-zh.png" width="260" alt="Mac 菜单栏中的防护状态示例">](./assets/desktop/menu-zh.png) | [<img src="./assets/desktop/whitelist-zh.png" width="360" alt="Mac 白名单编辑器中的 IPv4 示例条目">](./assets/desktop/whitelist-zh.png) |
 
 <a id="windows"></a>
 
@@ -279,26 +294,24 @@ TUN 放行规则将新建的 PF 连接状态绑定到创建它的接口。如果
 
 ### Windows 图形客户端
 
-![Windows 客户端左侧编辑直连白名单，右侧显示对应的规则预览](./assets/windows-desktop-zh.png)
+Intel 或 AMD 电脑选择 `clatch-desktop-windows-amd64.exe`，Windows on Arm 电脑选择 `clatch-desktop-windows-arm64.exe`。先用 `Get-FileHash -Algorithm SHA256` 计算文件的校验值，与同一[发行版](https://github.com/3Craft/Clatch/releases)的 `SHA256SUMS` 核对，再双击运行。图形客户端可独立运行，无需安装命令行程序。也可[从源码构建](#build)。
 
-Intel 或 AMD 电脑双击 `clatch-desktop-windows-amd64.exe`，ARM64 电脑双击 `clatch-desktop-windows-arm64.exe`。客户端可独立运行，随 Windows 显示语言使用中文或英文。如果你下载的发行版还没有图形客户端，安装 Go 1.26 或更高版本后，在仓库根目录运行以下 PowerShell 命令。
+![Windows 客户端中的直连白名单和规则详情示例](./assets/desktop/windows-zh.png)
 
-```powershell
-go build -ldflags="-H=windowsgui" -o ClatchDesktop.exe ./cmd/clatch-desktop
-.\ClatchDesktop.exe
-```
+> [!WARNING]
+> 请在本机应用规则。Windows 没有试用回滚计时器，遗漏例外地址可能立即切断远程连接。空白名单只允许回环流量。
 
-1. 启用防护前，先确认浏览器能通过本机 HTTP 或 SOCKS 代理打开网页。如果你只使用 TUN 模式，Clatch 可能在代理接管流量之前，就拦住发往网站 IP 或 Fake-IP 的数据包。
-2. 在白名单中填写**远端代理服务器的 IPv4 地址**，每行一个地址或 CIDR 网段。本机回环地址已自动放行。需要直连局域网服务时，也要填入相应地址。客户端优先读取 `%LOCALAPPDATA%\Clatch\windows.json`。首次启动时，如果想沿用命令行配置，把已有的 `windows.json` 放在图形程序旁边即可。
-3. 在这台电脑上点**预览规则**，核对放行地址后点**启用保护**。如果 Windows 提示需要管理员权限，允许后在新窗口中再次点**启用保护**并确认。点**刷新状态**可以核对已安装的规则，再通过代理打开一个网页，确认连接正常。
+1. 先确认浏览器能通过本机 HTTP 或 SOCKS 代理打开网页。如果只使用 TUN 模式，Clatch 可能在代理接管前拦住发往网站 IP 或 Fake-IP 的数据包。
+2. 先填写**远端代理服务器的 IPv4 地址**，再填入需要直连的 DNS、DHCP 或局域网服务地址，每行一个 IPv4 地址或对齐的 CIDR 网段。客户端优先读取 `%LOCALAPPDATA%\Clatch\windows.json`，仅在该文件不存在时才导入可执行文件旁的 `windows.json`。已保存的文件损坏时会提示错误。
+3. 用**查找**、**添加**或**删除…**编辑草稿。删除时需精确匹配条目并确认。点**预览规则**可以离线检查当前草稿。修改草稿会清除上次的核验结果。
+4. 点**启用保护…**并核对放行范围。若 Windows 提示需要提权，客户端会先保存草稿。请在管理员窗口中重新核对列表，再点**启用保护…**并确认。提权本身不会自动应用规则。
+5. 点**刷新**，核对已安装的规则与当前列表是否一致。权限不足时，点**管理员模式…**。**待核验**表示客户端尚无法确定防护状态。即使应用规则失败，草稿也可能已保存。处理错误后请重新核验，并测试代理连接。
 
-右键托盘图标可选择**管理白名单**或**暂停防护**。暂停时长默认 15 分钟，可以填写其他正整数；到期恢复，也可点**立即恢复**。窗口收起时计时继续。退出客户端会提前结束暂停，Windows 会回收临时会话，原有 Clatch 规则继续生效。
+托盘图标可用时，关闭或最小化窗口会收起到任务栏右下角。单击时钟旁的图标可重新打开窗口，右键可选择**管理白名单**、**暂停防护**或**退出客户端**。有未保存的草稿或正在暂停时，退出前需要再次确认。客户端会记住语言和暂停时长，默认时长为 15 分钟。
 
-在 **Language / 语言** 中可以选择跟随系统、简体中文或 English。客户端记住当前 Windows 用户的语言和暂停时长。地址栏支持查找、添加 IPv4 地址或 CIDR、确认删除精确条目；编辑后点**启用保护**应用草稿。
+已核验且无未保存改动时可以暂停防护。确认暂停后临时允许直连，系统的其他防火墙规则仍然有效。收起窗口后计时继续。点**立即恢复**、到期或退出进程都会结束临时 WFP 会话。若提示正在重试恢复，请等待并核对最终状态。
 
-点窗口的关闭或最小化按钮后，Clatch 会收起到任务栏右下角。单击时钟旁的 Clatch 图标即可重新打开窗口。如果图标被折叠，先点向上箭头（`^`）。要退出客户端，右键单击 Clatch 图标，选择**退出客户端**。
-
-**如果启用后断网**，打开窗口并点**解除保护**。退出客户端或重启电脑后，已安装的规则仍然生效。你也可以用下文的命令在管理员 PowerShell 中移除规则。
+退出应用或重启 Windows 后，已安装的持久规则仍然生效。如果改动导致断网，点**解除保护…**并确认可移除 Clatch 规则，之后应用可在其他防火墙规则允许的范围内直连。配置文件损坏时仍可解除保护，也可使用下文的 [Windows 命令行](#windows-cli)。
 
 <a id="windows-cli"></a>
 
@@ -320,34 +333,58 @@ go build -ldflags="-H=windowsgui" -o ClatchDesktop.exe ./cmd/clatch-desktop
 
 `verify` 会核对已安装的 WFP 规则和配置，实际连通性还需分别测试代理和直连地址。退出命令行后规则仍然生效，重启后由基本筛选引擎（BFE）加载。修改配置后再次运行 `apply`，即可在一个事务中替换规则。要恢复原有的出站规则，在管理员终端运行 `.\clatch.exe windows remove --yes`，即使配置文件丢失也能移除。
 
+<a id="desktop-rollback"></a>
+
+## 升级或回退桌面客户端
+
+同一时间只让一个客户端写入配置。切换版本前，完成或取消待处理操作，恢复暂停的防护，再退出当前客户端。避免同时用 CLI 修改策略。备份现有配置和策略，Windows 上还要备份已有的 `%LOCALAPPDATA%\Clatch\windows.json`。保留 Mac 上的 CLI 和已安装的防护。
+
+升级时，核验对应架构的文件，整体替换应用包或可执行文件。新客户端沿用已有的偏好设置和 Windows 配置。启动后先刷新并确认当前策略，再做更改。命令行程序由 `clatch upgrade` 单独升级。
+
+如需回退到旧版界面，请使用 [v0.5.0](https://github.com/3Craft/Clatch/releases/tag/v0.5.0)。
+
+- **Windows** 下载该版本的 `clatch-desktop-windows-amd64.exe` 或 `clatch-desktop-windows-arm64.exe`，用同版 `SHA256SUMS` 核验后，在原 Windows 账号下运行。
+- **macOS** 使用 Go 和 Swift 6 命令行工具从标签源码构建旧版 Swift 客户端。该版本所附的 Mac ZIP 未列入其校验清单。在已有 `v0.5.0` 标签的仓库内执行以下命令，将源码解压到单独的目录构建。
+
+```sh
+legacy="$(mktemp -d)"
+git archive v0.5.0 | tar -x -C "$legacy"
+make -C "$legacy" macos-menu
+open "$legacy/dist/ClatchMenu.app"
+```
+
+在旧版客户端中刷新并验证连接。切换客户端不会还原此前的策略内容，也无需解除防护。
+
 <a id="build"></a>
 
 ## 从源码构建
 
-使用 Go 1.26 或更高版本，可构建 Linux 静态发行版二进制文件（`CGO_ENABLED=0`，内嵌 eBPF 对象）和 macOS 原生二进制文件（`make` 或 `make build`）。
-在本机重新编译 eBPF 对象需要支持 BPF 目标的 Clang、Linux UAPI 头文件和 `libbpf` 头文件。在 macOS 或缺少这套工具链的主机上，`make` 默认使用项目提供的 Debian 容器构建 eBPF 对象（`BPF_MODE=auto`）。也可以显式指定 `BPF_MODE=container` 或 `BPF_MODE=native`。
+根模块需要 Go 1.26 或更高版本。Linux 和 OpenWrt 的二进制文件内嵌 eBPF 对象。在本机编译该对象需要支持 BPF 目标的 Clang、Linux UAPI 头文件和 `libbpf` 头文件。`make` 默认在 Linux 上使用本机工具，在其他系统使用项目提供的 Debian 容器。可通过 `BPF_MODE=container` 显式指定使用 Docker。
 
 ```sh
-make                      # 构建适用于当前主机的原生二进制文件（dist/clatch-<os>-<arch>）
-make -j4 linux            # 构建内嵌 eBPF 的 Linux 和 OpenWrt 二进制文件（amd64、arm64、armv7、riscv64）
-make darwin               # 构建两种架构的 macOS 发行版二进制文件（arm64、amd64）
-make windows              # 构建 Windows 命令行和图形客户端（amd64、arm64）
-make -j4 release          # 构建 Linux、OpenWrt、macOS 和 Windows 程序，并生成 dist/SHA256SUMS
-make verify               # 在本地运行与 CI 一致的完整验证流程
+make                      # 在 dist/ 中生成当前平台的命令行程序
+make -j4 linux            # Linux 和 OpenWrt 命令行程序，支持 amd64、arm64、armv7、riscv64
+make darwin               # 两种架构的 macOS 命令行程序
+make -j4 release-cli      # 八个命令行程序，包含两种 Windows 架构
 make help                 # 列出所有构建目标和可配置变量
 ```
 
-如需在不同主机上复现发行版构建，可指定始终在项目提供的 Debian 容器中编译 eBPF 对象。
+[MyGo 桌面模块](../apps/desktop/README.md#zh-cn)需要 Go 1.27.3 或更高版本。在仓库根目录使用 Unix shell 执行 Make 命令。Mac 打包需要 macOS 和 Apple 命令行工具。
 
 ```sh
-make -j4 release BPF_MODE=container VERSION=v0.2.0
+make windows-desktop      # Windows 图形客户端，支持 amd64、arm64
+make windows              # Windows 命令行和图形客户端
+make macos-menu           # 在本机生成 dist/ClatchMenu.app
+make macos-packages       # 两个 Mac 桌面 ZIP 包，默认使用临时签名
+make -j4 release          # 八个命令行程序、两个 Windows 图形程序和中间清单 SHA256SUMS
 ```
 
-构建产物包括 `dist/clatch-linux-amd64`、`dist/clatch-linux-arm64`、`dist/clatch-linux-armv7`、`dist/clatch-linux-riscv64`、`dist/clatch-darwin-arm64`、`dist/clatch-darwin-amd64`、`dist/clatch-windows-amd64.exe`、`dist/clatch-windows-arm64.exe`、`dist/clatch-desktop-windows-amd64.exe`、`dist/clatch-desktop-windows-arm64.exe` 和 `dist/SHA256SUMS`。
+签名要求和包含全部 12 个文件的最终校验清单见[发布与打包指南](../apps/desktop/README.md#zh-cn)。
 
 <a id="verification"></a>
 
 ## 验证与底层工具
 
-- 运行 `make verify` 执行完整的离线验证，包括跨平台 `go vet` 检查、数据竞争检测、交叉编译、Shell 脚本检查和 CLI JSON 输出的冒烟测试。
+- `make verify` 检查根模块，包括代码格式、跨平台 `go vet` 和构建、数据竞争检测、Shell 脚本语法和 CLI JSON 契约。
+- `make desktop-verify` 检查桌面模块，包括测试和 macOS、Windows 两个平台在 amd64 和 arm64 上的交叉构建。`make verify-all` 运行上述两组检查。`make desktop-preview` 在 `dist/previews` 中生成示例界面。这些检查无法证明内核实际拦截效果。
 - `bpf`、`nft render`、`pf`、`tproxy` 和 `managed-tun` 等底层子命令可用于高级诊断和自定义网络配置。使用 `clatch bpf` 时，对象路径传入 `-` 即可选择内嵌的 eBPF 对象。
