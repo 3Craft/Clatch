@@ -41,17 +41,17 @@ Clatch 配合你现有的代理使用。在 Linux 和 OpenWrt 上，即使 Clatc
 
 ## 预览桌面客户端
 
-[Windows 客户端](./docs/guide.zh_CN.md#windows-desktop)可以先预览白名单草稿，再启用保护。[Mac 菜单栏](./docs/guide.zh_CN.md#macos-menu)里点刷新，就能查看代理正在使用哪个隧道。在 [Mac 白名单编辑器](./docs/assets/desktop/whitelist-zh.png)里确认并授权后，改动立即生效。
+[Windows 客户端](./docs/guide.zh_CN.md#windows-desktop)和 [Mac 菜单栏](./docs/guide.zh_CN.md#macos-menu)都可以查看防护状态、暂停或恢复防护、管理白名单、更新 GeoIP CN 和查看拦截日志。[Windows 白名单](./docs/assets/desktop/windows-list-zh.png)修改后点**应用更改…**，核对放行范围并确认。[Mac 白名单](./docs/assets/desktop/whitelist-zh.png)在确认并授权后立即生效。
 
 | Windows 桌面 | macOS 菜单栏 |
 | :---: | :---: |
-| [<img src="./docs/assets/desktop/windows-zh.png" width="540" alt="Windows 客户端显示直连白名单与规则详情">](./docs/assets/desktop/windows-zh.png) | [<img src="./docs/assets/desktop/menu-zh.png" width="260" alt="Mac 菜单栏显示包过滤器状态、代理接口和暂停选项">](./docs/assets/desktop/menu-zh.png) |
+| [<img src="./docs/assets/desktop/windows-zh.png" width="280" alt="Windows 防护面板显示 WFP 核验状态、白名单和日志入口">](./docs/assets/desktop/windows-zh.png) | [<img src="./docs/assets/desktop/menu-zh.png" width="260" alt="Mac 菜单栏显示包过滤器状态、代理接口和暂停选项">](./docs/assets/desktop/menu-zh.png) |
 
 预览使用示例数据。另见[桌面端构建指南](./apps/desktop/README.md#zh-cn)和[客户端升级与回退](./docs/guide.zh_CN.md#desktop-rollback)。
 
 ## 装好后怎么检查
 
-在 Windows 图形客户端中刷新状态，或运行 `clatch windows verify --config windows.json`，即可核对已安装的规则。Linux、OpenWrt 和 macOS 的检查命令如下。
+在 Windows 防护面板查看核验结果，或运行 `clatch windows verify --config windows.json`，即可核对已安装的规则。Linux、OpenWrt 和 macOS 的检查命令如下。
 
 | 想查什么？ | 运行命令 |
 | --- | --- |

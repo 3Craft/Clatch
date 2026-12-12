@@ -5,9 +5,13 @@
 package shell
 
 import (
+	"log"
+
+	"clatch-gateway/apps/desktop/assets"
 	desktop "clatch-gateway/apps/desktop/internal/ui"
 	"clatch-gateway/internal/client"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 )
 
 func Dispatch(fn func()) { mygo.RunOnMain(fn) }
@@ -80,4 +84,37 @@ func (a *application) interceptClose(win *mygo.Window, hide func()) {
 		}
 		hide()
 	})
+}
+
+func (a *application) openLog() {
+	if a.model.Control.State().Locked() {
+		return
+	}
+	if a.model.Control.State().Mac && a.tray != nil {
+		a.main.Hide()
+	}
+	if a.logWindow == nil {
+		a.blocks = desktop.NewBlockView(a.model)
+		a.logWindow = mygo.NewWindow(mygo.WindowOptions{
+			Title: "Clatch", Hidden: true, Width: 800, Height: 586, MinWidth: 620, MinHeight: 492,
+			Content: ui.View(a.blocks.View),
+		})
+		if !a.model.Control.State().Mac {
+			if err := a.logWindow.SetIcon(assets.Mark); err != nil {
+				log.Print(err)
+			}
+		}
+		a.interceptClose(a.logWindow, a.logWindow.Hide)
+		a.logWindow.OnHide(a.blocks.Close)
+		mygo.App.OnWillQuit(func(*mygo.QuitEvent) { a.blocks.Close() })
+		a.sync(a.model.Control.State())
+	}
+	if a.logWindow.IsMinimized() {
+		a.logWindow.Restore()
+	}
+	visible := a.logWindow.IsVisible()
+	a.logWindow.Show()
+	if !visible {
+		a.blocks.Log.Start()
+	}
 }

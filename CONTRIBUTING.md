@@ -6,7 +6,7 @@
 
 Search [existing issues](https://github.com/3Craft/Clatch/issues) first. For a bug, include the Clatch version, OS, device role, proxy mode and the shortest set of steps that reproduces it. Say what you expected and what happened. For example:
 
-> Windows 11 x64, desktop app, local SOCKS proxy. I added `192.0.2.10/32` and clicked Preview. I expected the address to appear once in the draft. It appeared twice.
+> Windows 11 x64, desktop app, local SOCKS proxy. I entered `192.0.2.10/32` and clicked Add once. I expected the address to appear once in the draft. It appeared twice.
 
 Use sample addresses in place of real ones. Remove credentials, subscription URLs and identifying details from screenshots and log excerpts. Keep full configurations private.
 
@@ -38,7 +38,7 @@ Offline checks do not prove that the OS enforces rules. Test live changes on an 
 
 先搜一搜[已有 Issue](https://github.com/3Craft/Clatch/issues)。报告故障时，请写明 Clatch 版本、操作系统、设备用途和代理模式，再用最少的步骤说明预期与实际结果。例如：
 
-> Windows 11 x64，桌面客户端，本机 SOCKS 代理。我添加了 `192.0.2.10/32`，点击「预览」后，原本只应出现一次的地址在草稿里出现了两次。
+> Windows 11 x64，桌面客户端，本机 SOCKS 代理。我输入 `192.0.2.10/32`，只点了一次「添加」，原本只应出现一次的地址在草稿里出现了两次。
 
 用示例地址替换真实地址。日志只截取相关几行，截图也要遮住凭据、订阅链接和个人信息。请勿公开完整配置。
 

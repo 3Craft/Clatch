@@ -92,3 +92,32 @@ func TestBlockLogLifetime(t *testing.T) {
 		t.Fatal("late callback repopulated closed window")
 	}
 }
+
+func TestWindowsBlockLogUsesItsOwnSession(t *testing.T) {
+	q := make(queue, 4)
+	h := &logHost{testHost: &testHost{admin: true}}
+	h.stream = func(ctx context.Context, emit func(client.BlockBatch) error) error {
+		if err := emit(client.BlockBatch{Entries: []client.Block{{FilterID: 1 << 38, Process: "proxy.exe"}}}); err != nil {
+			return err
+		}
+		return client.ErrLogChanged
+	}
+	c := client.NewWindows(h, q.post)
+	defer c.Close()
+	c.Edit("192.0.2.1")
+	var st client.BlockState
+	log := c.NewBlockLog(func(s client.BlockState) { st = s })
+	log.Start()
+	q.next(t)
+	if !st.Live || len(st.Rows) != 1 || st.Rows[0].FilterID != 1<<38 {
+		t.Fatal(st)
+	}
+	q.next(t)
+	if !errors.Is(st.Problem, client.ErrLogChanged) || st.Live || c.State().Problem != nil || c.State().Locked() || !c.State().Edited() {
+		t.Fatal(st, c.State())
+	}
+	log.Close()
+	if st.Rows != nil || st.Problem != nil {
+		t.Fatal("closed Windows log retained events", st)
+	}
+}

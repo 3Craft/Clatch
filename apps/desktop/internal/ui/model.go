@@ -3,9 +3,9 @@
 package ui
 
 import (
-	"fmt"
+	"errors"
+	"slices"
 	"strconv"
-	"strings"
 
 	"clatch-gateway/apps/desktop/assets"
 	"clatch-gateway/apps/desktop/internal/i18n"
@@ -31,6 +31,7 @@ type Model struct {
 	OpenList, Quit, Hide func()
 	OpenLog              func()
 	query                ui.Element
+	listApply            bool
 }
 
 func New(c *client.Controller) *Model {
@@ -38,8 +39,19 @@ func New(c *client.Controller) *Model {
 	return &Model{Control: c, state: ui.NewSignal(&state)}
 }
 
-func (m *Model) Update(state client.State) { m.state.Set(&state) }
-func (m *Model) FocusQuery()               { m.query.Focus() }
+func (m *Model) Update(state client.State) {
+	if state.Prompt == nil {
+		m.listApply = false
+	}
+	m.state.Set(&state)
+}
+
+func (m *Model) ListPrompt() bool {
+	p := m.state.Peek().Prompt
+	return p != nil && (m.listApply || p.Action == client.Add || p.Action == client.Delete || p.Action == client.UpdateGeoIP || p.Action == client.RemoveGeoIP)
+}
+
+func (m *Model) FocusQuery() { m.query.Focus() }
 
 func theme(base *ui.Theme) *ui.Theme {
 	t := *base
@@ -118,15 +130,18 @@ func (m *Model) status(l i18n.Locale) {
 			}
 			return st.Updated.Format("15:04:05")
 		}).Style(caption)
+		retry := client.Refresh
 		if !m.state.Peek().Mac {
-			ui.Button(l.Text("Refresh", "刷新")).Disabled(m.blocked(client.Refresh)).OnClick(m.action(client.Refresh))
-			return
+			retry = client.List
 		}
 		ui.Show(func() bool {
 			st := m.state.Get()
+			if !st.Mac {
+				return st.Busy == client.Idle && st.Status.State == "" && st.Problem != nil && !st.Edited()
+			}
 			return st.Busy == client.Idle && (st.Status.State == "" || st.Status.WatchService == "unknown")
 		}, func() {
-			ui.Button(l.Text("Retry", "重试")).Disabled(m.blocked(client.Refresh)).OnClick(m.action(client.Refresh))
+			ui.Button(l.Text("Retry", "重试")).Disabled(m.blocked(retry)).OnClick(m.action(retry))
 		})
 	})
 }
@@ -159,13 +174,22 @@ func (m *Model) pause(l i18n.Locale) {
 func (m *Model) feedback(l i18n.Locale, list bool) {
 	text := ui.NewMemo(func() string {
 		state := *m.state.Get()
+		// The panel owns WFP verification. Listing local addresses needs no elevation.
+		if !state.Mac && (list && errors.Is(state.Problem, client.ErrVerifyPermission) ||
+			!list && (state.Busy == client.Refresh || state.Busy == client.List)) {
+			return ""
+		}
 		if list && state.Busy == client.Idle && state.Problem == nil && state.Changed == "" && state.Covered == "" && state.GeoIPResult == nil {
 			return ""
 		}
 		return l.Feedback(state)
 	})
 	ui.Show(func() bool { return text.Get() != "" }, func() {
-		ui.ScrollView().Style(s.MaxHeight(66)).Children(func() {
+		scroll := ui.ScrollView().Style(s.MaxHeight(66))
+		if !list && !m.state.Peek().Mac {
+			scroll.Style(grow)
+		}
+		scroll.Children(func() {
 			ui.Text(text.Get).Selectable().Style(s.FontSize(13), s.TextColor(func() s.Color {
 				if m.state.Get().Problem != nil {
 					return s.Palette.Danger
@@ -183,7 +207,7 @@ func (m *Model) confirm(l i18n.Locale, list bool) {
 	ui.Watch(func() *client.Confirmation {
 		st := m.state.Get()
 		p := st.Prompt
-		if p != nil && st.Mac && list != (p.Action == client.Add || p.Action == client.Delete || p.Action == client.UpdateGeoIP) {
+		if p != nil && list != m.ListPrompt() {
 			return nil
 		}
 		return p
@@ -198,7 +222,13 @@ func (m *Model) confirm(l i18n.Locale, list bool) {
 		panel.Label(spec.Title).Style(s.Width(430), s.MaxWidth(s.Percent(92)), s.Gap(14), s.Padding(20))
 		ui.Text(spec.Title).Style(heading)
 		ui.Text(spec.Body).Style(s.FontSize(14))
-		if spec.Details != "" {
+		if plan := m.state.Peek().Plan; spec.Details != "" && plan != nil && len(plan.DirectCIDRs) > 100 && (p.Action == client.Apply || p.Action == client.Elevate) {
+			// Virtualize large CN plans so the full effective list remains reviewable.
+			items := ui.NewMemoFunc(func() []string { return plan.DirectCIDRs }, slices.Equal)
+			ui.List(items, func(cidr string) string { return cidr }, func(cidr string, _ ui.ListRow) {
+				ui.Text(cidr).Style(s.Padding(3, 10), s.FontSize(14))
+			}).Label(l.Text("Allowed IPv4 networks", "放行的 IPv4 网段")).Style(s.Height(132), s.Background(faint), s.Radius(8))
+		} else if spec.Details != "" {
 			ui.ScrollView().Style(s.MaxHeight(132), s.Background(faint), s.Padding(10), s.Radius(8)).Children(func() {
 				ui.Text(spec.Details).Selectable()
 			})
@@ -208,22 +238,6 @@ func (m *Model) confirm(l i18n.Locale, list bool) {
 			ui.Button(spec.Action).Style(s.TextColor(s.Palette.Danger)).OnClick(func() { m.Control.Confirm(p) })
 		})
 	})
-}
-
-func networks(l i18n.Locale, st *client.State) string {
-	if st.Plan == nil {
-		if st.Status.State == "inactive" {
-			return l.Text("No Clatch filters installed.", "未安装 Clatch 防护规则。")
-		}
-		return l.Text("Preview the list, then verify it against the installed rules.", "先预览白名单，再刷新状态核对已安装的规则。")
-	}
-	p := st.Plan
-	lines := []string{fmt.Sprintf(l.Text("Blocked IPv4 ranges · %d", "阻断的 IPv4 地址范围 · %d"), p.IPv4Blocks),
-		l.Text("IPv6 · loopback only (::1)", "IPv6 · 仅本机回环 (::1)"), "", l.Text("Allowed IPv4", "允许直连的 IPv4 地址")}
-	if len(p.DirectCIDRs) == 1 && p.DirectCIDRs[0] == "127.0.0.0/8" {
-		lines = append([]string{l.Text("Loopback only. The remote proxy cannot connect.", "仅放行回环，远端代理会断开。"), ""}, lines...)
-	}
-	return strings.Join(append(lines, p.DirectCIDRs...), "\n")
 }
 
 func countLabel(l i18n.Locale, shown, all int) string {

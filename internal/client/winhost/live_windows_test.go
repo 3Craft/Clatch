@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"clatch-gateway/internal/client"
 	"clatch-gateway/internal/winguard"
 )
 
@@ -36,9 +37,9 @@ func TestWindowsGuardLive(t *testing.T) {
 		}
 	}
 
-	const draft = "192.0.2.10/32"
+	draft := client.WindowsDraft{Text: "192.0.2.10/32"}
 	const pausedExit = 86
-	cfg := ParseEntries(draft)
+	cfg := draftConfig(draft)
 	if os.Args[len(os.Args)-1] == "pause-child" {
 		// Exit without running defers. The OS must close the dynamic
 		// session and leave the verified permanent policy intact.

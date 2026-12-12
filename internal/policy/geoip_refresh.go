@@ -31,6 +31,30 @@ const (
 	MaxGeoIPPolicyPrefixes = 65536
 )
 
+// DownloadGeoIPCN prepares a CN-only snapshot for a desktop draft. Apply the
+// same checks as a CLI refresh, without opening a policy file or reloading it.
+func DownloadGeoIPCN(ctx context.Context, previous []string, httpClient *http.Client) ([]string, error) {
+	before, err := Parse(previous)
+	if err != nil {
+		return nil, err
+	}
+	raw, _, _, err := geoip.Download(ctx, geoip.Source{Preset: "v2fly", HTTPClient: httpClient})
+	if err != nil {
+		return nil, err
+	}
+	codes := []string{"CN"}
+	next, err := DecodeGeoIPv4(raw, codes)
+	if err != nil {
+		return nil, err
+	}
+	added, removed := diffPrefixes(before, next)
+	check := evaluateGeoIPGuardrails(codes, before, next, next, len(added), len(removed), GeoIPRefreshRequest{})
+	if !check.Passed {
+		return nil, fmt.Errorf("GeoIP CN: %s", strings.Join(check.Violations, ", "))
+	}
+	return Strings(next), nil
+}
+
 // GeoIPRefreshState tracks the exact prefixes managed by the last GeoIP refresh alongside policy.json
 // so subsequent refreshes replace stale GeoIP entries while preserving all custom/node/LAN entries.
 type GeoIPRefreshState struct {

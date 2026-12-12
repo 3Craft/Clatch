@@ -33,7 +33,7 @@ Clatch 使用 Go 管理配置、内核状态和运维操作，使用 C 编写 eB
 - **Linux systemd 网关**（如 Debian 13+、Ubuntu 24.04+/26.04+）需要通过 `ifupdown`（`/etc/network/interfaces`）或 `systemd-networkd` / Netplan 配置静态 IPv4，并安装 `systemd`、`ping` 和 `traceroute`。代理后端可选 `xray-core`、`v2ray-core`、`mihomo`（TPROXY/TUN）、`sing-box`（TPROXY/TUN），或遵循 `SO_MARK=128` 约定的 `generic` 后端（TPROXY/TUN）。托管 TUN 后端使用 `clatch-tun` 接口。
 - **OpenWrt 路由器**需要 25.12 或更高版本，以及 `netifd`、`firewall4`、`ip-full` 和 `tc-tiny`。如需接管局域网流量，还可安装 `kmod-nft-tproxy`。
 - **macOS 主机防护与离线验证**可使用原生二进制文件 `clatch-darwin-arm64` 或 `clatch-darwin-amd64`，也可运行 `make` 在本机构建。PF 主机防护支持 `init macos`、`install`、`status`、`guard verify`、`explain --live`、`reload`、`watch`、`pf render/launchd/log`、`stats`、`health`、`whitelist`、`upgrade` 和 `uninstall`。也可使用 `config check`、`nft render`、`explain`、`schema` 和 `doctor` 离线检查 Linux 和 OpenWrt 配置或生成规则。仅适用于 Linux 的 TCX/nftables 命令会提示所需平台。
-- **Windows x64 或 ARM64 主机**需要本机 HTTP 或 SOCKS 代理。修改 WFP 规则需要管理员权限，预览规则无需提权。
+- **Windows x64 或 ARM64 主机**需要本机 HTTP 或 SOCKS 代理。编辑白名单无需提权，应用更改需要管理员权限。
 - **公网出口仅支持 IPv4**，Clatch 会阻断公网 IPv6 出站流量。
 
 在 Linux、OpenWrt 或 macOS 上运行 `clatch doctor` 检查运行要求。Windows 请参阅[预览和核验规则](#windows-cli)。
@@ -368,22 +368,31 @@ Clatch 不读取密码或指纹，也不会修改系统认证配置。授权被�
 
 Intel 或 AMD 电脑选择 `clatch-desktop-windows-amd64.exe`，Windows on Arm 电脑选择 `clatch-desktop-windows-arm64.exe`。先用 `Get-FileHash -Algorithm SHA256` 计算文件的校验值，与同一[发行版](https://github.com/3Craft/Clatch/releases)的 `SHA256SUMS` 核对，再双击运行。图形客户端可独立运行，无需安装命令行程序。也可[从源码构建](#build)。
 
-![Windows 客户端中的直连白名单和规则详情示例](./assets/desktop/windows-zh.png)
+| 防护面板 | 直连白名单 |
+| :---: | :---: |
+| [<img src="./assets/desktop/windows-zh.png" width="280" alt="Windows 防护状态和暂停选项">](./assets/desktop/windows-zh.png) | [<img src="./assets/desktop/windows-list-zh.png" width="360" alt="Windows 白名单搜索、添加和移除条目">](./assets/desktop/windows-list-zh.png) |
 
 > [!WARNING]
 > 请在本机应用规则。Windows 没有试用回滚计时器，遗漏例外地址可能立即切断远程连接。空白名单只允许回环流量。
 
 1. 先确认浏览器能通过本机 HTTP 或 SOCKS 代理打开网页。如果只使用 TUN 模式，Clatch 可能在代理接管前拦住发往网站 IP 或 Fake-IP 的数据包。
-2. 先填写**远端代理服务器的 IPv4 地址**，再填入需要直连的 DNS、DHCP 或局域网服务地址，每行一个 IPv4 地址或对齐的 CIDR 网段。客户端优先读取 `%LOCALAPPDATA%\Clatch\windows.json`，仅在该文件不存在时才导入可执行文件旁的 `windows.json`。已保存的文件损坏时会提示错误。
-3. 用**查找**、**添加**或**删除…**编辑草稿。删除时需精确匹配条目并确认。点**预览规则**可以离线检查当前草稿。修改草稿会清除上次的核验结果。
-4. 点**启用保护…**并核对放行范围。若 Windows 提示需要提权，客户端会先保存草稿。请在管理员窗口中重新核对列表，再点**启用保护…**并确认。提权本身不会自动应用规则。
-5. 点**刷新**，核对已安装的规则与当前列表是否一致。权限不足时，点**管理员模式…**。**待核验**表示客户端尚无法确定防护状态。即使应用规则失败，草稿也可能已保存。处理错误后请重新核验，并测试代理连接。
+2. 点**管理白名单…** 或按 Ctrl+F 打开编辑器。先添加**远端代理服务器的 IPv4 地址**，再添加需要直连的 DNS、DHCP 或局域网服务地址。客户端优先读取 `%LOCALAPPDATA%\Clatch\windows.json`，仅在该文件不存在时才导入可执行文件旁的 `windows.json`。已保存的文件损坏时会提示错误。
+3. 搜索地址或网段，选中一行后点**移除所选条目…**。确认后会移除所有完全匹配的条目。按 Ctrl+E 可批量编辑，每行输入一个 IPv4 地址或对齐的 CIDR 网段。关闭白名单窗口会保留本次修改。
+4. 如需放行中国大陆 IPv4 网段的直连流量，点 **GeoIP CN** 旁的**更新…**。首次使用显示“未导入”。确认后，客户端从 V2Fly 下载数据并校验 SHA-256。更新只替换 CN 分组，**移除…**也只移除该分组，均保留手填条目。防护开启时，请确保客户端能通过本机代理访问 GitHub，可在启动前设置 `HTTPS_PROXY`。
+5. 修改后点**应用更改…**，核对放行范围并确认。若 Windows 需要提权，客户端会先保存白名单。请在管理员窗口中重新核对列表，再点**启用保护…**并确认。提权本身不会自动应用规则。
+6. 防护面板自动显示核验结果，核验失败时可点**重试**。权限不足时，点**管理员模式…**。白名单窗口的**刷新**会重新读取已保存的列表并核验防护，有未保存的改动时不可用。面板上的直连网段数包含回环网段，已被其他网段覆盖的条目不重复计算。即使应用失败，白名单也可能已保存。请处理错误后重新核验，并测试代理连接。
 
-托盘图标可用时，关闭或最小化窗口会收起到任务栏右下角。单击时钟旁的图标可重新打开窗口，右键可选择**管理白名单**、**暂停防护**或**退出客户端**。有未保存的草稿或正在暂停时，退出前需要再次确认。客户端会记住语言和暂停时长，默认时长为 15 分钟。
+托盘图标可用时，关闭或最小化防护面板会将面板收起。单击时钟旁的图标可重新打开面板，右键可选择**管理白名单**、**拦截日志**、**暂停防护**或**退出客户端**。有未保存的草稿或正在暂停时，退出前需要再次确认。客户端会记住语言和暂停时长，默认时长为 15 分钟。
 
 已核验且无未保存改动时可以暂停防护。确认暂停后临时允许直连，系统的其他防火墙规则仍然有效。收起窗口后计时继续。点**立即恢复**、到期或退出进程都会结束临时 WFP 会话。若提示正在重试恢复，请等待并核对最终状态。
 
 退出应用或重启 Windows 后，已安装的持久规则仍然生效。如果改动导致断网，点**解除保护…**并确认可移除 Clatch 规则，之后应用可在其他防火墙规则允许的范围内直连。配置文件损坏时仍可解除保护，也可使用下文的 [Windows 命令行](#windows-cli)。
+
+#### 查看 Windows 拦截日志
+
+在防护面板点**拦截日志…**，再复现问题。权限不足时，先在面板点**管理员模式…**，再打开日志。窗口只显示本次订阅期间由 Clatch 筛选器产生的 WFP 拦截事件。用 Ctrl+F 搜索应用、地址、端口或筛选器 ID，选中一行查看详情。系统未提供应用或端口时，窗口显示未知应用或仅显示地址。
+
+窗口仅在内存中保留最近 500 条，**停止记录**保留已有记录，**清空**或关闭窗口会清除记录。若规则已更换，请核验防护后点**重试**。Clatch 不会开启系统级事件收集。Windows 版使用持久 WFP 规则，无需 Mac 版的后台守护开关。
 
 <a id="windows-cli"></a>
 
@@ -408,6 +417,8 @@ Intel 或 AMD 电脑选择 `clatch-desktop-windows-amd64.exe`，Windows on Arm �
 <a id="desktop-rollback"></a>
 
 ## 升级或回退桌面客户端
+
+Windows 客户端将导入的 CN 网段写入与 `direct_cidrs` 同级的可选字段 `geoip_cn`。旧版不识别这个字段。回退前先移除分组并应用更改，或恢复兼容的配置备份并核验已安装的规则。
 
 同一时间只让一个客户端写入配置。切换版本前，完成或取消待处理操作，恢复暂停的防护，再退出当前客户端。避免同时用 CLI 修改策略。备份现有配置和策略，Windows 上还要备份已有的 `%LOCALAPPDATA%\Clatch\windows.json`。保留 Mac 上的 CLI 和已安装的防护。
 

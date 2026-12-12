@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"clatch-gateway/internal/client"
 	"clatch-gateway/internal/winguard"
 )
 
@@ -18,7 +19,7 @@ func TestWindowsPlanContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if text != "192.0.2.8/32\r\n198.51.100.0/24\r\n198.51.100.9/32" {
+	if text.Text != "192.0.2.8/32\r\n198.51.100.0/24\r\n198.51.100.9/32" {
 		t.Fatalf("loaded draft must retain redundant rows: %q", text)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "plan.json"))
@@ -38,12 +39,12 @@ func TestWindowsPlanContract(t *testing.T) {
 
 func TestDesktopPreviewUsesGuardPlan(t *testing.T) {
 	text := " 192.0.2.8 \r\n\r\n 192.0.2.8/32\n198.51.100.0/24 "
-	report, err := PreviewEntries(text)
+	report, err := PreviewEntries(client.WindowsDraft{Text: text})
 	if err != nil || !slices.Equal(report.DirectCIDRs, []string{"127.0.0.0/8", "192.0.2.8/32", "198.51.100.0/24"}) || report.Active {
 		t.Fatalf("preview: %+v, %v", report, err)
 	}
 	for _, invalid := range []string{"example.org", "::1", "192.0.2.8/24", "0.0.0.0/0", "0.0.0.0/1\n128.0.0.0/1"} {
-		if _, err := PreviewEntries(invalid); err == nil {
+		if _, err := PreviewEntries(client.WindowsDraft{Text: invalid}); err == nil {
 			t.Errorf("accepted %q", invalid)
 		}
 	}
@@ -60,7 +61,7 @@ func TestDesktopConfigImportAndPersistence(t *testing.T) {
 	check := func(wantText, wantPath string) {
 		t.Helper()
 		got, path, err := h.LoadEntries()
-		if err != nil || got != wantText || path != wantPath {
+		if err != nil || got.Text != wantText || len(got.GeoIPCN) != 0 || path != wantPath {
 			t.Fatalf("load: text=%q path=%q err=%v", got, path, err)
 		}
 	}
@@ -72,14 +73,14 @@ func TestDesktopConfigImportAndPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("192.0.2.1/32", adjacent)
-	if err := h.SaveEntries("198.51.100.14"); err != nil {
+	if err := h.SaveEntries(client.WindowsDraft{Text: "198.51.100.14"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.SaveEntries("198.51.100.14/24"); err == nil {
+	if err := h.SaveEntries(client.WindowsDraft{Text: "198.51.100.14/24"}); err == nil {
 		t.Fatal("invalid draft overwrote the previous saved entries")
 	}
 	check("198.51.100.14/32", settingsLabel)
-	if err := h.SaveEntries(""); err != nil {
+	if err := h.SaveEntries(client.WindowsDraft{Text: ""}); err != nil {
 		t.Fatal(err)
 	}
 	check("", settingsLabel)
@@ -117,5 +118,39 @@ func TestWindowsPreferences(t *testing.T) {
 		if p.Language != tc.wantLanguage || p.Minutes != tc.wantMinutes || !p.Chinese {
 			t.Errorf("preferences(%q,%q,true) = %+v", tc.language, tc.minutes, p)
 		}
+	}
+}
+
+func TestManagedGroupRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	saved := filepath.Join(dir, "windows.json")
+	h := &Host{
+		configPath: func() (string, error) { return saved, nil },
+		executable: func() (string, error) { return filepath.Join(dir, "test.exe"), nil },
+	}
+	// Include an explicit duplicate, a more-specific custom host and a CN-only row.
+	d := client.WindowsDraft{Text: "192.0.2.0/24\r\n192.0.2.5/32", GeoIPCN: []string{"192.0.2.0/24", "203.0.113.0/24"}}
+	if err := h.SaveEntries(d); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, _, err := h.LoadEntries()
+	if err != nil || !reflect.DeepEqual(d, reloaded) {
+		t.Fatal(reloaded, err)
+	}
+	report, err := h.PreviewEntries(reloaded)
+	if err != nil || !slices.Equal(report.DirectCIDRs, []string{"127.0.0.0/8", "192.0.2.0/24", "203.0.113.0/24"}) {
+		t.Fatal(report, err)
+	}
+	reloaded.GeoIPCN = nil
+	if err := h.SaveEntries(reloaded); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, _, err = h.LoadEntries()
+	if err != nil || reloaded.Text != d.Text || len(reloaded.GeoIPCN) != 0 {
+		t.Fatal(reloaded, err)
+	}
+	b, err := os.ReadFile(saved)
+	if err != nil || strings.Contains(string(b), "geoip_cn") {
+		t.Fatal(string(b), err)
 	}
 }

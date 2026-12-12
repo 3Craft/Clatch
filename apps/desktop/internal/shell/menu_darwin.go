@@ -129,34 +129,6 @@ func (a *application) openList() {
 	a.model.Control.Request(client.List, "")
 }
 
-func (a *application) openLog() {
-	if a.model.Control.State().Locked() {
-		return
-	}
-	if a.tray != nil {
-		a.main.Hide()
-	}
-	if a.logWindow == nil {
-		a.blocks = desktop.NewBlockView(a.model)
-		a.logWindow = mygo.NewWindow(mygo.WindowOptions{
-			Title: "Clatch", Hidden: true, Width: 800, Height: 586, MinWidth: 620, MinHeight: 492,
-			Content: ui.View(a.blocks.View),
-		})
-		a.interceptClose(a.logWindow, a.logWindow.Hide)
-		a.logWindow.OnHide(a.blocks.Close)
-		mygo.App.OnWillQuit(func(*mygo.QuitEvent) { a.blocks.Close() })
-		a.sync(a.model.Control.State())
-	}
-	if a.logWindow.IsMinimized() {
-		a.logWindow.Restore()
-	}
-	visible := a.logWindow.IsVisible()
-	a.logWindow.Show()
-	if !visible {
-		a.blocks.Log.Start()
-	}
-}
-
 func (a *application) sync(s client.State) {
 	a.scheduleExpiryCheck(s)
 	if a.logWindow != nil {

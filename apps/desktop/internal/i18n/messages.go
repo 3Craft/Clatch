@@ -41,6 +41,9 @@ func (l Locale) Status(s client.State) string {
 	if s.Busy == client.Resume {
 		return t("Resuming…", "正在恢复…")
 	}
+	if s.Busy == client.Refresh || !s.Mac && s.Busy == client.List {
+		return t("Checking…", "正在核验…")
+	}
 	switch s.Status.State {
 	case "healthy":
 		return t("Protected", "防护正常")
@@ -54,9 +57,6 @@ func (l Locale) Status(s client.State) string {
 		return t("Pending", "待确认")
 	case "unconfigured":
 		return t("Not configured", "未配置")
-	}
-	if s.Busy == client.Refresh {
-		return t("Checking…", "正在核验…")
 	}
 	return t("Unverified", "待核验")
 }
@@ -87,7 +87,7 @@ func (l Locale) Feedback(s client.State) string {
 		case errors.Is(err, client.ErrLastEntry):
 			return t("Keep at least one direct network.", "至少需保留一条直连网段。")
 		case errors.Is(err, client.ErrVerifyPermission):
-			return t("Reopen as administrator to verify installed rules. You can still edit and preview the list.", "请进入管理员模式核验已安装的规则。当前仍可编辑白名单和预览规则。")
+			return t("Reopen as administrator to verify protection. You can still edit the whitelist.", "请进入管理员模式核验防护。当前仍可编辑白名单。")
 		case errors.Is(err, client.ErrReaderUnavailable):
 			return t("Read-only service unavailable. Check the Clatch menu setup guide.", "无法连接只读服务。请按菜单栏安装指南检查服务。")
 		case errors.Is(err, client.ErrReaderQuery):
@@ -147,6 +147,12 @@ func (l Locale) Confirm(s client.State) Prompt {
 	p := s.Prompt
 	switch p.Action {
 	case client.UpdateGeoIP:
+		if !s.Mac {
+			return Prompt{t("Update GeoIP CN?", "更新 GeoIP CN？"),
+				t("Download the CN IPv4 networks from V2Fly and verify SHA-256. Custom entries stay intact. Choose “Apply changes…” to allow direct connections to these networks.",
+					"将从 V2Fly 下载 CN 的 IPv4 网段并校验 SHA-256，保留自定义条目。点“应用更改…”并确认后，才会放行这些网段的直连流量。"),
+				"", t("Update", "确认更新")}
+		}
 		source := "V2Fly"
 		if p.GeoIP.Preset == "loyalsoldier" {
 			source = "Loyalsoldier"
@@ -155,6 +161,10 @@ func (l Locale) Confirm(s client.State) Prompt {
 			fmt.Sprintf(t("Clatch will download GeoIP data from %s and verify its SHA-256 checksum. Applying the update may require administrator authorization. Custom entries will be preserved.",
 				"将从 %s 下载 GeoIP 数据并校验 SHA-256。应用更新时可能需要管理员授权，已有自定义条目会保留。"), source),
 			"", t("Update", "确认更新")}
+	case client.RemoveGeoIP:
+		return Prompt{t("Remove GeoIP CN?", "移除 GeoIP CN？"),
+			t("Remove the CN group from the draft. Custom entries stay intact. Apply the changes to update protection.",
+				"将从草稿中移除 CN 分组，保留自定义条目。应用更改后生效。"), "", t("Remove group", "移除分组")}
 	case client.EnableWatch:
 		return Prompt{t("Enable background guard?", "启用后台守护？"),
 			t("After authorization, macOS will start Clatch now and at boot. It checks PF rules and proxy interfaces every 3 seconds and repairs changes, even after you quit the menu app. Pauses are respected.",
@@ -176,8 +186,13 @@ func (l Locale) Confirm(s client.State) Prompt {
 		if len(s.Plan.DirectCIDRs) == 1 && s.Plan.DirectCIDRs[0] == "127.0.0.0/8" {
 			body = t("Loopback only. Your remote proxy will be disconnected. ", "仅放行回环地址，远端代理将断开。") + body
 		}
+		if n := len(s.WindowsCN); n > 0 {
+			body = fmt.Sprintf(t("Includes %d GeoIP CN networks. ", "包含 GeoIP CN 的 %d 个网段。"), n) + body
+		}
 		title, action := t("Enable protection?", "启用网络保护？"), t("Enable", "确认启用")
-		if s.Status.State == "healthy" {
+		if s.Edited() {
+			title, action = t("Apply whitelist and enable protection?", "应用白名单并启用保护？"), t("Apply", "确认应用")
+		} else if s.Status.State == "healthy" {
 			title, action = t("Reapply protection rules?", "重新应用防护规则？"), t("Reapply", "重新应用")
 		}
 		return Prompt{title, body, strings.Join(s.Plan.DirectCIDRs, "\n"), action}
@@ -185,12 +200,19 @@ func (l Locale) Confirm(s client.State) Prompt {
 		return Prompt{t("Remove protection?", "解除网络保护？"), t("Clatch will remove its rules from all interfaces. Apps may then connect directly, subject to other firewall rules.", "Clatch 将从所有网卡移除保护规则。应用随后可以直连网络，系统的其他防火墙规则仍然有效。"), "", t("Remove protection", "解除保护")}
 	case client.Elevate:
 		body := t("Review the settings and confirm the operation again in the new window.", "请在管理员窗口中核对设置并再次确认操作。")
+		var details string
 		if p.Save {
 			body += t(" The edited list will be saved before requesting access.", "请求权限前会保存当前白名单。")
+			if n := len(s.WindowsCN); n > 0 {
+				body += fmt.Sprintf(t(" Includes %d GeoIP CN networks.", "包含 GeoIP CN 的 %d 个网段。"), n)
+			}
+			if s.Plan != nil {
+				details = strings.Join(s.Plan.DirectCIDRs, "\n")
+			}
 		} else if s.Edited() {
 			body += t(" Unsaved edits will be lost.", "尚未保存的改动将丢失。")
 		}
-		return Prompt{t("Reopen as administrator?", "以管理员身份重新打开？"), body, "", t("Reopen", "重新打开")}
+		return Prompt{t("Reopen as administrator?", "以管理员身份重新打开？"), body, details, t("Reopen", "重新打开")}
 	case client.Pause:
 		body := fmt.Sprintf(t("Allow direct connections for %d minutes?", "允许直接连接 %d 分钟？"), p.Minutes)
 		if !s.Mac {
@@ -202,7 +224,7 @@ func (l Locale) Confirm(s client.State) Prompt {
 	case client.Add:
 		return Prompt{t("Allow this network?", "允许直连此网段？"), t("This change takes effect immediately.", "此改动立即生效。"), p.CIDR, t("Allow now", "立即放行")}
 	case client.Delete:
-		when := t("After applying this change", "应用后")
+		when := t("This removes all exact matches from the list. Once applied", "将移除所有完全匹配的条目。应用后")
 		if s.Mac {
 			when = t("This change takes effect immediately. After removal", "改动立即生效。移除后")
 		}

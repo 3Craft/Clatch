@@ -7,6 +7,7 @@ type Action int
 const (
 	Show Action = iota + 1
 	Whitelist
+	BlockLog
 	Pause
 	Quit
 	Lost
@@ -14,16 +15,16 @@ const (
 )
 
 type Menu struct {
-	Show, Whitelist, Pause, Quit string
-	Busy, Paused, PauseDisabled  bool
+	Show, Whitelist, Log, Pause, Quit string
+	Busy, Paused, PauseDisabled       bool
 }
 
 func (m Menu) enabled(action Action) bool {
 	switch action {
 	case Show:
 		return true
-	case Whitelist:
-		return !m.Busy && !m.Paused
+	case Whitelist, BlockLog:
+		return !m.Busy
 	case Pause:
 		return !m.Busy && !m.PauseDisabled
 	case Quit:

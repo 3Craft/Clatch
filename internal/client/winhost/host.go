@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"clatch-gateway/internal/client"
+	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/winguard"
 )
 
@@ -34,28 +35,32 @@ func (h *Host) ConfigPath() (string, error) {
 	return settingsLabel, nil
 }
 
-func (h *Host) LoadEntries() (text, source string, err error) {
+func (h *Host) LoadEntries() (draft client.WindowsDraft, source string, err error) {
 	path, err := h.configPath()
 	if err != nil {
-		return "", "", err
+		return draft, "", err
 	}
 	exe, err := h.executable()
 	if err != nil {
-		return "", settingsLabel, err
+		return draft, settingsLabel, err
 	}
-	text, source, err = loadFrom(path, filepath.Join(filepath.Dir(exe), "windows.json"))
+	draft, source, err = loadFrom(path, filepath.Join(filepath.Dir(exe), "windows.json"))
 	if source == path {
 		source = settingsLabel
 	}
-	return text, source, err
+	return draft, source, err
 }
 
-func (*Host) PreviewEntries(text string) (winguard.Report, error) {
-	return PreviewEntries(text)
+func (*Host) DownloadGeoIPCN(ctx context.Context, previous []string) ([]string, error) {
+	return policy.DownloadGeoIPCN(ctx, previous, nil)
 }
 
-func (h *Host) SaveEntries(text string) error {
-	return h.save(ParseEntries(text))
+func (*Host) PreviewEntries(draft client.WindowsDraft) (winguard.Report, error) {
+	return PreviewEntries(draft)
+}
+
+func (h *Host) SaveEntries(draft client.WindowsDraft) error {
+	return h.save(draftConfig(draft))
 }
 
 func (h *Host) save(cfg winguard.Config) error {
@@ -71,11 +76,11 @@ func (h *Host) save(cfg winguard.Config) error {
 
 // ApplyEntries saves the approved draft atomically before touching WFP.
 // A failed WFP transaction leaves that draft available for correction.
-func (h *Host) ApplyEntries(ctx context.Context, text string) (winguard.Report, error) {
+func (h *Host) ApplyEntries(ctx context.Context, draft client.WindowsDraft) (winguard.Report, error) {
 	if err := ctx.Err(); err != nil {
 		return winguard.Report{}, err
 	}
-	cfg := ParseEntries(text)
+	cfg := draftConfig(draft)
 	if err := h.save(cfg); err != nil {
 		return winguard.Report{}, fmt.Errorf("save windows.json: %w", err)
 	}
@@ -88,10 +93,10 @@ func (h *Host) ApplyEntries(ctx context.Context, text string) (winguard.Report, 
 	return report, nil
 }
 
-func (h *Host) VerifyEntries(ctx context.Context, text string) (winguard.Report, error) {
+func (h *Host) VerifyEntries(ctx context.Context, draft client.WindowsDraft) (winguard.Report, error) {
 	ctx, cancel := context.WithTimeout(ctx, guardTimeout)
 	defer cancel()
-	report, err := h.verify(ctx, ParseEntries(text))
+	report, err := h.verify(ctx, draftConfig(draft))
 	// Missing permissions and drift must never be presented as "off".
 	if errors.Is(err, winguard.ErrNotInstalled) {
 		return report, nil
@@ -112,9 +117,9 @@ func (h *Host) RemoveGuard(ctx context.Context) (winguard.Report, error) {
 // TimedPause is intentionally not subject to guardTimeout. The caller owns
 // the context for the lifetime of the dynamic WFP session. Returning early
 // would lose notification of a failed close while the guard is still paused.
-func (h *Host) TimedPause(ctx context.Context, text string, duration time.Duration, started func(time.Time), closingError func(error)) error {
+func (h *Host) TimedPause(ctx context.Context, draft client.WindowsDraft, duration time.Duration, started func(time.Time), closingError func(error)) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return h.pause(ctx, ParseEntries(text), duration, started, closingError)
+	return h.pause(ctx, draftConfig(draft), duration, started, closingError)
 }
