@@ -72,7 +72,7 @@ define build_bpf_container
 		sh -ec 'clang $(BPF_CFLAGS) -I/usr/include/$$(cc -dumpmachine) -c bpf/guard.bpf.c -o $(BPF_OBJECT)'
 endef
 
-.PHONY: help build linux darwin windows windows-desktop bpf bpf-container release release-cli checksums verify-checksums finalize-release clean \
+.PHONY: help build linux darwin windows windows-cli windows-desktop bpf bpf-container release release-cli checksums verify-checksums finalize-release clean \
 	fmt fmt-check vet vet-all vet-bpf test test-bpf bench check-cross check-sh smoke verify verify-quick \
 	all macos macos-all release-binaries
 
@@ -84,7 +84,9 @@ linux: $(LINUX_BINARIES) ## Build all Linux/OpenWrt binaries with embedded eBPF
 
 darwin: $(DARWIN_BINARIES) ## Build all macOS binaries (arm64, amd64)
 
-windows: $(WINDOWS_BINARIES) $(WINDOWS_DESKTOP_BINARIES) ## Build Windows CLI and desktop executables (amd64, arm64)
+windows: windows-cli $(WINDOWS_DESKTOP_BINARIES) ## Build Windows CLI and desktop executables (amd64, arm64)
+
+windows-cli: $(WINDOWS_BINARIES) ## Build Windows CLI executables (amd64, arm64)
 
 windows-desktop: ## Package Windows executables with icons and manifests (amd64, arm64)
 	@GO="$(GO)" bash $(DESKTOP_DIR)/packaging/windows/package.sh "$(abspath $(DIST_DIR))" "$(VERSION)"
@@ -130,8 +132,20 @@ else
 endif
 endif
 
+# Only a Mac can sign and notarize Mach-O binaries. Stage each CLI so a
+# signing failure never replaces an existing release asset with unsigned bytes.
+ifeq ($(shell $(GO) env GOHOSTOS),darwin)
+.PHONY: force-darwin-sign
+force-darwin-sign:
+
+$(DIST_DIR)/clatch-darwin-%: force-darwin-sign
+	$(call build_go,$(@D)/.unsigned/$(@F),GOOS=darwin GOARCH=$*,)
+	@bash $(DESKTOP_DIR)/packaging/macos/package.sh cli "$(@D)/.unsigned/$(@F)" "$(@D)" "$(VERSION)"
+	@mv -f "$(@D)/.unsigned/$(@F)" "$@"
+else
 $(DIST_DIR)/clatch-darwin-%: $(BUILD_SOURCES)
 	$(call build_go,$@,GOOS=darwin GOARCH=$*,)
+endif
 
 $(DIST_DIR)/clatch-windows-%.exe: $(BUILD_SOURCES)
 	$(call build_go,$@,GOOS=windows GOARCH=$*,)
@@ -330,7 +344,11 @@ force-desktop:
 $(WINDOWS_DESKTOP_BINARIES): windows-desktop
 	@test -s "$@"
 
-$(DIST_DIR)/clatch-desktop-darwin-%: force-desktop
+$(DIST_DIR)/clatch-reader-darwin-%: force-desktop
+	@mkdir -p "$(dir $@)"
+	CGO_ENABLED=0 GOOS=darwin GOARCH=$* $(GO) build -trimpath -ldflags='-s -w' -o "$@" ./cmd/clatch-reader
+
+$(DIST_DIR)/clatch-desktop-darwin-%: force-desktop $(DIST_DIR)/clatch-reader-darwin-%
 	@mkdir -p "$(dir $@)"
 	cd $(DESKTOP_DIR) && CGO_ENABLED=0 GOOS=darwin GOARCH=$* $(GO) build $(DESKTOP_BUILD_FLAGS) -ldflags='$(DESKTOP_LDFLAGS)' -o "$(abspath $@)" .
 

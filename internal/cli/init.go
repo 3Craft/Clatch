@@ -345,6 +345,12 @@ func runInitMacOS(args []string) (inspection, error) {
 	if proxyCfg == "" {
 		proxyCfg = detectDefaultMihomoConfig()
 	}
+	if anchor == "" {
+		anchor = policy.DefaultMacOSAnchor
+	}
+	if !policy.ValidMacOSAnchor(anchor) {
+		return inspection{jsonMode: jsonMode}, usageError("invalid macOS PF anchor")
+	}
 	if tunDevice == "" && len(tunCIDRs) == 0 {
 		tunCIDRs = policy.DefaultMacOSTUNMatchCIDRs()
 	}

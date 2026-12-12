@@ -22,9 +22,9 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: '**/go.sum'
 
-      - name: Build CLI binaries including embedded eBPF
+      - name: Build Linux CLI binaries with embedded eBPF and Windows CLIs
         run: |
-          make -j4 release-cli BPF_MODE=container VERSION="$GITHUB_REF_NAME" COMMIT="${GITHUB_SHA::7}" BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          make -j4 linux windows-cli BPF_MODE=container VERSION="$GITHUB_REF_NAME" COMMIT="${GITHUB_SHA::7}" BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           make smoke SMOKE_BIN=./dist/clatch-linux-amd64 SMOKE_EXPECT_BPF=1
           test "$(./dist/clatch-linux-amd64 version --short)" = "$GITHUB_REF_NAME"
 
@@ -36,7 +36,10 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: release-binaries
-          path: dist/clatch-*
+          path: |
+            dist/clatch-linux-*
+            dist/clatch-windows-*.exe
+            dist/clatch-desktop-windows-*.exe
           if-no-files-found: error
 
   macos:
@@ -50,7 +53,7 @@ jobs:
           go-version-file: apps/desktop/go.mod
           cache-dependency-path: apps/desktop/go.sum
 
-      - name: Build macOS applications and package both architectures
+      - name: Build and sign macOS CLI binaries and applications for both architectures
         id: package
         env:
           MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
@@ -64,7 +67,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: release-macos
-          path: dist/clatch-desktop-darwin-*.zip
+          path: |
+            dist/clatch-darwin-*
+            dist/clatch-desktop-darwin-*.zip
           if-no-files-found: error
 
   publish:
@@ -87,12 +92,18 @@ jobs:
           case "$NOTARIZED" in
             true)
               suffix=
-              echo 'The macOS apps are signed with Developer ID and notarized.' > macos-release.md ;;
+              echo 'The macOS CLI binaries and apps are signed with Developer ID and notarized.' > macos-release.md ;;
             false)
               suffix=-adhoc
-              echo 'The macOS archives marked **-adhoc** are ad hoc signed and have **not** been notarized by Apple.' > macos-release.md ;;
+              echo 'The standalone macOS CLI binaries and the **-adhoc** app archives use ad hoc signatures. Neither has been notarized by Apple.' > macos-release.md ;;
             *) echo 'Missing macOS signing status.' >&2; exit 1 ;;
           esac
+          cat >> macos-release.md <<'NOTES'
+
+          **Mac upgrades** — Update the CLI, ClatchMenu and its bundled reader together. Existing PF anchors and watch jobs keep their names until you opt in. Run `sudo clatch install migrate-identity` to preview the migration.
+          NOTES
+          printf '\n[Mac upgrade guide](%s/blob/%s/docs/guide.md#macos-identity) · [Mac 升级指南](%s/blob/%s/docs/guide.zh_CN.md#macos-identity)\n' \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA" >> macos-release.md
           make finalize-release MACOS_ZIP_SUFFIX="$suffix"
           cd dist
           sha256sum -c SHA256SUMS

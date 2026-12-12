@@ -125,7 +125,12 @@ func (e *Engine) Watch(ctx context.Context, opts WatchOptions, explicit bool, ou
 			}
 			if insp.Expired {
 				if pd, ok := d.(PauseDriver); ok {
-					res, rErr := pd.Resume(ctx, cfg, ResumeOptions{ConfigPath: cfg.Path})
+					// A newer pause or the timer may have won the lock since Inspect.
+					res, rErr := pd.Resume(ctx, cfg, ResumeOptions{ConfigPath: cfg.Path, ExpectedNonce: insp.State.Nonce})
+					if rErr == nil && res.Skipped {
+						lastKey = ""
+						return nil
+					}
 					ev := WatchEvent{
 						Timestamp: time.Now().UTC().Format(time.RFC3339),
 						Mode:      string(cfg.Mode),

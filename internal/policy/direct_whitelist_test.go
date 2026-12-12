@@ -26,6 +26,40 @@ func setupRoutedFixture(t *testing.T, networksJSON string) (string, string) {
 	return cfgPath, policyPath
 }
 
+func TestWhitelistSources(t *testing.T) {
+	_, path := setupRoutedFixture(t, `["192.0.2.0/24", "198.51.100.8/32"]`)
+	snapshot := `{"schema":1,"codes":["cn"],"networks":["192.0.2.0/25", "198.51.100.8/32"]}`
+	write := func(data string) {
+		t.Helper()
+		if err := os.WriteFile(GeoIPStatePath(path), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(snapshot)
+	result, err := ManagePolicyFileWhitelist(DirectWhitelistRequest{Action: "show"}, path, nil)
+	if err != nil || result.Sources == nil || !slices.Equal(result.Sources.CustomNetworks, []string{"192.0.2.0/24"}) {
+		t.Fatalf("lost broader custom prefix: %+v, %v", result.Sources, err)
+	}
+	result, err = ManagePolicyFileWhitelist(DirectWhitelistRequest{Action: "remove", Inputs: []string{"192.0.2.0/24"}}, path, nil)
+	if err != nil || result.Sources == nil || result.Sources.CustomNetworks == nil || len(result.Sources.CustomNetworks) != 0 || result.TotalNetworks != 1 {
+		t.Fatalf("GeoIP-only policy: %+v, %v", result.Sources, err)
+	}
+	src, err := ReadSource(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src.Metadata["geoip"] = map[string]any{"sha256": "different"}
+	if whitelistSources(path, src.Metadata, src.Prefixes) != nil {
+		t.Fatal("used mismatched snapshot")
+	}
+	for _, data := range []string{"bad json", strings.Replace(snapshot, "cn", "", 1), strings.Replace(snapshot, "/25", "/0", 1)} {
+		write(data)
+		if whitelistSources(path, nil, src.Prefixes) != nil {
+			t.Fatal("used invalid snapshot")
+		}
+	}
+}
+
 func TestDirectWhitelistShowAddRemoveAndRollback(t *testing.T) {
 	cfgPath, policyPath := setupRoutedFixture(t, `["10.0.0.0/8","198.51.100.10/32"]`)
 

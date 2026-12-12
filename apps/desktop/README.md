@@ -12,7 +12,9 @@ The desktop module pins [MyGo](https://mygo.run/) in [go.mod](go.mod) and uses t
 | Privileged operations and preferences | [macOS CLI adapter](../../internal/client/maccli), [Windows adapter](../../internal/client/winhost) |
 | CLI entry point, commands and example wire data | [Entry point](../../cmd/clatch), [commands](../../internal/cli), [contract fixtures](../../testdata/contracts) |
 
-Keep firewall operations out of the views. On macOS, explicit actions call the installed CLI after administrator authorization. On Windows, the adapter calls [winguard](../../internal/winguard) in process. The controller sends results back to the UI thread. The tray and all windows share that controller.
+Keep firewall operations out of the views. On macOS, the [on-demand reader](../../cmd/clatch-reader) provides status and whitelist queries to the local account selected at installation. Changes call the installed CLI after administrator authorization. On Windows, the adapter calls [winguard](../../internal/winguard) in process. The controller sends results back to the UI thread. The tray and all windows share that controller.
+
+[Product identifiers](../../internal/identity/identity.go) share the `work.ontology.clatch` prefix. The menu bundle and preferences use `.menu`, the signed reader and its launchd job use `.reader`, and the standalone signed CLI uses `.cli`. The `.watch` job runs the CLI. New PF configurations use `.guard`. The Windows MyGo package uses `.desktop` while retaining the publisher, configuration path and WFP identifiers. See [upgrading existing Macs](../../docs/guide.md#macos-identity).
 
 ## Develop and check
 
@@ -26,17 +28,17 @@ These opt-in tests change live protection. Run them only in a disposable VM from
 
 | Guest | Test and prerequisites |
 | --- | --- |
-| macOS | [TestIsolatedMacLifecycle](../../internal/client/maccli/live_darwin_test.go) requires root, `CLATCH_TEST_MACOS_LIVE=isolated-vm`, a trusted CLI and a healthy `com.clatch.menu.lab` installation with exactly `192.0.2.12/32` and `198.51.100.0/24`. The test checks changes, independent reads, pause and resume. |
+| macOS | [TestIsolatedMacLifecycle](../../internal/client/maccli/live_darwin_test.go) requires root, `CLATCH_TEST_MACOS_LIVE=isolated-vm`, a trusted CLI and a healthy `work.ontology.clatch.menu.lab` installation with exactly `192.0.2.12/32` and `198.51.100.0/24`. The test checks changes, independent reads, pause and resume. |
 | Windows | [TestWindowsGuardLive](../../internal/client/winhost/live_windows_test.go) requires administrator rights, `CLATCH_TEST_WINDOWS_LIVE=isolated-vm`, no connected interfaces and no existing Clatch rules. It checks early recovery, expiry, abrupt process exit and cleanup. |
 
 Use a standard user session to check the actual authorization dialog and its cancel path separately. An elevated test cannot establish that the dialog appeared. Check status after switching clients and after every failed operation.
 
 ## Package a release
 
-Run Make targets from the repository root with a clean output directory and the intended `VERSION`. The [release workflow](../../.github/workflows/release.yml) runs on `v*` tags. Its jobs build eight CLI binaries with the root toolchain, two Windows executables and two Mac archives. Only the final job publishes.
+Run Make targets from the repository root with a clean output directory and the intended `VERSION`. The [release workflow](../../.github/workflows/release.yml) runs on `v*` tags. Linux runners build four Linux CLIs, two Windows CLIs and two Windows apps. A Mac runner builds both Darwin CLIs and two Mac archives. Only the final job publishes.
 
 - `make windows-desktop` uses [the pinned MyGo packager](packaging/windows/package.sh) in a temporary directory to embed the application icon, version and DPI manifest. The workflow does not apply Authenticode signatures.
-- On macOS, `make macos-menu` creates the host's app bundle. `make macos-packages` creates separate arm64 and amd64 ZIPs. [The packager](packaging/macos/package.sh) defaults to ad hoc signing (`-adhoc`). Setting only `MACOS_SIGN_IDENTITY` produces `-unnotarized`. Supplying a Developer ID Application identity and `MACOS_NOTARY_PROFILE` submits the app to Apple. The suffix is removed only after acceptance, stapling and validation.
+- On macOS, `make darwin` builds and signs both CLI binaries. `make macos-menu` creates the host's app bundle. `make macos-packages` creates separate arm64 and amd64 ZIPs. [The packager](packaging/macos/package.sh) defaults to ad hoc signing (`-adhoc`). Setting only `MACOS_SIGN_IDENTITY` produces `-unnotarized`. Supplying a Developer ID Application identity and `MACOS_NOTARY_PROFILE` submits each CLI and app separately. Both require acceptance. Only the app is stapled and validated. CLI filenames stay unchanged. Cross-compiling on another OS skips Mac signing.
 - The [GitHub-hosted macOS job](packaging/macos/release.sh) needs all six secrets below for notarization. With none, it labels both archives `-adhoc` and discloses this in the release notes. Incomplete configuration, signing errors or notarization failures stop publication.
 
 | GitHub secrets | Purpose |
@@ -62,7 +64,9 @@ For a local check, stage only the 12 finished assets together in `dist/`. Run `m
 | 需要权限的操作和偏好设置 | [macOS CLI 适配器](../../internal/client/maccli)、[Windows 适配器](../../internal/client/winhost) |
 | CLI 入口、命令实现和数据示例 | [入口](../../cmd/clatch)、[命令](../../internal/cli)、[契约样本](../../testdata/contracts) |
 
-视图只负责交互。macOS 由用户发起操作并完成管理员授权后，调用已安装的 CLI。Windows 适配器在进程内调用 [winguard](../../internal/winguard)。托盘和所有窗口共用一个控制器，由控制器把异步结果送回界面线程。
+视图只负责交互。macOS 通过[按需启动的只读服务](../../cmd/clatch-reader)向安装时指定的本机账户提供状态和白名单查询。修改操作经管理员授权后调用已安装的 CLI。Windows 适配器在进程内调用 [winguard](../../internal/winguard)。托盘和所有窗口共用一个控制器，由控制器把异步结果送回界面线程。
+
+[产品标识](../../internal/identity/identity.go)统一使用 `work.ontology.clatch` 前缀。菜单应用和偏好域使用 `.menu`，只读服务签名和 launchd 任务使用 `.reader`，独立命令行程序签名使用 `.cli`。后台任务 `.watch` 负责运行 CLI。新配置的 PF 锚点使用 `.guard`。Windows MyGo 打包标识使用 `.desktop`，发布者、配置路径和 WFP 标识保持不变。详见[升级已有 Mac 安装](../../docs/guide.zh_CN.md#macos-identity)。
 
 ### 开发与检查
 
@@ -76,17 +80,17 @@ For a local check, stage only the 12 finished assets together in `dist/`. Run `m
 
 | 系统 | 测试与前提条件 |
 | --- | --- |
-| macOS | [TestIsolatedMacLifecycle](../../internal/client/maccli/live_darwin_test.go) 需要 root、`CLATCH_TEST_MACOS_LIVE=isolated-vm` 和受信任的 CLI。测试锚点 `com.clatch.menu.lab` 必须已正常启用，策略仅含 `192.0.2.12/32` 和 `198.51.100.0/24`。测试核对增删、重新读取、暂停和恢复。 |
+| macOS | [TestIsolatedMacLifecycle](../../internal/client/maccli/live_darwin_test.go) 需要 root、`CLATCH_TEST_MACOS_LIVE=isolated-vm` 和受信任的 CLI。测试锚点 `work.ontology.clatch.menu.lab` 必须已正常启用，策略仅含 `192.0.2.12/32` 和 `198.51.100.0/24`。测试核对增删、重新读取、暂停和恢复。 |
 | Windows | [TestWindowsGuardLive](../../internal/client/winhost/live_windows_test.go) 需要管理员权限和 `CLATCH_TEST_WINDOWS_LIVE=isolated-vm`，所有非回环网卡均须断开，且没有已安装的 Clatch 规则。测试核对提前恢复、自动到期、进程突然退出和规则清理。 |
 
 另用普通用户会话检查系统授权弹窗及取消操作。已提权的测试无法证明实际弹出了授权框。切换客户端或操作失败后，都要重新核验系统状态。
 
 ### 打包与发布
 
-在仓库根目录执行 Make 命令，使用干净的输出目录和目标 `VERSION`。[发布工作流](../../.github/workflows/release.yml)由 `v*` 标签触发，分别构建八个命令行程序、两个 Windows 图形程序和两个 Mac 压缩包，由最后一个任务统一发布。
+在仓库根目录执行 Make 命令，使用干净的输出目录和目标 `VERSION`。[发布工作流](../../.github/workflows/release.yml)由 `v*` 标签触发，在 Linux 上构建四个 Linux CLI、两个 Windows CLI 和两个 Windows 图形程序，在 Mac 上构建两个 Darwin CLI 和两个 Mac 压缩包。最后一个任务统一发布。
 
 - `make windows-desktop` 通过[打包脚本](packaging/windows/package.sh)在临时目录中使用固定版本的 MyGo 工具，嵌入应用图标、版本和 DPI 清单。工作流没有配置 Authenticode 签名。
-- 在 macOS 上，`make macos-menu` 构建本机架构的应用，`make macos-packages` 分别打包 arm64 和 amd64。[打包脚本](packaging/macos/package.sh)默认使用临时签名，文件名带 `-adhoc`。只配置 `MACOS_SIGN_IDENTITY` 时文件名带 `-unnotarized`。同时提供 Developer ID Application 身份和 `MACOS_NOTARY_PROFILE` 会向 Apple 提交公证申请。只有公证通过、票据装订并验证后，文件名才省略后缀。
+- 在 macOS 上，`make darwin` 构建并签名两个架构的 CLI，`make macos-menu` 构建本机架构的应用，`make macos-packages` 分别打包 arm64 和 amd64。[打包脚本](packaging/macos/package.sh)默认使用临时签名，文件名带 `-adhoc`。只配置 `MACOS_SIGN_IDENTITY` 时文件名带 `-unnotarized`。同时提供 Developer ID Application 身份和 `MACOS_NOTARY_PROFILE` 会为每个 CLI 和应用分别提交公证申请，均须通过。仅应用包需要装订和验证票据。CLI 文件名保持不变。在其他系统上交叉编译会跳过 Mac 签名。
 - [GitHub 托管的 macOS 发布任务](packaging/macos/release.sh)需要完整配置下列六个机密变量才会申请公证。全部留空时，两份压缩包都带 `-adhoc`，发行说明也会标明未公证。只配置部分变量、签名失败或公证失败都会阻止发布。
 
 | GitHub 机密变量 | 用途 |

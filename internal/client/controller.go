@@ -26,6 +26,8 @@ const (
 	Add
 	Delete
 	ConfirmQuit
+	EnableWatch
+	DisableWatch
 )
 
 type Confirmation struct {
@@ -52,9 +54,13 @@ type State struct {
 	Plan                 *winguard.Report
 	Retrying, Exit       bool
 
-	// A nil list indicates that the user has not authorized a successful read.
-	Networks []string
+	// Only custom entries can be edited. An empty slice is a loaded
+	// GeoIP-only list, while nil indicates no successful read.
+	Networks   []string
+	GeoIPCodes []string
 }
+
+func (s State) LastNetwork() bool { return len(s.Networks) <= 1 && len(s.GeoIPCodes) == 0 }
 
 func (s State) IsChinese() bool { return s.Language == "zh" || s.Language == "system" && s.Chinese }
 func (s State) Edited() bool    { return s.Draft != s.Saved }
@@ -76,6 +82,11 @@ func (s State) Can(a Action) bool {
 		return true
 	case List:
 		return s.Mac
+	case EnableWatch:
+		return s.Mac && s.Status.State == "healthy" && !s.Status.CanResume &&
+			(s.Status.WatchService == "absent" || s.Status.WatchService == "unloaded")
+	case DisableWatch:
+		return s.Mac && (s.Status.WatchService == "loaded" || s.Status.WatchService == "unloaded")
 	case Add, Delete:
 		return !s.Mac || s.Networks != nil && !s.Status.CanResume
 	case Apply, Preview, Disable:
@@ -249,7 +260,7 @@ func (c *Controller) Request(a Action, value string) {
 				c.publish()
 				return
 			}
-			if len(s.Networks) <= 1 {
+			if s.LastNetwork() {
 				s.Problem = ErrLastEntry
 				c.publish()
 				return
@@ -380,6 +391,8 @@ func (c *Controller) macRequest(p Confirmation) (r response) {
 	switch p.Action {
 	case Refresh:
 		r.status, r.err = c.mac.Status(ctx)
+	case EnableWatch, DisableWatch:
+		r.status, r.err = c.mac.SetWatchService(ctx, p.Action == EnableWatch)
 	case Pause:
 		r.status, r.err = c.mac.Pause(ctx, time.Duration(p.Minutes)*time.Minute)
 	case Resume:
@@ -398,17 +411,29 @@ func (c *Controller) finishMac(p Confirmation, r response) {
 	s := &c.state
 	s.Problem = r.err
 	if r.err != nil {
-		if p.Action != List && !(s.Status.CanResume && errors.Is(r.err, ErrCancelled)) {
+		unauthorized := errors.Is(r.err, ErrCancelled) || errors.Is(r.err, ErrTouchID)
+		watchChange := p.Action == EnableWatch || p.Action == DisableWatch
+		if watchChange && unauthorized {
+			return
+		}
+		if p.Action != List && !(s.Status.CanResume && unauthorized) {
+			// A failed check provides no evidence of health or of recovery.
+			canResume := (p.Action == Refresh || watchChange) && s.Status.CanResume
 			s.invalidate()
+			s.Status.CanResume = canResume
 		}
 		if p.Action == List || p.Action == Add || p.Action == Delete {
-			s.Networks = nil
+			s.Networks, s.GeoIPCodes = nil, nil
 		}
 		return
 	}
 	switch p.Action {
+	case Pause:
+		// A pause receipt contains only the lease. It leaves launchd alone.
+		r.status.WatchService = s.Status.WatchService
+		s.setStatus(r.status)
 	case List, Add, Delete:
-		s.Networks = r.list.Networks
+		s.Networks, s.GeoIPCodes = r.list.Networks, r.list.GeoIPCodes
 		if r.list.Applied {
 			s.invalidate()
 			s.LastAction = p.Action

@@ -1,6 +1,6 @@
 {
   "name": "Clatch",
-  "identifier": "org.3craft.clatch.desktop",
+  "identifier": "work.ontology.clatch.desktop",
   "main": "../..",
   "icon": "../../assets/clatch-mark.png",
   "publisher": "3Craft",

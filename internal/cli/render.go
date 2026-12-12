@@ -13,6 +13,7 @@ import (
 	"clatch-gateway/internal/engine"
 	"clatch-gateway/internal/firewall"
 	"clatch-gateway/internal/health"
+	"clatch-gateway/internal/identity"
 	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/system"
 )
@@ -132,7 +133,7 @@ func runPF(args []string, stdout, stderr io.Writer) (inspection, error) {
 		fs := newFlagSet("pf launchd")
 		fmtOpts.bind(fs)
 		fs.StringVar(&cfgFlag, "config", "", "macOS config path")
-		fs.StringVar(&label, "label", "com.clatch.guard", "LaunchDaemon label")
+		fs.StringVar(&label, "label", identity.Watch, "LaunchDaemon label")
 		fs.StringVar(&output, "output", "", "write plist to file")
 		fs.BoolVar(&force, "force", false, "overwrite output file")
 		fs.BoolVar(&syncMihomo, "sync-mihomo", false, "pass --sync-mihomo")
@@ -156,6 +157,9 @@ func runPF(args []string, stdout, stderr io.Writer) (inspection, error) {
 			cfgPath = cfgFlag
 		} else if len(pos) == 1 {
 			cfgPath = pos[0]
+		}
+		if label == "" {
+			label = identity.Watch
 		}
 		plist := firewall.RenderMacOSLaunchDaemon(label, "/usr/local/bin/clatch", cfgPath, time.Duration(interval)*time.Second, syncMihomo, dnsServer)
 		if output != "" {

@@ -1,5 +1,5 @@
 // Package maccli adapts the installed macOS CLI to the desktop client.
-// Only explicit user actions invoke the administrator prompt.
+// Reads use a local, read-only service. Only changes can request authorization.
 package maccli
 
 import (
@@ -14,7 +14,9 @@ import (
 )
 
 type Host struct {
-	run func(context.Context, string, string, ...string) ([]byte, error)
+	query   func(context.Context, string) (reply, error)
+	run     func(context.Context, string, string, ...string) ([]byte, error)
+	touchID func(context.Context, string) ([]byte, error)
 }
 
 var _ client.Mac = (*Host)(nil)
@@ -55,8 +57,8 @@ type request struct {
 func (r request) command() (string, error) {
 	const status = `exec "$cli" status --json`
 	switch r.action {
-	case "status":
-		return status, nil
+	case "enable-watch", "disable-watch":
+		return `"$cli" install ` + r.action + " >/dev/null\n" + status, nil
 	case "resume":
 		return `"$cli" resume >/dev/null` + "\n" + status, nil
 	case "pause":
@@ -64,8 +66,6 @@ func (r request) command() (string, error) {
 			return "", client.ErrMinutes
 		}
 		return fmt.Sprintf(`exec "$cli" pause --for %dm --json`, r.duration/time.Minute), nil
-	case "show":
-		return `exec "$cli" whitelist show --all --json`, nil
 	case "add", "remove":
 		network, err := client.CanonicalIPv4(r.cidr)
 		if err != nil {
@@ -77,13 +77,30 @@ func (r request) command() (string, error) {
 	}
 }
 
+// LAPolicyDeviceOwnerAuthenticationWithBiometrics = 1. Query eligibility
+// without prompting. The lid, sensor and lockout can change between clicks.
+const checkBiometry = `ObjC.import("LocalAuthentication")
+$.LAContext.alloc.init.canEvaluatePolicyError(1, Ref())`
+
+func (h *Host) canUseTouchID(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	out, err := h.run(ctx, checkBiometry, "/usr/bin/osascript", "-l", "JavaScript", "-")
+	return err == nil && string(bytes.TrimSpace(out)) == "true"
+}
+
 func (h *Host) authorized(ctx context.Context, r request) ([]byte, error) {
 	command, err := r.command()
 	if err != nil {
 		return nil, err
 	}
-	// Pass the script through stdin. Authorize only this request, including
-	// the status read after resume. Never retry a timed-out mutation.
+	// Both routes authorize exactly one request, including the status read
+	// after resume or service changes. Never replay a mutation through another prompt.
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	if h.touchID != nil && h.canUseTouchID(ctx) {
+		return h.touchID(ctx, preflight+command)
+	}
 	script := `try
   return do shell script ` + strconv.Quote(preflight+command) + ` with administrator privileges without altering line endings
 on error msg number n
@@ -91,8 +108,6 @@ on error msg number n
   error msg number n
 end try
 `
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
 	data, err := h.run(ctx, script, "/usr/bin/osascript", "-")
 	if err != nil {
 		return nil, err
@@ -104,7 +119,14 @@ end try
 }
 
 func (h *Host) Status(ctx context.Context) (client.Status, error) {
-	return h.readStatus(ctx, request{action: "status"})
+	r, err := h.query(ctx, "status")
+	if err != nil {
+		return client.Status{}, err
+	}
+	if r.Status == nil || r.List != nil || r.Status.State == "" {
+		return client.Status{}, client.ErrReaderQuery
+	}
+	return *r.Status, nil
 }
 
 func (h *Host) Pause(ctx context.Context, duration time.Duration) (client.Status, error) {
@@ -115,8 +137,27 @@ func (h *Host) Resume(ctx context.Context) (client.Status, error) {
 	return h.readStatus(ctx, request{action: "resume"})
 }
 
+func (h *Host) SetWatchService(ctx context.Context, enable bool) (client.Status, error) {
+	action, want := "disable-watch", "absent"
+	if enable {
+		action, want = "enable-watch", "loaded"
+	}
+	status, err := h.readStatus(ctx, request{action: action})
+	if err == nil && status.WatchService != want {
+		return client.Status{}, errors.New("Clatch could not verify the watch service change")
+	}
+	return status, err
+}
+
 func (h *Host) List(ctx context.Context) (client.Whitelist, error) {
-	return h.whitelist(ctx, request{action: "show"})
+	r, err := h.query(ctx, "show")
+	if err != nil {
+		return client.Whitelist{}, err
+	}
+	if r.List == nil || r.Status != nil || r.List.Applied || r.List.Networks == nil {
+		return client.Whitelist{}, client.ErrReaderQuery
+	}
+	return *r.List, nil
 }
 
 func (h *Host) Add(ctx context.Context, cidr string) (client.Whitelist, error) {

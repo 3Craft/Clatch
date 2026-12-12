@@ -8,8 +8,8 @@ set -euo pipefail
 }
 
 if [[ -z $MACOS_CERTIFICATE_P12_BASE64$MACOS_CERTIFICATE_PASSWORD$MACOS_SIGN_IDENTITY$MACOS_APPLE_ID$MACOS_APP_PASSWORD$MACOS_TEAM_ID ]]; then
-    echo "::notice::No macOS signing secrets. Publishing explicitly labelled ad hoc archives without Apple notarization."
-    make macos-packages VERSION="$GITHUB_REF_NAME"
+    echo "::notice::No macOS signing secrets. Publishing ad hoc CLI binaries and labelled archives without Apple notarization."
+    make darwin macos-packages VERSION="$GITHUB_REF_NAME" COMMIT="${GITHUB_SHA::7}"
     echo 'notarized=false' >> "$GITHUB_OUTPUT"
     exit 0
 fi
@@ -42,5 +42,5 @@ xcrun notarytool store-credentials "$MACOS_NOTARY_PROFILE" --keychain "$MACOS_KE
 
 unset MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD MACOS_APPLE_ID MACOS_APP_PASSWORD MACOS_TEAM_ID
 umask 022
-make macos-packages VERSION="$GITHUB_REF_NAME"
+make darwin macos-packages VERSION="$GITHUB_REF_NAME" COMMIT="${GITHUB_SHA::7}"
 echo 'notarized=true' >> "$GITHUB_OUTPUT"

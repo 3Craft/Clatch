@@ -12,7 +12,7 @@
 
 Clatch 为 Linux 代理网关（systemd 和 OpenWrt）、macOS 和 Windows 主机提供出口防护，默认阻断未经允许的直连流量。
 在 Linux 上，`nftables` 和固定在内核中的 TCX eBPF 出站程序分别检查直连目的地址。即使进程退出或 `nftables` 重载，内核仍会执行防护策略。
-在 macOS 上，Clatch 使用专用 PF 锚点 `com.clatch.guard` 保护 IPv4 出站流量，自动跟踪代理的 `utun` 接口，并支持定时回滚。
+在 macOS 上，Clatch 使用专用 PF 锚点 `work.ontology.clatch.guard` 保护 IPv4 出站流量，自动跟踪代理的 `utun` 接口，并支持定时回滚。
 在 Windows 上，Clatch 通过 Windows 筛选平台（WFP）的持久规则限制所有网卡的直连流量。
 
 ```text
@@ -231,7 +231,7 @@ clatch policy commit /etc/clatch/config.json /root/policy-tx
 
 ## macOS 主机防护（PF）
 
-在 macOS 上，Clatch 通过独立的 PF 锚点 `com.clatch.guard` 实施出站防护，保留原有的 `/etc/pf.conf`。规则放行回环流量、已配置的局域网和 DHCP 流量、允许直连的 CIDR 网段（`<clatch_direct4>`）以及通过活动代理 `utun` 接口的流量。其余 IPv4 和 IPv6 出站流量一律丢弃。
+在 macOS 上，Clatch 通过独立的 PF 锚点 `work.ontology.clatch.guard` 实施出站防护，保留原有的 `/etc/pf.conf`。规则放行回环流量、已配置的局域网和 DHCP 流量、允许直连的 CIDR 网段（`<clatch_direct4>`）以及通过活动代理 `utun` 接口的流量。其余 IPv4 和 IPv6 出站流量一律丢弃。
 
 ```sh
 # 1. 生成 policy.json 和 macOS 配置，可选择从 Mihomo 导入节点或从 geoip.dat 导入网段
@@ -248,10 +248,14 @@ sudo clatch guard verify
 clatch health
 sudo clatch install confirm
 
-# 4. 随代理 utun 接口的变化更新 PF 锚点，也可以生成 LaunchDaemon 的 plist 文件
-sudo clatch watch --sync-mihomo --dns 223.5.5.5
-sudo clatch pf launchd --sync-mihomo --output /Library/LaunchDaemons/com.clatch.guard.plist
+# 4. 可选。注册后台守护并核对加载状态
+sudo /usr/local/bin/clatch install enable-watch
+sudo /usr/local/bin/clatch status
 ```
+
+新注册的后台守护使用固定服务名 `work.ontology.clatch.watch`，由 launchd 运行 `clatch watch`，读取 `/etc/clatch/config.json`。自定义 PF 锚点不影响新服务名。仅在防护正常且试用安装已确认后启用。它会立即启动，开机后由系统自动加载。默认每 3 秒检查 PF 和代理接口，启动、策略变化及每 20 轮完整核对直连表。它遵守暂停设置，不自动导入 Mihomo 节点。开机时服务可能先显示已加载，随后才完成首次修复，实际防护以 `sudo clatch guard verify` 为准。运行 `sudo /usr/local/bin/clatch install disable-watch` 停用守护并取消开机启动，当前 PF 规则保持不变。手动回滚安装或试用到期回滚时，Clatch 会先移除自己注册的守护任务，防止自动修复重新加载规则。
+
+如需自行管理，可用 `sudo clatch watch --sync-mihomo --dns 223.5.5.5` 在前台运行，或用 `clatch pf launchd --sync-mihomo` 生成自定义 plist。生成命令只输出配置。请避免同时运行多个守护进程。自定义任务由原安装者管理，菜单不会接管或覆盖它。
 
 配置示例见 [deploy/macos/macos.example.json](../deploy/macos/macos.example.json) 和 [deploy/macos/policy.example.json](../deploy/macos/policy.example.json)。
 
@@ -259,26 +263,61 @@ sudo clatch pf launchd --sync-mihomo --output /Library/LaunchDaemons/com.clatch.
 
 TUN 放行规则将新建的 PF 连接状态绑定到创建它的接口。如果从使用浮动 TUN 状态的运行中版本升级，请先重载 Clatch，再清除旧的浮动状态。在 macOS 上，`sudo pfctl -i all -F states` 会清除浮动状态表项，可能会中断现有连接。
 
+<a id="macos-identity"></a>
+
+### 升级已有 Mac 安装
+
+`clatch init macos` 会在新配置中明确写入 `work.ontology.clatch.guard`。对于 schema 1 的旧配置，省略 `anchor` 或留空仍会使用 `com.clatch.guard`。只升级程序时，现有锚点和已注册的守护任务保留原名。
+
+1. 备份配置和策略，退出旧菜单应用，更新 `/usr/local/bin/clatch` 并整体替换应用包。保留本机控制台。如有自己在前台运行的 `clatch watch`，请先结束该进程。
+2. 在已核验的应用所在目录，用原登录账户运行 `bash ClatchMenu.app/Contents/Resources/install-reader.sh`。授权后，安装脚本会以该账户通过套接字查询 `work.ontology.clatch.reader`，成功后才移除匹配的 `org.3craft.clatch.reader`。账户不符或安装文件被改动时会停止。新服务的 plist 和套接字均不存在时，新菜单仍能查询旧服务。
+3. 打开 ClatchMenu。新偏好域 `work.ontology.clatch.menu` 中缺少的语言和暂停时长会从 `org.3craft.clatch.menu` 逐项继承。已有值和旧偏好域均保留。
+4. 按需迁移 PF 锚点和后台守护。此命令仅处理 `/etc/clatch/config.json`。请先确认试用安装、恢复暂停的防护并完成核验。查看预览后再加 `--yes` 执行。
+
+```sh
+sudo /usr/local/bin/clatch guard verify
+sudo /usr/local/bin/clatch install migrate-identity --json
+sudo /usr/local/bin/clatch install migrate-identity --yes
+sudo /usr/local/bin/clatch guard verify
+sudo /usr/local/bin/clatch status --json
+```
+
+迁移只更改旧默认 PF 锚点和 Clatch 托管的守护任务名，保留自定义锚点、PF 启用令牌和守护加载状态。原先没有注册守护的主机仍保持未注册。若目标已被占用、检测到同名外部任务或 PF 文件不匹配，命令会停止，请与原安装者核对。执行失败时，Clatch 会尝试恢复原配置、规则和服务。若提示恢复不完整，请在本机控制台检查 `status` 和 `guard verify` 再重试。`install rollback` 会撤销防护，请勿用它回退标识。
+
 <a id="macos-menu"></a>
 
 ### 使用菜单栏客户端
 
-先安装并核验 [Mac 主机防护](#macos)。菜单栏客户端需要 macOS 13 或更高版本，并且只调用 `/usr/local/bin/clatch`。客户端会检查 `version --json` 返回的 `cli_schema_version` 是否为 1。可执行文件、`/usr/local` 和 `/usr/local/bin` 均须归 root 所有，均不得是符号链接、带有扩展 ACL 或允许组用户和其他用户写入。
+先安装并核验 [Mac 主机防护](#macos)。菜单栏客户端需要 macOS 13 或更高版本，修改防护或白名单时调用 `/usr/local/bin/clatch`。执行修改前会检查 `version --json` 返回的 `cli_schema_version` 是否为 1。可执行文件、`/usr/local` 和 `/usr/local/bin` 均须归 root 所有，均不得是符号链接、带有扩展 ACL 或允许组用户和其他用户写入。
 
 在 Mac 上安装 Go 1.27.3 或更高版本和 Apple 命令行工具后，在仓库根目录运行以下命令。
 
 ```sh
 make macos-menu
+bash dist/ClatchMenu.app/Contents/Resources/install-reader.sh
 open dist/ClatchMenu.app
 ```
 
 如[发行版](https://github.com/3Craft/Clatch/releases)提供对应的桌面 ZIP 包，Apple 芯片机型选择 `clatch-desktop-darwin-arm64`，Intel 机型选择 `clatch-desktop-darwin-amd64`。解压前用 `shasum -a 256` 计算 ZIP 的校验值，并与同版 `SHA256SUMS` 核对。以 `-adhoc.zip` 结尾的包只使用临时签名，缺少 Developer ID 签名和 Apple 公证。也可以按上面的步骤从可信源码在本机构建。详见[打包与签名](../apps/desktop/README.md#zh-cn)。
 
-1. 点开菜单栏图标，再点**刷新**。读取状态和执行更改都需要请求管理员授权。面板会显示上次核验时的 PF 状态、代理接口和直连网段数。如在其他地方改过规则或遇到操作超时，请重新刷新。
-2. 点**管理白名单…**，授权读取后即可搜索网段。可以添加一个 IPv4 地址或对齐的 CIDR 网段，也可以选中要移除的精确条目。**确认并授权后立即生效**，至少保留一个条目。移除代理节点可能导致断连。如果已有网段覆盖目标地址，客户端会提示。改动后请回到面板刷新。
-3. 如需临时允许直连，输入正整数分钟数，确认**暂停防护**。默认时长为 15 分钟。退出客户端会保留当前防护和暂停计划。到期后请刷新，确认防护已经恢复。暂停期间如需编辑白名单，先点**立即恢复**。若恢复失败，运行 `sudo /usr/local/bin/clatch resume`，再用 `sudo /usr/local/bin/clatch status` 核验。
+首次使用时，用日常登录账户运行应用内的 `bash ClatchMenu.app/Contents/Resources/install-reader.sh`（按实际路径调整，不加 `sudo`）。上面的构建步骤已包含这一步。系统会请求一次管理员授权。更新应用时可再次运行同一脚本来更新服务。
 
-客户端会记住上次有效的暂停时长，以及跟随系统、英语或简体中文的语言选择。
+服务由系统按需启动，空闲后退出。该账户下的本地进程均可通过 Unix 套接字读取防护状态和白名单。服务不监听网络端口，不支持修改，也不会启动自动修复。服务不可用时，查询会提示失败，不会弹窗要求提权。
+
+1. 点开菜单栏图标会自动核验防护，显示核验时间、PF 状态、代理接口和直连网段数。查询失败时点**重试**。如在其他地方改过规则，重新打开面板即可。
+2. 在**后台守护**一行点**启用…**，确认并授权后注册。**已加载**表示系统已加载守护任务，实际防护结果看面板顶部。点**停用…**只会取消后台守护。升级时请配套更新 CLI、菜单应用和只读服务。
+3. 点**管理白名单…**，即可查看、刷新和搜索网段，无需管理员授权。可以添加一个 IPv4 地址或对齐的 CIDR 网段，也可以选中要移除的精确条目。**确认并授权后立即生效**，至少保留一个条目。移除代理节点可能导致断连。如果已有网段覆盖目标地址，客户端会提示。改动后重新打开面板即可核验。
+4. 如需临时允许直连，输入正整数分钟数，确认**暂停防护**。默认时长为 15 分钟。退出客户端会保留当前防护和暂停计划。面板保持打开时，到期后会自动核验恢复结果。暂停期间如需编辑白名单，先点**立即恢复**。若恢复失败，运行 `sudo /usr/local/bin/clatch resume`，再用 `sudo /usr/local/bin/clatch status` 核验。
+
+客户端会记住上次有效的暂停时长和语言偏好。白名单窗口只逐条列出自定义条目，将上次刷新导入的网段汇总为一行只读的 **GeoIP CN** 或相应的地区代码。搜索和移除只针对自定义条目。防护面板仍显示全部网段数。如果 CLI 版本较旧、缺少有效的 GeoIP 来源快照或无法确认来源，窗口会保留完整列表。可用 `clatch whitelist show --all` 查看全部网段。
+
+如需卸载新版只读服务，请退出菜单应用，在已核验的应用所在目录，用原登录账户运行 `bash ClatchMenu.app/Contents/Resources/install-reader.sh --uninstall`。脚本会核对归属，移除托管的查询服务及套接字，保留 PF 规则、后台守护和策略文件。
+
+#### 管理员授权与 Touch ID
+
+在系统已为 `sudo` 启用苹果 `pam_tid.so` 的 Mac 上，管理员确认修改时，Clatch 会先检查 Touch ID 是否可用。可用时通过系统 `sudo` 策略授权，忽略已有凭据缓存且不延长有效期。实际验证方式取决于本机策略，免密策略可能不弹窗。指纹不可用时（例如合盖且没有可用的外接指纹传感器），Clatch 直接使用 macOS 管理员弹窗。能否通过 Apple Watch 批准取决于系统设置和请求类型。
+
+Clatch 不读取密码或指纹，也不会修改系统认证配置。授权被取消、失败或超时时不会自动重试。重新发起操作时会再次检查可用方式。
 
 | 防护面板 | 直连白名单 |
 | :---: | :---: |
@@ -339,7 +378,7 @@ Intel 或 AMD 电脑选择 `clatch-desktop-windows-amd64.exe`，Windows on Arm �
 
 同一时间只让一个客户端写入配置。切换版本前，完成或取消待处理操作，恢复暂停的防护，再退出当前客户端。避免同时用 CLI 修改策略。备份现有配置和策略，Windows 上还要备份已有的 `%LOCALAPPDATA%\Clatch\windows.json`。保留 Mac 上的 CLI 和已安装的防护。
 
-升级时，核验对应架构的文件，整体替换应用包或可执行文件。新客户端沿用已有的偏好设置和 Windows 配置。启动后先刷新并确认当前策略，再做更改。命令行程序由 `clatch upgrade` 单独升级。
+升级时，核验对应架构的文件，整体替换应用包或可执行文件。保留原有 Windows 配置。在 Mac 上按[标识迁移步骤](#macos-identity)更新。打开客户端后先确认当前策略，再做更改。命令行程序由 `clatch upgrade` 单独升级。
 
 如需回退到旧版界面，请使用 [v0.5.0](https://github.com/3Craft/Clatch/releases/tag/v0.5.0)。
 

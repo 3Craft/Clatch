@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,9 +13,57 @@ import (
 	"strings"
 	"testing"
 
+	"clatch-gateway/internal/client"
 	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/system"
 )
+
+func TestTouchIDPolicy(t *testing.T) {
+	const include = "auth   include   sudo_local\n"
+	const tid = "auth\tsufficient pam_tid.so # Touch ID\n"
+	for _, tc := range []struct {
+		main, local string
+		want        bool
+	}{
+		{tid, "", true},
+		{include, tid, true},
+		{include, "  #" + tid, false},
+		{"#" + include, tid, false},
+		{include, include, false},
+		{include, "auth sufficient pam_tid.so.fake", false},
+		{"auth sufficient pam_smartcard.so", tid, false},
+	} {
+		if hasTouchID(tc.main, tc.local) != tc.want {
+			t.Errorf("unexpected PAM detection for %q, %q", tc.main, tc.local)
+		}
+	}
+}
+
+func TestTouchIDTransport(t *testing.T) {
+	const script = "printf 'report'"
+	cmd := touchIDCommand(t.Context(), script)
+	want := []string{"/usr/bin/sudo", "-k", "-S", "-p", "", "-u", "root", "--", "/bin/sh", "-c", "echo clatch.authorized\n" + script}
+	if cmd.Path != want[0] || !slices.Equal(cmd.Args, want) || cmd.Stdin != nil {
+		t.Fatalf("unexpected sudo invocation: %q", cmd.Args)
+	}
+	// Exercise the shell marker and error mapping without invoking sudo.
+	for _, tc := range []struct{ script, data, failure string }{
+		{cmd.Args[len(cmd.Args)-1], "report", ""},
+		{"echo clatch.authorized\necho 'Missing CLI' >&2; exit 1", "", "Missing CLI"},
+		{"echo 'denied' >&2; exit 1", "", client.ErrTouchID.Error()},
+		{"echo report", "", "missing Clatch authorization marker"},
+	} {
+		data, err := touchIDResult(exec.CommandContext(t.Context(), "/bin/sh", "-c", tc.script).Output())
+		if string(data) != tc.data || (tc.failure == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), tc.failure) {
+			t.Errorf("script %q returned %q, %v", tc.script, data, err)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := runTouchID(ctx, script); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled context: %v", err)
+	}
+}
 
 // Compile the AppleScript without executing it. Never prompt for credentials.
 func TestCompileAuthorizationScript(t *testing.T) {
@@ -40,7 +89,7 @@ func TestLargeWhitelistTransport(t *testing.T) {
 		networks[i] = fmt.Sprintf("10.%d.%d.1/32", i/256, i%256)
 	}
 	data, err := json.MarshalIndent(policy.DirectWhitelistResult{
-		Action: "show", Unchanged: true, TotalNetworks: count,
+		Action: "add", Applied: true, TotalNetworks: count,
 		HostEntries: networks, Networks: networks,
 	}, "", "  ")
 	if err != nil {
@@ -60,7 +109,7 @@ end run`
 		}
 		return out, err
 	}}
-	list, err := host.List(t.Context())
+	list, err := host.Add(t.Context(), networks[0])
 	if err != nil || !slices.Equal(list.Networks, networks) {
 		t.Fatalf("read %d entries, want %d: %v", len(list.Networks), count, err)
 	}

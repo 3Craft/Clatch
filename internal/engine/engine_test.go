@@ -17,16 +17,18 @@ import (
 )
 
 type stubDriver struct {
-	mode      policy.Mode
-	guardMode string
-	reloads   int
-	watches   int
-	pauses    int
-	resumes   int
+	mode        policy.Mode
+	guardMode   string
+	reloads     int
+	watches     int
+	pauses      int
+	resumes     int
+	resumeNonce string
 }
 
-func (d *stubDriver) Mode() policy.Mode { return d.mode }
-func (d *stubDriver) GuardMode() string { return d.guardMode }
+func (d *stubDriver) Mode() policy.Mode                                              { return d.mode }
+func (d *stubDriver) GuardMode() string                                              { return d.guardMode }
+func (d *stubDriver) WatchServiceStatus(context.Context, policy.LoadedConfig) string { return "loaded" }
 func (d *stubDriver) Verify(_ context.Context, cfg policy.LoadedConfig) (VerifyReport, error) {
 	return VerifyReport{OK: true, Passed: true, Mode: string(d.mode), GuardMode: d.guardMode, Config: cfg.Path}, nil
 }
@@ -77,8 +79,9 @@ func (d *stubDriver) Pause(_ context.Context, cfg policy.LoadedConfig, opts Paus
 		Persist: opts.Persist, Reason: opts.Reason,
 	}, nil
 }
-func (d *stubDriver) Resume(_ context.Context, cfg policy.LoadedConfig, _ ResumeOptions) (ResumeReport, error) {
+func (d *stubDriver) Resume(_ context.Context, cfg policy.LoadedConfig, opts ResumeOptions) (ResumeReport, error) {
 	d.resumes++
+	d.resumeNonce = opts.ExpectedNonce
 	_ = pause.Clear(pause.LocationsForConfig(cfg))
 	return ResumeReport{
 		Mode: string(d.mode), GuardMode: d.guardMode, Config: cfg.Path,
@@ -104,7 +107,7 @@ func TestEngineUnifiedWorkflows(t *testing.T) {
 	ctx := context.Background()
 
 	st, err := eng.Status(ctx, cfgPath, true)
-	if err != nil || !st.Healthy || st.Mode != "macos" {
+	if err != nil || !st.Healthy || st.Mode != "macos" || st.Details["watch_service"] != "loaded" {
 		t.Fatalf("Status: %+v err=%v", st, err)
 	}
 	vr, err := eng.Verify(ctx, cfgPath, true)
@@ -167,7 +170,7 @@ func TestEnginePauseResumeAndWatchIntegration(t *testing.T) {
 
 	// Status reports paused and unhealthy; Verify and Reload return ErrPaused.
 	st, err := eng.Status(ctx, cfgPath, true)
-	if err != nil || st.State != "paused" || st.Healthy {
+	if err != nil || st.State != "paused" || st.Healthy || st.Details["watch_service"] != "loaded" {
 		t.Fatalf("Status while paused = %+v err=%v", st, err)
 	}
 	if !strings.Contains(strings.Join(st.Warnings, "\n"), "No auto-resume timer was recorded") {
@@ -198,7 +201,7 @@ func TestEnginePauseResumeAndWatchIntegration(t *testing.T) {
 	expiredAt := time.Now().UTC().Add(-1 * time.Minute).Format(time.RFC3339)
 	if _, err := pause.Write(locs, pause.State{
 		Mode: string(policy.ModeMacOS), ConfigPath: cfgPath,
-		PausedAt: expiredAt, ExpiresAt: expiredAt,
+		PausedAt: expiredAt, ExpiresAt: expiredAt, Nonce: "expired-lease",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +217,7 @@ func TestEnginePauseResumeAndWatchIntegration(t *testing.T) {
 	if err := eng.Watch(ctx, WatchOptions{ConfigPath: cfgPath, Once: true, JSON: true}, true, &watchBuf); err != nil {
 		t.Fatalf("Watch on expired pause: %v", err)
 	}
-	if macDrv.resumes != 1 || !strings.Contains(watchBuf.String(), `"action":"resumed"`) {
+	if macDrv.resumes != 1 || macDrv.resumeNonce != "expired-lease" || !strings.Contains(watchBuf.String(), `"action":"resumed"`) {
 		t.Fatalf("expected watch to auto-resume expired pause, resumes=%d out=%q", macDrv.resumes, watchBuf.String())
 	}
 

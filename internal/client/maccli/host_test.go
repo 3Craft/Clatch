@@ -85,11 +85,44 @@ func stub(t *testing.T, data []byte, want string) *Host {
 	}}
 }
 
+func readerStub(t *testing.T, data []byte, want string) *Host {
+	t.Helper()
+	return &Host{query: func(_ context.Context, action string) (reply, error) {
+		if action != want {
+			t.Fatalf("unexpected read %q", action)
+		}
+		if action == "status" {
+			return statusReply(data)
+		}
+		return listReply(data)
+	}}
+}
+
+func TestReadsNeverAuthorize(t *testing.T) {
+	h := &Host{query: func(_ context.Context, _ string) (reply, error) {
+		return reply{}, client.ErrReaderUnavailable
+	}, run: func(context.Context, string, string, ...string) ([]byte, error) {
+		t.Fatal("read requested authorization")
+		return nil, nil
+	}}
+	if _, err := h.Status(t.Context()); !errors.Is(err, client.ErrReaderUnavailable) {
+		t.Fatal(err)
+	}
+	if _, err := h.List(t.Context()); !errors.Is(err, client.ErrReaderUnavailable) {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"status", "show"} {
+		if _, err := h.authorized(t.Context(), request{action: action}); err == nil {
+			t.Fatal("accepted privileged read")
+		}
+	}
+}
+
 func TestStatusAndLeaseContract(t *testing.T) {
 	ctx := t.Context()
 	const read = `exec "$cli" status --json`
 	ok := fixture(t, "status")
-	status, err := stub(t, ok, read).Status(ctx)
+	status, err := readerStub(t, ok, "status").Status(ctx)
 	if err != nil || status.State != "healthy" || status.Verify == nil || !status.Verify.PFEnabled || status.Verify.ExpectedNetworks != 2 || !slices.Equal(status.Verify.TUNDevices, []string{"utun2"}) || status.CanResume {
 		t.Fatalf("status=%+v err=%v", status, err)
 	}
@@ -97,7 +130,7 @@ func TestStatusAndLeaseContract(t *testing.T) {
 	if err != nil || paused.State != "paused" || !paused.CanResume || paused.ExpiresAt != "2026-12-11T02:00:00Z" || !slices.Equal(paused.Warnings, []string{"auto-resume timer could not be started"}) {
 		t.Fatalf("pause=%+v err=%v", paused, err)
 	}
-	expired, err := stub(t, fixture(t, "expired"), read).Status(ctx)
+	expired, err := readerStub(t, fixture(t, "expired"), "status").Status(ctx)
 	if err != nil || expired.State != "degraded" || !expired.CanResume || expired.ExpiresAt != paused.ExpiresAt || len(expired.Issues) != 1 {
 		t.Fatalf("expired=%+v err=%v", expired, err)
 	}
@@ -106,7 +139,7 @@ func TestStatusAndLeaseContract(t *testing.T) {
 		t.Fatalf("resume=%+v err=%v", resumed, err)
 	}
 	legacy := []byte(`{"state":"paused","summary":"manual pause","details":{"pause":{}},"new_field":true}`)
-	manual, err := stub(t, legacy, read).Status(ctx)
+	manual, err := readerStub(t, legacy, "status").Status(ctx)
 	if err != nil || !manual.CanResume || manual.ExpiresAt != "" {
 		t.Fatalf("manual=%+v err=%v", manual, err)
 	}
@@ -114,7 +147,7 @@ func TestStatusAndLeaseContract(t *testing.T) {
 
 func TestWhitelistContract(t *testing.T) {
 	ctx := t.Context()
-	list, err := stub(t, fixture(t, "whitelist"), `exec "$cli" whitelist show --all --json`).List(ctx)
+	list, err := readerStub(t, fixture(t, "whitelist"), "show").List(ctx)
 	if err != nil || list.Applied || !slices.Equal(list.Networks, []string{"192.0.2.12/32", "198.51.100.0/24"}) {
 		t.Fatalf("show=%+v err=%v", list, err)
 	}
@@ -127,6 +160,28 @@ func TestWhitelistContract(t *testing.T) {
 	got, err = stub(t, success, `exec "$cli" whitelist remove 198.51.100.0/24 --apply --json`).Remove(ctx, "198.51.100.0/24")
 	if err != nil || !got.Applied || len(got.Networks) != 2 {
 		t.Fatalf("remove=%+v err=%v", got, err)
+	}
+}
+
+func TestWhitelistSourceContract(t *testing.T) {
+	res := policy.DirectWhitelistResult{Action: "show", Networks: []string{"192.0.2.0/24", "203.0.113.7/32"},
+		Sources: &policy.WhitelistSources{GeoIPCodes: []string{"CN"}, CustomNetworks: []string{"203.0.113.7/32"}}}
+	read := func() (client.Whitelist, error) {
+		return readerStub(t, encode(t, res), "show").List(t.Context())
+	}
+	list, err := read()
+	if err != nil || !slices.Equal(list.GeoIPCodes, []string{"CN"}) || !slices.Equal(list.Networks, res.Sources.CustomNetworks) {
+		t.Fatalf("grouped result: %+v, %v", list, err)
+	}
+	res.Sources.CustomNetworks = []string{}
+	if list, err := read(); err != nil || list.Networks == nil || len(list.Networks) != 0 {
+		t.Fatalf("GeoIP-only result: %+v, %v", list, err)
+	}
+	for _, bad := range [][]string{nil, {"203.0.113.1/32"}, res.Networks} {
+		res.Sources.CustomNetworks = bad
+		if _, err := read(); err == nil {
+			t.Fatalf("accepted custom entries %v", bad)
+		}
 	}
 }
 
@@ -174,6 +229,41 @@ func TestAuthorizationFailuresAreNotRetried(t *testing.T) {
 	}
 }
 
+func TestTouchIDAuthorization(t *testing.T) {
+	// Probe before each valid request. Only the pre-prompt decision can
+	// select the original administrator dialog.
+	h := stub(t, fixture(t, "status"), `"$cli" resume >/dev/null`+"\n"+`exec "$cli" status --json`)
+	admin := h.run
+	probes, calls, dialogs := 0, 0, 0
+	h.run = func(ctx context.Context, script, path string, args ...string) ([]byte, error) {
+		if script == checkBiometry && path == "/usr/bin/osascript" && slices.Equal(args, []string{"-l", "JavaScript", "-"}) {
+			probes++
+			if probes == 1 {
+				return []byte("false\n"), nil
+			}
+			return []byte("true\n"), nil
+		}
+		dialogs++
+		return admin(ctx, script, path, args...)
+	}
+	h.touchID = func(ctx context.Context, script string) ([]byte, error) {
+		calls++
+		if _, ok := ctx.Deadline(); !ok || script != preflight+`exec "$cli" whitelist add 192.0.2.1/32 --apply --json` {
+			t.Fatalf("unexpected privileged operation: %s", script)
+		}
+		return nil, client.ErrTouchID
+	}
+	if _, err := h.Resume(t.Context()); err != nil || calls != 0 || dialogs != 1 {
+		t.Fatalf("default authorization: %v", err)
+	}
+	if _, err := h.Add(t.Context(), "192.0.2.1; id"); !errors.Is(err, client.ErrInput) || calls != 0 || probes != 1 {
+		t.Fatalf("invalid input: %v", err)
+	}
+	if _, err := h.Add(t.Context(), "192.0.2.1"); !errors.Is(err, client.ErrTouchID) || calls != 1 || dialogs != 1 || probes != 2 {
+		t.Fatalf("calls=%d err=%v", calls, err)
+	}
+}
+
 func TestRejectsMalformedReports(t *testing.T) {
 	for _, tc := range []struct {
 		req  request
@@ -194,19 +284,51 @@ func TestRejectsMalformedReports(t *testing.T) {
 		{request{action: "show"}, `{"applied":false,"networks":[]}`},
 		{request{action: "remove", cidr: "192.0.2.12"}, `{"applied":false,"networks":["192.0.2.12/32"]}`},
 	} {
-		command, err := tc.req.command()
-		if err != nil {
-			t.Fatal(err)
-		}
-		host := stub(t, []byte(tc.data), command)
+		var err error
 		switch tc.req.action {
-		case "status", "pause":
-			_, err = host.readStatus(t.Context(), tc.req)
+		case "status":
+			_, err = readerStub(t, []byte(tc.data), "status").Status(t.Context())
+		case "show":
+			_, err = readerStub(t, []byte(tc.data), "show").List(t.Context())
 		default:
-			_, err = host.whitelist(t.Context(), tc.req)
+			command, cmdErr := tc.req.command()
+			if cmdErr != nil {
+				t.Fatal(cmdErr)
+			}
+			host := stub(t, []byte(tc.data), command)
+			if tc.req.action == "pause" {
+				_, err = host.readStatus(t.Context(), tc.req)
+			} else {
+				_, err = host.whitelist(t.Context(), tc.req)
+			}
 		}
 		if err == nil {
 			t.Errorf("accepted %s response %s", tc.req.action, tc.data)
+		}
+	}
+}
+
+func TestWatchServiceContract(t *testing.T) {
+	for _, tc := range []struct {
+		enable       bool
+		action, want string
+	}{
+		{true, "enable-watch", "loaded"}, {false, "disable-watch", "absent"},
+	} {
+		cmd := `"$cli" install ` + tc.action + " >/dev/null\n" + `exec "$cli" status --json`
+		raw := fixture(t, "status")
+		status := roundTrip[engine.StatusReport](t, raw)
+		status.Details["watch_service"] = tc.want
+		got, err := stub(t, encode(t, status), cmd).SetWatchService(t.Context(), tc.enable)
+		if err != nil || got.WatchService != tc.want || got.State != "healthy" {
+			t.Fatalf("%+v: %v", got, err)
+		}
+		if _, err := stub(t, raw, cmd).SetWatchService(t.Context(), tc.enable); err == nil {
+			t.Fatal("accepted missing verification")
+		}
+		status.Details["watch_service"] = "external"
+		if _, err := stub(t, encode(t, status), cmd).SetWatchService(t.Context(), tc.enable); err == nil {
+			t.Fatal("accepted mismatched job")
 		}
 	}
 }

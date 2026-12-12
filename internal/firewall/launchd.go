@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/xml"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
+	"clatch-gateway/internal/identity"
 	"clatch-gateway/internal/policy"
 )
 
@@ -14,7 +16,7 @@ import (
 // running at boot so PF anchor enforcement and dynamic Mihomo utun tracking self-heal.
 func RenderMacOSLaunchDaemon(label, binaryPath, configPath string, interval time.Duration, syncMihomo bool, dnsServer string) string {
 	if label == "" {
-		label = policy.DefaultMacOSAnchor
+		label = identity.Watch
 	}
 	if binaryPath == "" {
 		binaryPath = "/usr/local/bin/clatch"
@@ -22,7 +24,7 @@ func RenderMacOSLaunchDaemon(label, binaryPath, configPath string, interval time
 	if configPath == "" {
 		configPath = policy.DefaultConfigPath
 	}
-	if interval <= 0 {
+	if interval < time.Second {
 		interval = 3 * time.Second
 	}
 
@@ -30,7 +32,7 @@ func RenderMacOSLaunchDaemon(label, binaryPath, configPath string, interval time
 		binaryPath,
 		"watch",
 		"--config", configPath,
-		"--interval", interval.String(),
+		"--interval", strconv.FormatInt(int64(interval/time.Second), 10),
 	}
 	if syncMihomo {
 		args = append(args, "--sync-mihomo")

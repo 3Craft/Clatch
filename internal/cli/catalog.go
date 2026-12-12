@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"clatch-gateway/internal/identity"
 	"clatch-gateway/internal/policy"
 )
 
@@ -126,9 +127,11 @@ var commandCatalog = []commandSpec{
 	{Name: "resume", Usage: "clatch resume [CONFIG] [--config CONFIG] [--json]", Summary: "Restore egress guard enforcement after a pause across Linux, OpenWrt, or macOS", Category: "Operate", Mutating: true, RequiresRoot: true, Platforms: hostPlat, Flags: cfgFlags},
 	{Name: "watch", Usage: "clatch watch [CONFIG] [--config CONFIG] [--interval SECS] [--once] [--sync-mihomo] [--json]", Summary: "Continuously reconcile live guard drift and dynamic TUN/Mihomo state", Category: "Operate", Mutating: true, RequiresRoot: true, Platforms: hostPlat,
 		Flags: fls(cfgFlags, "--interval|int|3|Polling interval in seconds", "--once|bool||Run a single pass", "--sync-mihomo|bool||Auto-import Mihomo proxy nodes", "--dns|string||DNS server for Mihomo resolution")},
-	{Name: "install", Usage: "clatch install plan|apply|confirm|rollback|recover [PROFILE|CONFIG] [BACKUP] [--trial SECS] [--json]", Summary: "Plan, apply, confirm, or roll back Clatch guard installation", Category: "Lifecycle", Mutating: true, RequiresRoot: true, Platforms: hostPlat,
-		Subcommands: []string{"plan", "apply", "confirm", "rollback", "recover"},
-		Flags:       fls(cfgFlags, "--profile|path||Linux install profile path", "--trial|int|600|Rollback trial window (macOS)", "--proto-dir|path|/lib/netifd/proto|OpenWrt netifd proto dir")},
+	{Name: "install", Usage: "clatch install plan|apply|confirm|rollback|recover [PROFILE|CONFIG] [BACKUP] [--trial SECS] [--json]\n       clatch install enable-watch|disable-watch [--json] (macOS)\n       clatch install migrate-identity [--yes] [--json] (macOS)", Summary: "Manage guard installation or the macOS watch service", Category: "Lifecycle", Mutating: true, RequiresRoot: true, Platforms: hostPlat,
+		Subcommands: []string{"plan", "apply", "confirm", "rollback", "recover", "enable-watch", "disable-watch", "migrate-identity"},
+		Flags:       fls(cfgFlags, "--yes|bool||Apply migrate-identity (macOS only)", "--profile|path||Linux install profile path", "--trial|int|600|Rollback trial window (macOS)", "--proto-dir|path|/lib/netifd/proto|OpenWrt netifd proto dir")},
+	{Name: "install migrate-identity", Usage: "clatch install migrate-identity [--yes] [--json]", Summary: "Preview or migrate the default macOS PF anchor and managed watch job", Category: "Lifecycle", Mutating: true, RequiresRoot: true, Platforms: []string{"darwin"},
+		Flags: fls(fmtFlags, "--yes|bool||Apply the migration instead of previewing it")},
 	{Name: "uninstall", Usage: "clatch uninstall [--config CONFIG] [--keep-config] [--yes] [--json]", Summary: "Preview or remove Clatch guard cleanly on Linux, OpenWrt, or macOS", Category: "Lifecycle", Mutating: true, RequiresRoot: true, Platforms: hostPlat,
 		Flags: fls(cfgFlags, "--keep-config|bool||Retain /etc/clatch config files", "--yes|bool||Apply uninstall instead of preview")},
 	{Name: "upgrade", Usage: "clatch upgrade [--check] [--to VERSION] [--from FILE] [--proxy URL] [--json]", Summary: "Check or self-upgrade the Clatch binary with SHA-256 verification", Category: "Lifecycle", Mutating: true, Platforms: allPlat,
@@ -149,7 +152,7 @@ var commandCatalog = []commandSpec{
 			"--proxy-config|path||Mihomo YAML path (macOS)",
 			"--resolve|bool||Resolve extracted domains", "--dns|string||DNS server endpoint",
 			"--geoip|path||Path to geoip.dat", "--geoip-code|string|CN|GeoIP country code(s)",
-			"--anchor|string|com.clatch.guard|macOS PF anchor", "--tun-device|string||Pinned macOS utun",
+			"--anchor|string|"+policy.DefaultMacOSAnchor+"|macOS PF anchor", "--tun-device|string||Pinned macOS utun",
 			"--tun-cidr|string||macOS TUN match CIDR(s)", "--allow-awdl|bool||Allow AirDrop/AWDL",
 			"--expected-exit|string||Expected proxy exit IP", "--conntrack|bool||Enable conntrack check", "--expect-empty-aaaa|bool||Require empty AAAA reply")},
 	{Name: "schema", Usage: "clatch schema [--list] [NAME] [--json]", Summary: "Export Draft 2020-12 JSON schemas for all Clatch files", Category: "Setup", Platforms: allPlat,
@@ -160,7 +163,7 @@ var commandCatalog = []commandSpec{
 	{Name: "pf", Usage: "clatch pf render|launchd|log [CONFIG] [--config CONFIG] [--json]", Summary: "Render macOS PF rules, LaunchDaemon plist, or stream pflog", Category: "Low-Level", Platforms: allPlat,
 		Subcommands: []string{"render", "launchd", "log"},
 		Flags: fls(cfgFlags, "--tun|string||Override utun device(s)", "--main|bool||Render main PF wrapper", "--table-file|path||External PF table file",
-			"--label|string|com.clatch.guard|LaunchDaemon label", "--output|path||Write output to file", "--force|bool||Overwrite output",
+			"--label|string|"+identity.Watch+"|LaunchDaemon label", "--output|path||Write output to file", "--force|bool||Overwrite output",
 			"--sync-mihomo|bool||Enable Mihomo sync", "--interval|int|3|Watch interval", "--dns|string||DNS server",
 			"--interface|string|pflog0|PF log interface", "--limit|int||Stop after N lines")},
 	{Name: "policy", Usage: "clatch policy stage|commit|rollback CONFIG TX_DIR [SOURCE]", Summary: "Two-phase intersection policy transactions (Linux)", Category: "Low-Level", Mutating: true, RequiresRoot: true, LinuxOnly: true, Platforms: linuxPlat, Subcommands: []string{"stage", "commit", "rollback"}, Flags: fmtFlags},

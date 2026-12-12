@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"clatch-gateway/internal/macreader"
 )
 
 // TestIsolatedMacLifecycle exercises the production AppleScript and system
@@ -24,10 +26,13 @@ func TestIsolatedMacLifecycle(t *testing.T) {
 	}
 	data, err := os.ReadFile("/etc/clatch/config.json")
 	var cfg struct{ Anchor, Policy string }
-	if err != nil || json.Unmarshal(data, &cfg) != nil || cfg.Anchor != "com.clatch.menu.lab" || cfg.Policy != "/etc/clatch/policy.json" {
+	if err != nil || json.Unmarshal(data, &cfg) != nil || (cfg.Anchor != "work.ontology.clatch.menu.lab" && cfg.Anchor != "com.clatch.menu.lab") || cfg.Policy != "/etc/clatch/policy.json" {
 		t.Fatal("requires the isolated Clatch menu test anchor and policy")
 	}
+	// This isolated root test has no desktop UID. Exercise the same
+	// read handlers directly. Socket authentication is tested separately.
 	h, ctx := New(), t.Context()
+	h.query = func(ctx context.Context, verb string) (reply, error) { return project(ctx, verb, macreader.Read) }
 	check := func() {
 		t.Helper()
 		st, err := h.Status(ctx)
@@ -76,7 +81,7 @@ func TestIsolatedMacLifecycle(t *testing.T) {
 			}
 		}
 	})
-	lease, err := New().Status(ctx)
+	lease, err := (&Host{query: h.query}).Status(ctx)
 	if err != nil || !lease.CanResume || lease.ExpiresAt != paused.ExpiresAt {
 		t.Fatalf("lease after reopening: %+v, %v", lease, err)
 	}

@@ -104,6 +104,9 @@ func runInstall(args []string) (inspection, error) {
 		return inspection{}, usageError("usage: clatch install plan|apply|confirm|rollback|recover ...")
 	}
 	sub, rest := args[0], args[1:]
+	if sub == "enable-watch" || sub == "disable-watch" || sub == "migrate-identity" {
+		return inspection{jsonMode: wantJSON(rest)}, unsupportedPlatformFor("install "+sub, "macOS")
+	}
 	var fmtOpts formatOptions
 	var cfgFlag, protoDir string
 	fs := newFlagSet("install " + sub)

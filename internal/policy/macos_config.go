@@ -5,10 +5,12 @@ import (
 	"net/netip"
 	"regexp"
 	"slices"
+
+	"clatch-gateway/internal/identity"
 )
 
 const (
-	DefaultMacOSAnchor     = "com.clatch.guard"
+	DefaultMacOSAnchor     = identity.Guard
 	DefaultMacOSStateDir   = "/var/db/clatch"
 	DefaultMacOSPFFilesDir = DefaultConfigDir
 	DefaultMacOSMainPF     = DefaultMacOSPFFilesDir + "/pf.conf"
@@ -82,6 +84,11 @@ func ReadMacOSConfig(path string) (MacOSConfig, error) {
 	return config, nil
 }
 
+// ValidMacOSAnchor reports whether anchor names a single, non-wildcard PF anchor.
+func ValidMacOSAnchor(anchor string) bool {
+	return pfAnchorName.MatchString(anchor)
+}
+
 // Validate normalizes defaults and validates all fields of a MacOSConfig, including its policy file.
 func (c *MacOSConfig) Validate() error {
 	if c.Schema != 1 || c.Platform != "macos" {
@@ -94,9 +101,11 @@ func (c *MacOSConfig) Validate() error {
 		return fmt.Errorf("macOS host config requires a canonical absolute policy path")
 	}
 	if c.Anchor == "" {
-		c.Anchor = DefaultMacOSAnchor
+		// Schema 1 allowed an omitted anchor. Existing hosts must continue
+		// to use the original PF rules until explicitly migrated.
+		c.Anchor = identity.LegacyGuard
 	}
-	if !pfAnchorName.MatchString(c.Anchor) {
+	if !ValidMacOSAnchor(c.Anchor) {
 		return fmt.Errorf("invalid PF anchor name %q", c.Anchor)
 	}
 	for _, field := range []struct {

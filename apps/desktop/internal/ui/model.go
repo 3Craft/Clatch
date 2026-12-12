@@ -117,7 +117,16 @@ func (m *Model) status(l i18n.Locale) {
 			}
 			return st.Updated.Format("15:04:05")
 		}).Style(caption)
-		ui.Button(l.Text("Refresh", "刷新")).Disabled(m.blocked(client.Refresh)).OnClick(m.action(client.Refresh))
+		if !m.state.Peek().Mac {
+			ui.Button(l.Text("Refresh", "刷新")).Disabled(m.blocked(client.Refresh)).OnClick(m.action(client.Refresh))
+			return
+		}
+		ui.Show(func() bool {
+			st := m.state.Get()
+			return st.Busy == client.Idle && (st.Status.State == "" || st.Status.WatchService == "unknown")
+		}, func() {
+			ui.Button(l.Text("Retry", "重试")).Disabled(m.blocked(client.Refresh)).OnClick(m.action(client.Refresh))
+		})
 	})
 }
 

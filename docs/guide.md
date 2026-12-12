@@ -13,7 +13,7 @@
 Clatch protects Linux proxy gateways (systemd and OpenWrt), Macs and Windows PCs. On Linux, `nftables` and a pinned TCX eBPF egress program enforce
 approved direct destinations independently so the kernel keeps protection
 attached across process exits and `nftables` reloads. On macOS, a dedicated PF
-anchor (`com.clatch.guard`) enforces fail-closed IPv4 egress with automatic
+anchor (`work.ontology.clatch.guard`) enforces fail-closed IPv4 egress with automatic
 `utun` tracking and rollback timers. On Windows, persistent Windows Filtering Platform (WFP) filters restrict direct connections across all interfaces.
 
 ```
@@ -290,7 +290,7 @@ policy.
 ## macOS Host Guard (PF)
 
 On macOS, Clatch enforces fail-closed IPv4 egress via a non-invasive PF anchor
-(`com.clatch.guard`, leaving `/etc/pf.conf` untouched) that permits loopback,
+(`work.ontology.clatch.guard`, leaving `/etc/pf.conf` untouched) that permits loopback,
 configured LAN/DHCP, approved direct CIDRs (`<clatch_direct4>`), and active
 proxy `utun` interfaces while dropping all other outbound IPv4/IPv6 traffic.
 
@@ -309,10 +309,14 @@ sudo clatch guard verify
 clatch health
 sudo clatch install confirm
 
-# 4. Keep dynamic proxy utun / PF anchor aligned (or generate a LaunchDaemon plist)
-sudo clatch watch --sync-mihomo --dns 223.5.5.5
-sudo clatch pf launchd --sync-mihomo --output /Library/LaunchDaemons/com.clatch.guard.plist
+# 4. Optionally register the watch service and check that it loaded
+sudo /usr/local/bin/clatch install enable-watch
+sudo /usr/local/bin/clatch status
 ```
+
+New registrations use the fixed launchd label `work.ontology.clatch.watch`. The job runs `clatch watch` against `/etc/clatch/config.json`, even when you choose a custom PF anchor. Enable it after confirming the installation and verifying protection. It starts immediately and at boot, checks PF and proxy interfaces every 3 seconds, and compares the full direct table at startup, on policy changes and every 20 checks. It honors pauses and leaves automatic Mihomo imports off. At boot the job may load before its first repair completes. Check `sudo clatch guard verify` to confirm enforcement. Run `sudo /usr/local/bin/clatch install disable-watch` to stop it and remove the startup job. Current PF rules stay in place. A manual or timed installation rollback removes the Clatch-managed watch job first, so automatic repair cannot undo the rollback.
+
+For manual management, run `sudo clatch watch --sync-mihomo --dns 223.5.5.5` in the foreground or use `clatch pf launchd --sync-mihomo` to generate a custom plist. Generation alone does not load the service. Use only one watcher at a time. The menu leaves custom jobs under their original owner's control.
 
 See [deploy/macos/macos.example.json](../deploy/macos/macos.example.json) and
 [deploy/macos/policy.example.json](../deploy/macos/policy.example.json).
@@ -329,6 +333,27 @@ upgrading an active installation that used floating TUN states, reload Clatch
 before clearing the old floating states. On macOS, `sudo pfctl -i all -F states`
 clears the floating state table entries and can interrupt existing connections.
 
+<a id="macos-identity"></a>
+
+### Upgrade an existing Mac
+
+New configurations created by `clatch init macos` explicitly use `work.ontology.clatch.guard`. Schema 1 files with an omitted or empty `anchor` continue to use `com.clatch.guard`. Upgrading the binaries alone keeps the current anchor and any managed job under its old label.
+
+1. Back up the configuration and policy. Quit the old menu app. Upgrade the CLI at `/usr/local/bin/clatch` and replace the entire menu app. Keep a local console available. Stop any foreground `clatch watch` you started yourself.
+2. As the same desktop user, run `bash ClatchMenu.app/Contents/Resources/install-reader.sh` from the directory containing the verified app. After authorization the installer checks the new `work.ontology.clatch.reader` through the user's socket before retiring the matching `org.3craft.clatch.reader`. Conflicting accounts or changed files require manual review. The menu can query the old reader while the new job and socket are absent.
+3. Open ClatchMenu. It copies valid language and pause settings from `org.3craft.clatch.menu` only for missing keys in `work.ontology.clatch.menu`. It leaves the previous domain intact.
+4. Optionally migrate the PF anchor and watch job with the following commands. This uses only `/etc/clatch/config.json`. Finish the trial installation, resume protection and verify the guard first. Review the preview before adding `--yes`.
+
+```sh
+sudo /usr/local/bin/clatch guard verify
+sudo /usr/local/bin/clatch install migrate-identity --json
+sudo /usr/local/bin/clatch install migrate-identity --yes
+sudo /usr/local/bin/clatch guard verify
+sudo /usr/local/bin/clatch status --json
+```
+
+Migration changes only the old default PF name and Clatch-managed watch labels. It preserves custom anchors, the PF enable token and the existing watch load state. An absent job stays absent. An occupied target, an external job under a checked label, or mismatched PF files blocks the change. Review the conflict with the original installer. Clatch tries to restore the original files, rules and job on failure. If recovery is incomplete, inspect `status` and `guard verify` from the console before retrying. `install rollback` removes protection and is unrelated to renaming.
+
 <a id="macos-menu"></a>
 
 ### Use the menu bar client
@@ -339,16 +364,30 @@ On macOS, build the app with Go 1.27.3 or newer and the Apple Command Line Tools
 
 ```sh
 make macos-menu
+bash dist/ClatchMenu.app/Contents/Resources/install-reader.sh
 open dist/ClatchMenu.app
 ```
 
 If a [release](https://github.com/3Craft/Clatch/releases) includes a desktop ZIP for your Mac, select `clatch-desktop-darwin-arm64` for Apple silicon or `clatch-desktop-darwin-amd64` for Intel. Compare `shasum -a 256` on that ZIP with the matching line in `SHA256SUMS` before extracting it. Archives ending in `-adhoc.zip` lack a Developer ID signature and Apple notarization. For a trusted local build, use the source instructions above. See [signing and packaging](../apps/desktop/README.md).
 
-1. Open the menu and choose **Refresh**. Administrator authorization is required for CLI operations, including reads. The panel shows the latest check of PF, proxy interfaces and direct network count. Refresh again after an external change or a timeout.
-2. Choose **Manage whitelist…**, authorize the read, and search for an entry. Add one IPv4 address or an aligned CIDR, or select an exact entry to remove. **Changes take effect immediately** after confirmation and authorization. Keep at least one entry. Removing a proxy endpoint may break connectivity. A message will identify an existing network that already covers the address. Refresh the panel after a change.
-3. To allow direct connections temporarily, enter a positive number of minutes and confirm **Pause protection**. The default is 15 minutes. Quitting leaves both the guard and any pause schedule in place. Refresh after expiry to verify recovery. Choose **Resume now** before editing a paused policy. If recovery fails, run `sudo /usr/local/bin/clatch resume` and check `sudo /usr/local/bin/clatch status`.
+For first-time setup, run `bash ClatchMenu.app/Contents/Resources/install-reader.sh` as the desktop user without `sudo`. Adjust the path to the verified app. The build steps above already include this command. Approve one administrator prompt. Run the same script again to update the reader after an upgrade.
 
-The app remembers the last valid duration and language choice (system, English or Simplified Chinese).
+The reader starts on demand and exits when idle. Local processes running as this account can query protection and the whitelist through a Unix socket. It opens no network port, supports no changes and never starts automatic repairs. If the reader is unavailable, queries report an error without asking for elevation.
+
+1. Open the menu for an automatic check of PF, proxy interfaces and direct network count. The panel shows the time of the check. Choose **Retry** if the query fails. Reopen the menu after changing rules elsewhere.
+2. Under **Watch service**, choose **Enable…**, confirm and authorize registration. **Loaded** describes the system job. Check protection separately at the top of the panel. **Disable…** removes only the watch service. Upgrade the CLI, menu app and reader together.
+3. Choose **Manage whitelist…** to view, refresh and search without administrator authorization. Add one IPv4 address or an aligned CIDR, or select an exact entry to remove. **Changes take effect immediately** after confirmation and authorization. Keep at least one entry. Removing a proxy endpoint may break connectivity. A message will identify an existing network that already covers the address. Reopen the panel after a change.
+4. To allow direct connections temporarily, enter a positive number of minutes and confirm **Pause protection**. The default is 15 minutes. Quitting leaves both the guard and any pause schedule in place. An open panel checks recovery automatically after expiry. Choose **Resume now** before editing a paused policy. If recovery fails, run `sudo /usr/local/bin/clatch resume` and check `sudo /usr/local/bin/clatch status`.
+
+The app remembers the last valid pause duration and language preference. The whitelist editor lists individual custom entries and groups networks from the last GeoIP refresh into a read-only row such as **GeoIP CN**. Search and removal apply to custom entries. The panel still counts all networks. With an older CLI or no reliable GeoIP snapshot, the editor retains the full list. Use `clatch whitelist show --all` to see all networks.
+
+To uninstall the current reader, quit the menu bar app. From the directory containing the verified app, run `bash ClatchMenu.app/Contents/Resources/install-reader.sh --uninstall` as the original desktop user. It checks ownership and removes the managed query service and its socket. The PF rules, watch job and policy remain in place.
+
+#### Administrator authorization and Touch ID
+
+For administrators on Macs with Apple's `pam_tid.so` enabled for `sudo`, Clatch checks Touch ID availability before each change. If available, it uses the system's `sudo` policy without using or extending cached credentials. A passwordless policy may skip the prompt. When Touch ID is unavailable, for example with the lid closed and no external sensor, Clatch uses the macOS administrator dialog directly. Apple Watch approval depends on the system settings and the type of request.
+
+Clatch never reads passwords or fingerprints or changes system authentication settings. A cancellation, failure or timeout ends the request. Clatch checks availability again on the next explicit action.
 
 | Protection panel | Direct whitelist |
 | :---: | :---: |
@@ -409,7 +448,7 @@ Copy the [example configuration](../deploy/windows/windows.example.json) to `win
 
 Keep one writer at a time. Finish or cancel pending operations, resume any paused policy and quit the running client before opening another version. Avoid concurrent CLI writes. Back up the current configuration and policy. On Windows include `%LOCALAPPDATA%\Clatch\windows.json` if present. Keep the Mac CLI and installed protection in place.
 
-For an upgrade, replace the entire app bundle or executable with the verified build for your architecture. The new clients reuse the existing preferences and Windows configuration. Refresh and check the loaded policy before making any changes. `clatch upgrade` handles the CLI separately.
+For an upgrade, replace the entire app bundle or executable with the verified build for your architecture. Keep the existing Windows configuration. On the Mac, follow [the identifier migration steps](#macos-identity). Open the client and check the loaded policy before making any changes. `clatch upgrade` handles the CLI separately.
 
 To return to the previous user interface, use [v0.5.0](https://github.com/3Craft/Clatch/releases/tag/v0.5.0).
 

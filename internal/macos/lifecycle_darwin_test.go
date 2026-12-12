@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"clatch-gateway/internal/engine"
+	"clatch-gateway/internal/identity"
+	"clatch-gateway/internal/pause"
 	"clatch-gateway/internal/policy"
 )
 
@@ -90,9 +92,50 @@ func TestStageAndWritePFFilesPreservesLiveFilesOnSyntaxFailure(t *testing.T) {
 	}
 }
 
+func TestWatchReloadHonorsNewPause(t *testing.T) {
+	defer pause.SetRuntimeDirForTest(t.TempDir())()
+	cfg := policy.MacOSConfig{StateDir: t.TempDir()}
+	path := filepath.Join(cfg.StateDir, "config.json")
+	locs := pause.LocationsFor(policy.ModeMacOS, path, cfg.StateDir)
+	if _, err := pause.Write(locs, pause.State{Nonce: "new-lease", ConfigPath: path}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reloadConfig(path, cfg, false); !errors.Is(err, pause.ErrPaused) {
+		t.Fatalf("expected pause before reload, got %v", err)
+	}
+}
+
+func TestWatchReloadRejectsPreMigrationConfig(t *testing.T) {
+	dir := t.TempDir()
+	polPath, cfgPath := filepath.Join(dir, "policy.json"), filepath.Join(dir, "config.json")
+	if err := os.WriteFile(polPath, []byte(`{"schema":1,"networks":["198.51.100.0/24"]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	raw := `{"schema":1,"platform":"macos","policy":"` + polPath + `","state_dir":"` + dir + `","anchor":"` + identity.Guard + `"}`
+	if err := os.WriteFile(cfgPath, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	stale := policy.MacOSConfig{StateDir: dir, Anchor: identity.LegacyGuard}
+	if _, err := readLockedConfig(cfgPath, stale); err == nil || !strings.Contains(err.Error(), "identity changed") {
+		t.Fatalf("expected stale watch rejection, got %v", err)
+	}
+}
+
+func TestWatchReloadAfterCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	cfg := policy.MacOSConfig{StateDir: t.TempDir(), Anchor: identity.LegacyGuard}
+	if _, err := reloadConfigContext(ctx, filepath.Join(cfg.StateDir, "removed.json"), cfg, false); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancellation before reading the removed config, got %v", err)
+	}
+}
+
 func TestMacOSRootErrorsWrapPermission(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("test requires non-root execution")
+	}
+	if _, err := SetWatchService(true); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("SetWatchService expected os.ErrPermission, got: %v", err)
 	}
 	if _, err := InstallApply("/nonexistent.json", 60); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("InstallApply expected os.ErrPermission, got: %v", err)
@@ -126,7 +169,7 @@ func TestRunWatchdogLockedChecksNonceAtomically(t *testing.T) {
 
 	// No pending file (already confirmed) -> rollback must NOT run.
 	rolledBack := false
-	if err := runWatchdogLocked("com.clatch.guard", stateDir, "nonce-1", func() error {
+	if err := runWatchdogLocked(policy.DefaultConfigPath, stateDir, "nonce-1", func(string) error {
 		rolledBack = true
 		return nil
 	}); err != nil {
@@ -137,10 +180,10 @@ func TestRunWatchdogLockedChecksNonceAtomically(t *testing.T) {
 	}
 
 	// Mismatched nonce (superseded by newer apply) -> rollback must NOT run.
-	if err := os.WriteFile(pendingPath, []byte(`{"nonce":"nonce-2"}`), 0600); err != nil {
+	if err := os.WriteFile(pendingPath, []byte(`{"nonce":"nonce-2","anchor":"com.clatch.guard","config_path":"/etc/clatch/config.json"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := runWatchdogLocked("com.clatch.guard", stateDir, "nonce-1", func() error {
+	if err := runWatchdogLocked(policy.DefaultConfigPath, stateDir, "nonce-1", func(string) error {
 		rolledBack = true
 		return nil
 	}); err != nil {
@@ -151,7 +194,10 @@ func TestRunWatchdogLockedChecksNonceAtomically(t *testing.T) {
 	}
 
 	// Matching nonce -> rollback MUST run under lock.
-	if err := runWatchdogLocked("com.clatch.guard", stateDir, "nonce-2", func() error {
+	if err := runWatchdogLocked(policy.DefaultConfigPath, stateDir, "nonce-2", func(anchor string) error {
+		if anchor != identity.LegacyGuard {
+			t.Fatalf("lost original pending anchor %s", anchor)
+		}
 		rolledBack = true
 		return nil
 	}); err != nil {
@@ -159,6 +205,45 @@ func TestRunWatchdogLockedChecksNonceAtomically(t *testing.T) {
 	}
 	if !rolledBack {
 		t.Fatal("watchdog should roll back when pending nonce matches")
+	}
+	for _, bad := range []string{
+		`not-json`,
+		`{"nonce":"nonce-2","anchor":"../invalid","config_path":"/etc/clatch/config.json"}`,
+		`{"nonce":"nonce-2","anchor":"com.clatch.guard","config_path":"/etc/other.json"}`,
+	} {
+		if err := os.WriteFile(pendingPath, []byte(bad), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := runWatchdogLocked(policy.DefaultConfigPath, stateDir, "nonce-2", func(string) error {
+			t.Fatal("unexpected rollback of another installation")
+			return nil
+		}); err == nil {
+			t.Fatal("unexpected pending identity accepted")
+		}
+	}
+}
+
+func TestPendingForRollbackRefusesUntrustedFiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, pendingFileName)
+	if err := os.WriteFile(path, []byte(`{"nonce":"n","anchor":"com.clatch.guard","config_path":"/etc/clatch/config.json"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0664); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := pendingForRollback(dir); err == nil {
+		t.Fatal("group-writable timer record accepted")
+	}
+	if err := os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	alias := t.TempDir()
+	if err := os.Symlink(path, filepath.Join(alias, pendingFileName)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := pendingForRollback(alias); err == nil {
+		t.Fatal("symlinked timer record accepted")
 	}
 }
 
@@ -189,7 +274,7 @@ func TestUninstallPreviewIncludesLaunchDaemonWhenPresent(t *testing.T) {
 		}
 	}
 
-	// With plist -> LaunchDaemon unload/remove appears first.
+	// An arbitrary file at an old label is never an uninstall target.
 	plistPath := filepath.Join(ldDir, "com.clatch.test.plist")
 	if err := os.WriteFile(plistPath, []byte("<plist/>"), 0644); err != nil {
 		t.Fatal(err)
@@ -198,7 +283,7 @@ func TestUninstallPreviewIncludesLaunchDaemonWhenPresent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rep.Actions) == 0 || !strings.Contains(rep.Actions[0], plistPath) {
-		t.Fatalf("expected LaunchDaemon cleanup as first uninstall action, got: %v", rep.Actions)
+	if len(rep.Actions) == 0 || !strings.Contains(rep.Actions[0], plistPath) || !strings.HasPrefix(rep.Actions[0], "Preserve ") {
+		t.Fatalf("expected preservation of unmanaged plist, got: %v", rep.Actions)
 	}
 }
