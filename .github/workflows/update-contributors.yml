@@ -1,0 +1,64 @@
+name: Update contributor credits
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [closed]
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: update-contributors
+  cancel-in-progress: true
+
+jobs:
+  update:
+    if: >-
+      ${{ github.event_name != 'pull_request_target' ||
+      github.event.pull_request.merged == true }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Refresh the contributor snapshot
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node .github/scripts/update-contributors.mjs
+
+      - name: Create or update the maintenance PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: automation/update-contributors
+        run: |
+          if git diff --quiet -- README.md README.zh_CN.md; then
+            echo 'Contributor statistics are unchanged.'
+            exit 0
+          fi
+
+          git switch --create "$BRANCH"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add README.md README.zh_CN.md
+          git commit -m 'docs: refresh contributor credits'
+          git push --force origin "HEAD:$BRANCH"
+
+          number="$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --head "$GITHUB_REPOSITORY_OWNER:$BRANCH" --json number --jq '.[0].number // empty')"
+          if [ -z "$number" ]; then
+            gh pr create \
+              --repo "$GITHUB_REPOSITORY" \
+              --base main \
+              --head "$BRANCH" \
+              --title 'docs: refresh contributor credits' \
+              --body 'This automated PR refreshes the merged contributor counts and avatars in both README files. Please review the generated snapshot before merging.'
+          else
+            echo "Updated existing contributor PR #$number."
+          fi
