@@ -1,0 +1,22 @@
+name: Documentation / 文档反馈
+description: Flag an unclear step, broken link or translation error. / 反馈步骤不清、链接失效或翻译问题。
+body:
+  - type: input
+    id: location
+    attributes:
+      label: Page and section / 页面与章节
+      placeholder: "README.zh_CN.md → 装好后怎么检查"
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is missing or incorrect? / 哪里有遗漏或错误？
+      description: Quote the relevant line or explain where you got stuck. / 可引用原文，或说明卡在哪一步。
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested correction / 修改建议
+      description: Use example addresses and omit credentials. / 请使用示例地址，省略所有凭据。

@@ -11,7 +11,7 @@
 [![Latest release](https://img.shields.io/github/v/release/3Craft/Clatch?label=release&color=087f74)](https://github.com/3Craft/Clatch/releases/latest)
 [![License: GPL-2.0-only](https://img.shields.io/badge/license-GPL--2.0--only-475569)](./LICENSE)
 
-[Get started](#get-started) · [Desktop previews](#screenshots) · [Read the guide](./docs/guide.md)
+[Get started](#get-started) · [Desktop previews](#screenshots) · [Read the guide](./docs/guide.md) · [Contribute](#contributing)
 
 </div>
 
@@ -60,3 +60,23 @@ On Windows, refresh the status in the desktop app or run `clatch windows verify 
 | Are DNS and HTTPS working? | `clatch health` |
 
 To change direct destinations on Linux, OpenWrt or macOS, see [manage the direct whitelist](./docs/guide.md#whitelist). For upgrades, diagnostics and source builds, see the [installation and operations guide](./docs/guide.md).
+
+<a id="contributing"></a>
+
+## Contributing
+
+Found a setup step that doesn't work on your device? [Open an issue](https://github.com/3Craft/Clatch/issues/new/choose) to report a bug, suggest a feature, flag a documentation problem or ask a question. To submit a fix, see the [contributing guide](./CONTRIBUTING.md) and [PR template](./.github/PULL_REQUEST_TEMPLATE.md).
+
+- **Connection problems:** Tell us which device runs Clatch, how apps reach the proxy and which connections you expected to work when the proxy went offline.
+- **Desktop changes:** Include the steps you took and a screenshot with sample data. Note whether you tested on Windows or macOS.
+- **Guides and translations:** Link to the exact step and suggest wording that would have helped you.
+
+### Thanks to our contributors
+
+As of **2026-12-12**, **3 authors** contributed **17 [merged PRs](https://github.com/3Craft/Clatch/pulls?q=is%3Apr+is%3Amerged)**. Hover over a photo for the count or select it to visit the author's GitHub profile.
+
+<p>
+  <a href="https://github.com/justdn"><img src="https://avatars.githubusercontent.com/u/8037149?v=4" width="56" height="56" alt="justdn, 9 merged PRs" title="justdn · 9 merged PRs"></a>
+  <a href="https://github.com/ArnonEnbar"><img src="https://avatars.githubusercontent.com/u/283584785?v=4" width="56" height="56" alt="ArnonEnbar, 6 merged PRs" title="ArnonEnbar · 6 merged PRs"></a>
+  <a href="https://github.com/ignize9527"><img src="https://avatars.githubusercontent.com/u/37411538?v=4" width="56" height="56" alt="ignize9527, 2 merged PRs" title="ignize9527 · 2 merged PRs"></a>
+</p>

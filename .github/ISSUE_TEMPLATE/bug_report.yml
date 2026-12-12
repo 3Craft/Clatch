@@ -1,0 +1,33 @@
+name: Bug report / 故障报告
+description: Report unexpected behavior in Clatch. / 报告与预期不符的行为。
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report is public. Replace real addresses with examples such as `192.0.2.10`. Remove credentials and subscription links from logs and screenshots.
+        这里的内容会公开。请用 `192.0.2.10` 等示例地址替换真实地址，并遮盖日志和截图中的凭据及订阅链接。
+  - type: input
+    id: environment
+    attributes:
+      label: Clatch version and platform / Clatch 版本与平台
+      placeholder: "Windows 11 x64, Clatch v…, desktop / 桌面端"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / 复现步骤
+      description: Include the proxy mode and the commands or clicks that triggered the problem. / 请说明代理模式和触发问题的命令或界面操作。
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual results / 预期与实际结果
+      description: For connection issues, say which traffic should pass and which should be blocked. / 如遇连接问题，请说明哪些流量应放行、哪些应拦截。
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Redacted error or screenshot / 脱敏后的报错或截图

@@ -1,0 +1,22 @@
+name: Feature request / 功能建议
+description: Suggest a change to how Clatch works. / 提议改进 Clatch 的功能。
+body:
+  - type: textarea
+    id: use-case
+    attributes:
+      label: What are you trying to do? / 你想完成什么操作？
+      description: Describe the platform and what gets in the way today. / 请说明使用平台和目前遇到的困难。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior / 期望的行为
+      description: Give an example using fictional addresses and no credentials. / 请用示例地址说明，省略所有凭据。
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Effect on existing rules / 对现有规则的影响
+      description: If the proxy disconnects, what should stay blocked? / 如果代理掉线，哪些连接仍应被拦截？
