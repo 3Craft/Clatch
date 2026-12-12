@@ -115,7 +115,7 @@ clean: ## Remove built binaries, checksums, and eBPF object
 
 # Backward-compatible aliases
 all: linux
-macos: $(DIST_DIR)/clatch-darwin-$(HOST_ARCH)
+macos: $(DIST_DIR)/clatch-darwin-$(HOST_ARCH) ## Build only the macOS CLI for the current architecture
 macos-all: darwin
 release-binaries: $(RELEASE_BINARIES)
 
@@ -382,6 +382,28 @@ macos-packages: $(addprefix $(DIST_DIR)/clatch-desktop-darwin-,$(DARWIN_ARCHES))
 	@set -e; for binary in $^; do \
 		bash $(DESKTOP_DIR)/packaging/macos/package.sh zip "$$binary" "$(DIST_DIR)" "$(VERSION)"; \
 	done
+
+##@ Local macOS upgrade
+
+.PHONY: macos-upgrade-plan macos-upgrade macos-local-build
+MACOS_LOCAL_DIR := $(DIST_DIR)/macos-local
+MACOS_LOCAL_VERSION = $(if $(filter file,$(origin VERSION)),$(shell git describe --tags --always --dirty 2>/dev/null || echo dev),$(VERSION))
+
+# Keep release assets and any running dist/ClatchMenu.app intact. Local builds
+# use the same signing rules but never submit the checkout for notarization.
+macos-local-build: ## Build the native CLI and menu with its reader in a separate macos-local directory
+	@test "$$(uname -s)" = Darwin && test "$$($(GO) env GOOS)" = darwin && \
+		test "$$($(GO) env GOARCH)" = "$(HOST_ARCH)" && test "$(HOST_ARCH)" = "$$($(GO) env GOHOSTARCH)" || \
+		{ echo "Run on macOS with native GOOS and GOARCH." >&2; exit 1; }
+	@test "$$(id -u)" != 0 || { echo "Run make as the desktop user without sudo." >&2; exit 1; }
+	@$(MAKE) -s --no-print-directory macos macos-menu DIST_DIR="$(MACOS_LOCAL_DIR)" \
+		VERSION="$(MACOS_LOCAL_VERSION)" MACOS_NOTARY_PROFILE=
+
+macos-upgrade-plan: macos-local-build ## Build and preview a local upgrade without elevation or installation
+	@bash $(DESKTOP_DIR)/packaging/macos/upgrade-local.sh plan "$(MACOS_LOCAL_DIR)/clatch-darwin-$(HOST_ARCH)"
+
+macos-upgrade: macos-local-build ## Upgrade the installed CLI, reader and menu from this checkout (run without sudo)
+	@bash $(DESKTOP_DIR)/packaging/macos/upgrade-local.sh apply "$(MACOS_LOCAL_DIR)/clatch-darwin-$(HOST_ARCH)"
 
 ##@ Help
 

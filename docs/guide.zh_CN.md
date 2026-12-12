@@ -271,6 +271,23 @@ TUN 放行规则将新建的 PF 连接状态绑定到创建它的接口。如果
 
 `clatch init macos` 会在新配置中明确写入 `work.ontology.clatch.guard`。对于 schema 1 的旧配置，省略 `anchor` 或留空仍会使用 `com.clatch.guard`。只升级程序时，现有锚点和已注册的守护任务保留原名。
 
+#### 从本机源码升级
+
+如果已安装 `/usr/local/bin/clatch` 并使用 `/etc/clatch/config.json`，请先备份配置和策略，保留本机控制台。用原登录账户在可信的仓库根目录运行，**不要给 make 加 sudo**。构建需要 Go 1.27.3 或更高版本和 Apple 命令行工具。
+
+```sh
+make macos-upgrade-plan   # 构建到 dist/macos-local，核对签名和版本，不提权、不安装
+# 退出旧版 ClatchMenu，并结束自己在前台运行的 clatch watch
+make macos-upgrade        # 依次完成终端和系统授权，成功后打开新菜单
+sudo /usr/local/bin/clatch guard verify
+```
+
+只构建时用 `make macos-local-build`。这三个目标都使用当前工作区源码，包含未提交的修改。CLI 版本默认取自 `git describe --tags --always --dirty`，可用 `VERSION` 覆盖。构建不会提交 Apple 公证。
+
+升级会重新构建，调用 `clatch upgrade --from` 备份并核验 CLI，再用应用内的安装脚本更新只读服务，最后整体替换 `~/Applications/ClatchMenu.app`。其他位置的应用副本会保留。若只读服务授权取消或安装失败，CLI 已升级，原菜单保留，处理提示后可重试。升级保留现有配置、PF 锚点和运行中的后台守护。需要迁移时见下方第 4 步。
+
+#### 手动升级与可选的标识迁移
+
 1. 备份配置和策略，退出旧菜单应用，更新 `/usr/local/bin/clatch` 并整体替换应用包。保留本机控制台。如有自己在前台运行的 `clatch watch`，请先结束该进程。
 2. 在已核验的应用所在目录，用原登录账户运行 `bash ClatchMenu.app/Contents/Resources/install-reader.sh`。授权后，安装脚本会以该账户通过套接字查询 `work.ontology.clatch.reader`，成功后才移除匹配的 `org.3craft.clatch.reader`。账户不符或安装文件被改动时会停止。新服务的 plist 和套接字均不存在时，新菜单仍能查询旧服务。
 3. 打开 ClatchMenu。新偏好域 `work.ontology.clatch.menu` 中缺少的语言和暂停时长会从 `org.3craft.clatch.menu` 逐项继承。已有值和旧偏好域均保留。

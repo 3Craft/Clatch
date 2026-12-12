@@ -341,6 +341,23 @@ clears the floating state table entries and can interrupt existing connections.
 
 New configurations created by `clatch init macos` explicitly use `work.ontology.clatch.guard`. Schema 1 files with an omitted or empty `anchor` continue to use `com.clatch.guard`. Upgrading the binaries alone keeps the current anchor and any managed job under its old label.
 
+#### Upgrade from a local checkout
+
+For an existing installation using `/usr/local/bin/clatch` and `/etc/clatch/config.json`, back up the configuration and policy and keep a local console available. Run these commands at the root of a trusted checkout as the original desktop user, **without sudo on make**. The build requires Go 1.27.3 or later and the Apple Command Line Tools.
+
+```sh
+make macos-upgrade-plan   # Build in dist/macos-local and check signatures and versions without elevation or installation
+# Quit ClatchMenu and stop any foreground clatch watch you started yourself
+make macos-upgrade        # Approve the terminal and macOS prompts to upgrade and open the new menu
+sudo /usr/local/bin/clatch guard verify
+```
+
+Use `make macos-local-build` for a build only. All three targets include uncommitted changes, use `git describe --tags --always --dirty` for the CLI version unless you set `VERSION`, and skip notarization.
+
+The upgrade rebuilds from source, uses `clatch upgrade --from` for CLI backup and verification, runs the bundled reader installer and replaces the entire `~/Applications/ClatchMenu.app` bundle. Copies elsewhere stay in place. If reader authorization is cancelled or installation fails, the CLI has already been upgraded and the previous app stays in place. Resolve the error and rerun the upgrade. This leaves guard configuration, PF anchors and running watch jobs alone. For optional migration, see step 4 below.
+
+#### Manual upgrade and optional identifier migration
+
 1. Back up the configuration and policy. Quit the old menu app. Upgrade the CLI at `/usr/local/bin/clatch` and replace the entire menu app. Keep a local console available. Stop any foreground `clatch watch` you started yourself.
 2. As the same desktop user, run `bash ClatchMenu.app/Contents/Resources/install-reader.sh` from the directory containing the verified app. After authorization the installer checks the new `work.ontology.clatch.reader` through the user's socket before retiring the matching `org.3craft.clatch.reader`. Conflicting accounts or changed files require manual review. The menu can query the old reader while the new job and socket are absent.
 3. Open ClatchMenu. It copies valid language and pause settings from `org.3craft.clatch.menu` only for missing keys in `work.ontology.clatch.menu`. It leaves the previous domain intact.
