@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"time"
 
@@ -14,9 +15,10 @@ import (
 )
 
 type Host struct {
-	query   func(context.Context, string) (reply, error)
-	run     func(context.Context, string, string, ...string) ([]byte, error)
-	touchID func(context.Context, string) ([]byte, error)
+	query      func(context.Context, string) (reply, error)
+	run        func(context.Context, string, string, ...string) ([]byte, error)
+	touchID    func(context.Context, string) ([]byte, error)
+	httpClient *http.Client
 }
 
 var _ client.Mac = (*Host)(nil)
@@ -47,16 +49,20 @@ fi
 `
 
 type request struct {
-	action   string
-	cidr     string
-	duration time.Duration
+	action                         string
+	cidr                           string
+	duration                       time.Duration
+	geoIPPath, sha256, stateSHA256 string
 }
 
-// Render only fixed commands. The two variable arguments are reconstructed
-// from a parsed prefix and a positive whole number of minutes, respectively.
+// Render only fixed commands. Validate every variable argument before any
+// authorization prompt, including the generated path and pinned digest.
 func (r request) command() (string, error) {
 	const status = `exec "$cli" status --json`
 	switch r.action {
+	case "enable-pflog":
+		return `if ! /sbin/ifconfig pflog0 >/dev/null 2>&1; then /sbin/ifconfig pflog0 create; fi
+exec /sbin/ifconfig pflog0 up`, nil
 	case "enable-watch", "disable-watch":
 		return `"$cli" install ` + r.action + " >/dev/null\n" + status, nil
 	case "resume":
@@ -66,6 +72,8 @@ func (r request) command() (string, error) {
 			return "", client.ErrMinutes
 		}
 		return fmt.Sprintf(`exec "$cli" pause --for %dm --json`, r.duration/time.Minute), nil
+	case "refresh-geoip":
+		return geoIPCommand(r.geoIPPath, r.sha256, r.stateSHA256)
 	case "add", "remove":
 		network, err := client.CanonicalIPv4(r.cidr)
 		if err != nil {

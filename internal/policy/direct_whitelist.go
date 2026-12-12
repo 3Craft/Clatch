@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"clatch-gateway/internal/geoip"
 	"clatch-gateway/internal/system"
 )
 
@@ -62,15 +63,19 @@ type DirectWhitelistResult struct {
 // WhitelistSources splits an existing policy for display. Networks remains
 // the complete, canonical policy for clients that don't use source grouping.
 type WhitelistSources struct {
-	GeoIPCodes     []string `json:"geoip_codes"`
-	CustomNetworks []string `json:"custom_networks"`
+	GeoIPCodes       []string `json:"geoip_codes"`
+	GeoIPPreset      string   `json:"geoip_preset,omitempty"`
+	GeoIPSHA256      string   `json:"geoip_sha256,omitempty"`
+	GeoIPStateSHA256 string   `json:"geoip_state_sha256,omitempty"`
+	CustomNetworks   []string `json:"custom_networks"`
 }
 
 // Use the same exact-prefix ownership as refresh. A broader custom CIDR must
 // not disappear simply because part of it overlaps an imported range.
 func whitelistSources(path string, metadata map[string]any, networks []netip.Prefix) *WhitelistSources {
 	var snapshot GeoIPRefreshState
-	if err := readJSON(GeoIPStatePath(path), &snapshot, true); err != nil || snapshot.Schema != 1 {
+	data, err := os.ReadFile(GeoIPStatePath(path))
+	if err != nil || DecodeStrictJSON(data, &snapshot, true) != nil || snapshot.Schema != 1 {
 		return nil
 	}
 	if len(snapshot.Networks) == 0 || len(snapshot.Codes) == 0 {
@@ -98,7 +103,15 @@ func whitelistSources(path string, metadata map[string]any, networks []netip.Pre
 	if len(custom) == len(networks) {
 		return nil
 	}
-	return &WhitelistSources{GeoIPCodes: normalizeGeoIPCodes(snapshot.Codes), CustomNetworks: Strings(custom)}
+	out := &WhitelistSources{GeoIPCodes: normalizeGeoIPCodes(snapshot.Codes), CustomNetworks: Strings(custom)}
+	out.GeoIPPreset = geoip.PresetForSource(snapshot.Source)
+	out.GeoIPStateSHA256 = geoIPStateDigest(data)
+	// A matching digest can skip authorization only if the entire snapshot
+	// is still present. Refresh must otherwise restore any missing prefixes.
+	if len(networks)-len(custom) == len(managed) && geoip.ValidSHA256(snapshot.SHA256) {
+		out.GeoIPSHA256 = snapshot.SHA256
+	}
+	return out
 }
 
 // LiveReloadFunc atomically applies the updated policy.json to live kernel state.

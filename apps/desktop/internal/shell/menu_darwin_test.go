@@ -30,9 +30,9 @@ func TestExpiryCheckOnlyForOutstandingTimedPause(t *testing.T) {
 }
 
 func TestWhitelistFocusAfterAuthorization(t *testing.T) {
-	for _, op := range []client.Action{client.List, client.Add, client.Delete, client.Refresh, client.Pause, client.Resume} {
+	for _, op := range []client.Action{client.List, client.Add, client.Delete, client.UpdateGeoIP, client.ApplyGeoIP, client.Refresh, client.Pause, client.Resume} {
 		var a application
-		want := op == client.Add || op == client.Delete
+		want := op == client.Add || op == client.Delete || op == client.ApplyGeoIP
 		if a.finishListAuthorization(op) || a.finishListAuthorization(client.Idle) != want || a.finishListAuthorization(client.Idle) {
 			t.Fatalf("unexpected focus transition for %d", op)
 		}

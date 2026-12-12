@@ -125,8 +125,8 @@ func exchange(ctx context.Context, conn *net.UnixConn, uid uint32, action string
 }
 
 // ServeReader accepts a listening socket from launchd (inetd Wait=true).
-// Serialize the probes, then exit when idle. launchd owns the socket.
-func ServeReader(file *os.File, uid uint32, query func(context.Context, string) ([]byte, error)) error {
+// Serialize the probes alongside at most one log stream. launchd owns the socket.
+func ServeReader(file *os.File, uid uint32, query func(context.Context, string) ([]byte, error), stream blockStream) error {
 	ln, err := net.FileListener(file)
 	if err != nil {
 		return err
@@ -136,6 +136,7 @@ func ServeReader(file *os.File, uid uint32, query func(context.Context, string) 
 	if !ok {
 		return client.ErrReaderUnavailable
 	}
+	active := make(chan struct{}, 1)
 	for {
 		if err := socket.SetDeadline(time.Now().Add(15 * time.Second)); err != nil {
 			return err
@@ -143,21 +144,40 @@ func ServeReader(file *os.File, uid uint32, query func(context.Context, string) 
 		conn, err := socket.AcceptUnix()
 		if err != nil {
 			if os.IsTimeout(err) {
+				if len(active) != 0 {
+					continue
+				}
 				return nil
 			}
 			return err
 		}
-		serveQuery(conn, uid, query)
+		serveQuery(conn, uid, query, func(conn *net.UnixConn) {
+			// Allow a just-closed window's previous heartbeat to fail.
+			select {
+			case active <- struct{}{}:
+				go func() {
+					defer func() { <-active }()
+					serveBlocks(conn, stream)
+				}()
+			case <-time.After(2 * time.Second):
+				conn.Close()
+			}
+		})
 	}
 }
 
-func serveQuery(conn *net.UnixConn, uid uint32, read func(context.Context, string) ([]byte, error)) {
-	defer conn.Close()
+func serveQuery(conn *net.UnixConn, uid uint32, read func(context.Context, string) ([]byte, error), start func(*net.UnixConn)) {
 	if !peerIs(conn, uid) || conn.SetReadDeadline(time.Now().Add(2*time.Second)) != nil {
+		conn.Close()
 		return
 	}
 	// Exactly one verb followed by EOF. No options, paths or arguments.
 	data, err := io.ReadAll(io.LimitReader(conn, int64(len("status")+1)))
+	if err == nil && string(data) == "blocks" && start != nil {
+		start(conn)
+		return
+	}
+	defer conn.Close()
 	if err != nil || (string(data) != "status" && string(data) != "show") {
 		return
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -41,6 +42,7 @@ type testHost struct {
 	value  string
 	status client.Status
 	list   client.Whitelist
+	update func(func()) (client.GeoIPResult, error)
 	report winguard.Report
 	err    error
 
@@ -98,6 +100,10 @@ func (h *testHost) Add(_ context.Context, s string) (client.Whitelist, error) {
 func (h *testHost) Remove(_ context.Context, s string) (client.Whitelist, error) {
 	h.record(client.Delete, s)
 	return h.list, h.err
+}
+func (h *testHost) UpdateGeoIP(_ context.Context, selection client.GeoIPSelection, onApply func()) (client.GeoIPResult, error) {
+	h.record(client.UpdateGeoIP, selection.Preset)
+	return h.update(onApply)
 }
 func (h *testHost) IsElevated() bool                     { return h.admin }
 func (h *testHost) LoadEntries() (string, string, error) { return h.text, "portable", h.loadErr }
@@ -503,6 +509,90 @@ func TestMacGeoIPIsNotEditable(t *testing.T) {
 	q.next(t)
 	if s := c.State(); s.Can(client.Add) || s.GeoIPCodes != nil {
 		t.Fatal("stale list after reader failure")
+	}
+}
+
+func TestMacGeoIPUpdate(t *testing.T) {
+	selection := client.GeoIPSelection{Preset: "v2fly", StateSHA256: strings.Repeat("a", 64)}
+	for _, s := range []client.State{
+		{Networks: []string{}, GeoIPCodes: []string{"CN"}, GeoIP: selection},
+		{Mac: true, GeoIPCodes: []string{"CN"}, GeoIP: selection},
+		{Mac: true, Networks: []string{}, GeoIP: selection},
+		{Mac: true, Networks: []string{}, GeoIPCodes: []string{"CN"}},
+		{Mac: true, Networks: []string{}, GeoIPCodes: []string{"CN", "JP"}, GeoIP: selection},
+		{Mac: true, Networks: []string{}, GeoIPCodes: []string{"US"}, GeoIP: selection},
+		{Mac: true, Networks: []string{}, GeoIPCodes: []string{"CN"}, GeoIP: selection, Status: client.Status{CanResume: true}},
+	} {
+		if s.Can(client.UpdateGeoIP) {
+			t.Fatalf("unexpected update allowed: %+v", s)
+		}
+	}
+	h := &testHost{list: client.Whitelist{GeoIPCodes: []string{"CN"}, Networks: []string{}, GeoIPStateSHA256: selection.StateSHA256}, status: client.Status{State: "healthy"}}
+	q := make(queue, 4)
+	c := client.NewMac(h, q.post)
+	defer c.Close()
+	c.Request(client.Refresh, "")
+	q.next(t)
+	c.Request(client.List, "")
+	q.next(t)
+	c.Request(client.UpdateGeoIP, "")
+	stale := prompt(t, c, client.UpdateGeoIP)
+	if stale.GeoIP != selection {
+		t.Fatal("confirmation did not capture the GeoIP snapshot")
+	}
+	c.Cancel()
+	c.Request(client.UpdateGeoIP, "")
+	c.Confirm(stale)
+	if len(h.calls) != 2 || c.State().Can(client.ApplyGeoIP) {
+		t.Fatal("unconfirmed update reached the host")
+	}
+	h.update = func(func()) (client.GeoIPResult, error) {
+		return client.GeoIPResult{}, context.DeadlineExceeded
+	}
+	c.Confirm(prompt(t, c, client.UpdateGeoIP))
+	q.next(t)
+	if s := c.State(); !errors.Is(s.Problem, context.DeadlineExceeded) || !s.Can(client.UpdateGeoIP) || s.Status.State != "healthy" {
+		t.Fatalf("download failure lost last good state: %+v", s)
+	}
+	run := func(apply bool, err error) client.State {
+		t.Helper()
+		h.calls = nil
+		h.update = func(onApply func()) (client.GeoIPResult, error) {
+			if apply {
+				onApply()
+				return client.GeoIPResult{Applied: err == nil, Added: 5, Removed: 3}, err
+			}
+			return client.GeoIPResult{}, err
+		}
+		c.Request(client.UpdateGeoIP, "")
+		c.Confirm(prompt(t, c, client.UpdateGeoIP))
+		c.Request(client.UpdateGeoIP, "")
+		if s := c.State(); s.Busy != client.UpdateGeoIP || s.Can(client.List) || s.Can(client.Pause) {
+			t.Fatalf("not locked during download: %+v", s)
+		}
+		if apply {
+			q.next(t)
+			if s := c.State(); s.Busy != client.ApplyGeoIP || s.Can(client.UpdateGeoIP) {
+				t.Fatalf("not locked during apply: %+v", s)
+			}
+		}
+		q.next(t)
+		return c.State()
+	}
+	if s := run(true, client.ErrCancelled); s.GeoIPResult != nil || !errors.Is(s.Problem, client.ErrCancelled) || !s.Can(client.UpdateGeoIP) || s.Status.State != "healthy" || len(h.calls) != 1 {
+		t.Fatalf("authorization cancellation: %+v", s)
+	}
+	if s := run(false, nil); s.Problem != nil || s.GeoIPResult == nil || s.GeoIPResult.Applied || !slices.Equal(h.calls, []client.Action{client.UpdateGeoIP, client.List}) {
+		t.Fatalf("unchanged: %+v", s)
+	}
+	h.list.Networks = []string{"192.0.2.12/32"}
+	h.status.Verify = &client.Verification{ExpectedNetworks: 3000}
+	if s := run(true, nil); s.Problem != nil || s.GeoIPResult == nil || !s.GeoIPResult.Applied || s.GeoIPResult.Added != 5 ||
+		!slices.Equal(s.Networks, h.list.Networks) || s.Status.Verify != h.status.Verify || !slices.Equal(h.calls, []client.Action{client.UpdateGeoIP, client.List, client.Refresh}) {
+		t.Fatalf("applied without readback: %+v", s)
+	}
+	if s := run(true, context.DeadlineExceeded); s.GeoIPResult != nil || s.Networks != nil || s.Can(client.UpdateGeoIP) || !s.Updated.IsZero() {
+		t.Fatalf("unknown apply outcome: %+v", s)
 	}
 }
 

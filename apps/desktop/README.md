@@ -12,7 +12,7 @@ The desktop module pins [MyGo](https://mygo.run/) in [go.mod](go.mod) and uses t
 | Privileged operations and preferences | [macOS CLI adapter](../../internal/client/maccli), [Windows adapter](../../internal/client/winhost) |
 | CLI entry point, commands and example wire data | [Entry point](../../cmd/clatch), [commands](../../internal/cli), [contract fixtures](../../testdata/contracts) |
 
-Keep firewall operations out of the views. On macOS, the [on-demand reader](../../cmd/clatch-reader) provides status and whitelist queries to the local account selected at installation. Changes call the installed CLI after administrator authorization. On Windows, the adapter calls [winguard](../../internal/winguard) in process. The controller sends results back to the UI thread. The tray and all windows share that controller.
+Keep firewall operations out of the views. On macOS, the [on-demand reader](../../cmd/clatch-reader) provides status, whitelist and live block queries to the local account selected at installation. Guard changes call the installed CLI after administrator authorization. The separate, confirmed interface action uses the system ifconfig to enable pflog0. On Windows, the adapter calls [winguard](../../internal/winguard) in process. The controller sends results back to the UI thread. The tray and all windows share that controller.
 
 [Product identifiers](../../internal/identity/identity.go) share the `work.ontology.clatch` prefix. The menu bundle and preferences use `.menu`, the signed reader and its launchd job use `.reader`, and the standalone signed CLI uses `.cli`. The `.watch` job runs the CLI. New PF configurations use `.guard`. The Windows MyGo package uses `.desktop` while retaining the publisher, configuration path and WFP identifiers. See [upgrading existing Macs](../../docs/guide.md#macos-identity).
 
@@ -20,7 +20,7 @@ Keep firewall operations out of the views. On macOS, the [on-demand reader](../.
 
 Use Go 1.27.3 or newer for the desktop module. In the repository root, use `make desktop-verify` for the desktop module or `make verify-all` for both modules. On macOS or Windows, run the app for development from this directory with `go run .` and `GOWORK=off`. A development launch can access live system state. Use the fixture tests for offline previews.
 
-From the repository root, `make desktop-preview` renders six PNG files under `dist/previews`. Review both languages for `windows`, `menu` and `whitelist` before updating [the guide images](../../docs/assets/desktop). These views use sample data. Check administrator prompts, tray behavior, pause expiry and actual PF or WFP enforcement separately on isolated target hosts. Keep a local recovery console available.
+From the repository root, `make desktop-preview` renders eight PNG files under `dist/previews`. Review both languages for `windows`, `menu`, `whitelist` and `blocks` before updating [the guide images](../../docs/assets/desktop). These views use sample data. Check administrator prompts, tray behavior, pause expiry and actual PF or WFP enforcement separately on isolated target hosts. Keep a local recovery console available.
 
 ### Reproduce the privileged tests
 
@@ -29,6 +29,7 @@ These opt-in tests change live protection. Run them only in a disposable VM from
 | Guest | Test and prerequisites |
 | --- | --- |
 | macOS | [TestIsolatedMacLifecycle](../../internal/client/maccli/live_darwin_test.go) requires root, `CLATCH_TEST_MACOS_LIVE=isolated-vm`, a trusted CLI and a healthy `work.ontology.clatch.menu.lab` installation with exactly `192.0.2.12/32` and `198.51.100.0/24`. The test checks changes, independent reads, pause and resume. |
+| macOS | [TestIsolatedBlockLog](../../internal/macreader/live_darwin_test.go) requires root, `CLATCH_TEST_MACOS_LIVE=isolated-vm`, `CLATCH_TEST_LOG_CONFIG` pointing to the active configuration, `pflog0` and a host-only private LAN peer in `CLATCH_TEST_LOG_PEER` with port 853 blocked by `deny_lan_dns`. |
 | Windows | [TestWindowsGuardLive](../../internal/client/winhost/live_windows_test.go) requires administrator rights, `CLATCH_TEST_WINDOWS_LIVE=isolated-vm`, no connected interfaces and no existing Clatch rules. It checks early recovery, expiry, abrupt process exit and cleanup. |
 
 Use a standard user session to check the actual authorization dialog and its cancel path separately. An elevated test cannot establish that the dialog appeared. Check status after switching clients and after every failed operation.
@@ -64,7 +65,7 @@ For a local check, stage only the 12 finished assets together in `dist/`. Run `m
 | 需要权限的操作和偏好设置 | [macOS CLI 适配器](../../internal/client/maccli)、[Windows 适配器](../../internal/client/winhost) |
 | CLI 入口、命令实现和数据示例 | [入口](../../cmd/clatch)、[命令](../../internal/cli)、[契约样本](../../testdata/contracts) |
 
-视图只负责交互。macOS 通过[按需启动的只读服务](../../cmd/clatch-reader)向安装时指定的本机账户提供状态和白名单查询。修改操作经管理员授权后调用已安装的 CLI。Windows 适配器在进程内调用 [winguard](../../internal/winguard)。托盘和所有窗口共用一个控制器，由控制器把异步结果送回界面线程。
+视图只负责交互。macOS 通过[按需启动的只读服务](../../cmd/clatch-reader)向安装时指定的本机账户提供状态、白名单和实时拦截记录。修改防护时经管理员授权调用已安装的 CLI。启用 pflog0 接口需单独确认并授权调用系统 ifconfig。Windows 适配器在进程内调用 [winguard](../../internal/winguard)。托盘和所有窗口共用一个控制器，由控制器把异步结果送回界面线程。
 
 [产品标识](../../internal/identity/identity.go)统一使用 `work.ontology.clatch` 前缀。菜单应用和偏好域使用 `.menu`，只读服务签名和 launchd 任务使用 `.reader`，独立命令行程序签名使用 `.cli`。后台任务 `.watch` 负责运行 CLI。新配置的 PF 锚点使用 `.guard`。Windows MyGo 打包标识使用 `.desktop`，发布者、配置路径和 WFP 标识保持不变。详见[升级已有 Mac 安装](../../docs/guide.zh_CN.md#macos-identity)。
 
@@ -72,7 +73,7 @@ For a local check, stage only the 12 finished assets together in `dist/`. Run `m
 
 桌面端需要 Go 1.27.3 或更高版本。在仓库根目录运行 `make desktop-verify` 检查桌面模块，或运行 `make verify-all` 检查两个模块。在 macOS 或 Windows 上开发时，设置 `GOWORK=off` 后可在本目录运行 `go run .`。开发版能访问真实系统状态，离线预览请使用测试样本。
 
-在仓库根目录运行 `make desktop-preview`，会在 `dist/previews` 生成六张 PNG。更新[指南配图](../../docs/assets/desktop)前，请分别检查 `windows`、`menu`、`whitelist` 的中英文界面。预览使用示例数据。管理员授权、托盘、暂停到期和 PF 或 WFP 的实际拦截效果需要在隔离的目标系统上另行验证，并保留本机恢复终端。
+在仓库根目录运行 `make desktop-preview`，会在 `dist/previews` 生成八张 PNG。更新[指南配图](../../docs/assets/desktop)前，请分别检查 `windows`、`menu`、`whitelist`、`blocks` 的中英文界面。预览使用示例数据。管理员授权、托盘、暂停到期和 PF 或 WFP 的实际拦截效果需要在隔离的目标系统上另行验证，并保留本机恢复终端。
 
 ### 复现需要系统权限的测试
 
@@ -81,6 +82,7 @@ For a local check, stage only the 12 finished assets together in `dist/`. Run `m
 | 系统 | 测试与前提条件 |
 | --- | --- |
 | macOS | [TestIsolatedMacLifecycle](../../internal/client/maccli/live_darwin_test.go) 需要 root、`CLATCH_TEST_MACOS_LIVE=isolated-vm` 和受信任的 CLI。测试锚点 `work.ontology.clatch.menu.lab` 必须已正常启用，策略仅含 `192.0.2.12/32` 和 `198.51.100.0/24`。测试核对增删、重新读取、暂停和恢复。 |
+| macOS | [TestIsolatedBlockLog](../../internal/macreader/live_darwin_test.go) 需要 root、`CLATCH_TEST_MACOS_LIVE=isolated-vm` 和 `pflog0`。用 `CLATCH_TEST_LOG_CONFIG` 指定当前配置，`CLATCH_TEST_LOG_PEER` 指定仅主机测试网络内的私有 IPv4 地址及 853 端口，须由 `deny_lan_dns` 拦截。 |
 | Windows | [TestWindowsGuardLive](../../internal/client/winhost/live_windows_test.go) 需要管理员权限和 `CLATCH_TEST_WINDOWS_LIVE=isolated-vm`，所有非回环网卡均须断开，且没有已安装的 Clatch 规则。测试核对提前恢复、自动到期、进程突然退出和规则清理。 |
 
 另用普通用户会话检查系统授权弹窗及取消操作。已提权的测试无法证明实际弹出了授权框。切换客户端或操作失败后，都要重新核验系统状态。

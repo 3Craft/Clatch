@@ -175,6 +175,54 @@ func TestGeoIPRefreshPreservesCustomAndUpdatesStale(t *testing.T) {
 	}
 }
 
+func TestGeoIPRefreshRejectsStaleConfirmation(t *testing.T) {
+	_, path := setupRoutedFixture(t, `["192.0.2.1/32"]`)
+	data := buildTestGeoIPDat(map[string][]netip.Prefix{
+		"CN": makeSyntheticCNPrefixes(0, 1200),
+		"JP": makeSyntheticCNPrefixes(1200, 1),
+	})
+	file := filepath.Join(t.TempDir(), "geoip.dat")
+	if err := os.WriteFile(file, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	req := GeoIPRefreshRequest{GeoIPPath: file, Apply: true}
+	refresh := func(req GeoIPRefreshRequest) {
+		t.Helper()
+		if _, err := RefreshPolicyFileGeoIP(t.Context(), path, nil, req, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refresh(req)
+	shown, err := ManagePolicyFileWhitelist(DirectWhitelistRequest{Action: "show"}, path, nil)
+	if err != nil || shown.Sources == nil || shown.Sources.GeoIPStateSHA256 == "" {
+		t.Fatalf("missing GeoIP snapshot digest: %+v %v", shown, err)
+	}
+	confirmed := req
+	confirmed.ExpectStateHash = shown.Sources.GeoIPStateSHA256
+	refresh(confirmed)
+
+	// Another refresh adds a region while the menu waits for authorization.
+	// The dataset SHA-256 is unchanged and the churn guard would allow this.
+	req.Codes = []string{"CN", "JP"}
+	refresh(req)
+	read := func(file string) string {
+		t.Helper()
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	policy, state := read(path), read(GeoIPStatePath(path))
+	_, err = RefreshPolicyFileGeoIP(t.Context(), path, nil, confirmed, func(string) (ReloadResult, error) {
+		t.Fatal("stale update reached the live guard")
+		return ReloadResult{}, nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "GeoIP state changed") || read(path) != policy || read(GeoIPStatePath(path)) != state {
+		t.Fatalf("stale update did not leave both files untouched: %v", err)
+	}
+}
+
 func TestGeoIPRefreshGuardrailsAndRollback(t *testing.T) {
 	dir := t.TempDir()
 	polPath := filepath.Join(dir, "policy.json")

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -143,6 +144,7 @@ type whitelistCLIOpts struct {
 	source          string
 	url             string
 	sha256          string
+	expectStateHash string
 	sha256URL       string
 	proxy           string
 	saveGeoIP       string
@@ -174,6 +176,13 @@ func parseUnifiedWhitelistArgs(args []string) (whitelistCLIOpts, error) {
 	fs.StringVar(&o.source, "source", "", "GeoIP HTTPS preset (v2fly, loyalsoldier)")
 	fs.StringVar(&o.url, "url", "", "GeoIP HTTPS download URL")
 	fs.StringVar(&o.sha256, "sha256", "", "expected SHA-256 hex digest for geoip.dat")
+	fs.Func("expect-geoip-state", "require the previous GeoIP snapshot SHA-256", func(value string) error {
+		if _, err := hex.DecodeString(value); len(value) != 64 || err != nil {
+			return fmt.Errorf("expected 64 hexadecimal digits")
+		}
+		o.expectStateHash = strings.ToLower(value)
+		return nil
+	})
 	fs.StringVar(&o.sha256URL, "sha256-url", "", "HTTPS URL to .sha256sum file")
 	fs.StringVar(&o.proxy, "proxy", "", "HTTP/HTTPS/SOCKS5 proxy URL for GeoIP download")
 	fs.StringVar(&o.saveGeoIP, "save-geoip", "", "save verified downloaded geoip.dat to path")
@@ -187,7 +196,8 @@ func parseUnifiedWhitelistArgs(args []string) (whitelistCLIOpts, error) {
 		"--from-mihomo": true, "--from-proxy": true, "--proxy-kind": true,
 		"--dns": true, "--geoip": true, "--geoip-code": true,
 		"--source": true, "--url": true, "--sha256": true, "--sha256-url": true,
-		"--proxy": true, "--save-geoip": true, "--min-prefixes": true,
+		"--expect-geoip-state": true,
+		"--proxy":              true, "--save-geoip": true, "--min-prefixes": true,
 		"--min-prefix-bits": true, "--max-churn": true,
 	}
 	fArgs, pos := splitMixedFlags(args, valued)
@@ -212,6 +222,9 @@ func parseUnifiedWhitelistArgs(args []string) (whitelistCLIOpts, error) {
 	} else {
 		o.action = pos[0]
 		o.inputs = pos[1:]
+	}
+	if o.expectStateHash != "" && o.action != "refresh" {
+		return o, usageError("--expect-geoip-state requires whitelist refresh")
 	}
 	return o, nil
 }
@@ -249,6 +262,7 @@ func (c Command) runWhitelist(args []string) (inspection, error) {
 			SourcePreset:    o.source,
 			URL:             o.url,
 			SHA256:          o.sha256,
+			ExpectStateHash: o.expectStateHash,
 			SHA256URL:       o.sha256URL,
 			ProxyURL:        o.proxy,
 			SaveGeoIP:       o.saveGeoIP,

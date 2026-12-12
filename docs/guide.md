@@ -192,6 +192,8 @@ clatch whitelist refresh --source v2fly --proxy socks5://127.0.0.1:1080 --apply
 clatch whitelist refresh --source loyalsoldier --save-geoip /etc/clatch/geoip.dat --apply
 ```
 
+To protect an update against concurrent refreshes, pass the `sources.geoip_state_sha256` value from `clatch whitelist show --json` to `clatch whitelist refresh --expect-geoip-state HASH` along with the source options. The CLI checks the snapshot under the policy lock before applying the update.
+
 Manual two-phase intersection transactions remain available for Linux gateways:
 
 ```sh
@@ -372,16 +374,30 @@ If a [release](https://github.com/3Craft/Clatch/releases) includes a desktop ZIP
 
 For first-time setup, run `bash ClatchMenu.app/Contents/Resources/install-reader.sh` as the desktop user without `sudo`. Adjust the path to the verified app. The build steps above already include this command. Approve one administrator prompt. Run the same script again to update the reader after an upgrade.
 
-The reader starts on demand and exits when idle. Local processes running as this account can query protection and the whitelist through a Unix socket. It opens no network port, supports no changes and never starts automatic repairs. If the reader is unavailable, queries report an error without asking for elevation.
+The reader starts on demand and exits when idle. Local processes running as this account can query protection and the whitelist and stream host-wide Clatch blocks through a Unix socket. This includes blocked traffic from other accounts. The reader opens no network port, supports no changes and never starts automatic repairs. If the reader is unavailable, queries report an error without asking for elevation.
 
 1. Open the menu for an automatic check of PF, proxy interfaces and direct network count. The panel shows the time of the check. Choose **Retry** if the query fails. Reopen the menu after changing rules elsewhere.
 2. Under **Watch service**, choose **Enable…**, confirm and authorize registration. **Loaded** describes the system job. Check protection separately at the top of the panel. **Disable…** removes only the watch service. Upgrade the CLI, menu app and reader together.
 3. Choose **Manage whitelist…** to view, refresh and search without administrator authorization. Add one IPv4 address or an aligned CIDR, or select an exact entry to remove. **Changes take effect immediately** after confirmation and authorization. Keep at least one entry. Removing a proxy endpoint may break connectivity. A message will identify an existing network that already covers the address. Reopen the panel after a change.
 4. To allow direct connections temporarily, enter a positive number of minutes and confirm **Pause protection**. The default is 15 minutes. Quitting leaves both the guard and any pause schedule in place. An open panel checks recovery automatically after expiry. Choose **Resume now** before editing a paused policy. If recovery fails, run `sudo /usr/local/bin/clatch resume` and check `sudo /usr/local/bin/clatch status`.
 
-The app remembers the last valid pause duration and language preference. The whitelist editor lists individual custom entries and groups networks from the last GeoIP refresh into a read-only row such as **GeoIP CN**. Search and removal apply to custom entries. The panel still counts all networks. With an older CLI or no reliable GeoIP snapshot, the editor retains the full list. Use `clatch whitelist show --all` to see all networks.
+The app remembers the last valid pause duration and language preference. The whitelist editor groups GeoIP networks from the last refresh by region. Search and removal apply to custom entries. The panel still counts all networks. Without a reliable GeoIP snapshot, the editor retains the full list. Use `clatch whitelist show --all` to see all networks.
+
+If CN is the only imported region, choose **Update…** beside **GeoIP CN** and confirm the source. Clatch reuses a recognized V2Fly or Loyalsoldier source and defaults to V2Fly otherwise. Download and SHA-256 verification run without elevation. If the reader confirms that the complete snapshot matches the download, Clatch reports that it is up to date. Otherwise, applying the update may require Touch ID or administrator approval. The update preserves custom entries and uses the same network checks as the CLI.
+
+Upgrade the CLI, menu app and reader together. Older readers show the group as read-only, as do other regions and multi-region groups. If another refresh changes the snapshot during download or authorization, Clatch stops the update. Refresh the whitelist and check the group before trying again.
 
 To uninstall the current reader, quit the menu bar app. From the directory containing the verified app, run `bash ClatchMenu.app/Contents/Resources/install-reader.sh --uninstall` as the original desktop user. It checks ownership and removes the managed query service and its socket. The PF rules, watch job and policy remain in place.
+
+#### Inspect blocked traffic
+
+Open **Block log…** before reproducing a connection problem. Each row represents one outbound packet blocked by Clatch. Retries can appear more than once. Press ⌘F to search by app, IP address, port or rule. Select a row for both endpoints, protocol, interface, packet size, timestamp to the millisecond and matching PF rule.
+
+The app name and PID come from a live socket lookup. Clatch requires a unique process matching the protocol and both IP addresses and ports. Short-lived connections, shared sockets and unconnected UDP can show **Unknown**. Connections made through a proxy may show the proxy process.
+
+The window keeps the latest 500 records in memory and saves no payloads. **Stop logging** retains the list and leaves protection running. **Clear** or close the window to discard the records. Upgrade the reader with the new app's `install-reader.sh`. If you turned off `log_denied` (enabled by default), enable it and reapply the rules. If `pflog0` is missing, choose **Enable interface…** and authorize the change. The interface stays up and firewall rules stay unchanged. To see raw PF logs, including possible entries from other rules, use `sudo clatch pf log --limit 20`.
+
+[<img src="./assets/desktop/blocks-en.png" width="640" alt="Sample Mac block log with app, destination, port and selected rule">](./assets/desktop/blocks-en.png)
 
 #### Administrator authorization and Touch ID
 

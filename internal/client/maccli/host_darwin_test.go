@@ -78,6 +78,9 @@ func TestCompileAuthorizationScript(t *testing.T) {
 	if _, err := host.Resume(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := host.authorized(t.Context(), request{action: "refresh-geoip", geoIPPath: "/tmp/clatch-geoip-v2fly-42", sha256: strings.Repeat("a", 64), stateSHA256: strings.Repeat("b", 64)}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Test the transport beyond the current policy limit, including the duplicate

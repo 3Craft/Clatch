@@ -42,7 +42,7 @@ func roundTripReader(t *testing.T, action string, clientUID, serverUID uint32, g
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		serveQuery(peer, clientUID, get)
+		serveQuery(peer, clientUID, get, nil)
 	}()
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	defer cancel()
@@ -61,6 +61,7 @@ func TestReaderAccess(t *testing.T) {
 		{"status", uid + 1, uid}, {"show", uid, uid + 1},
 		{"add", uid, uid}, {"remove", uid, uid}, {"pause", uid, uid}, {"resume", uid, uid},
 		{"status\n", uid, uid}, {"show ", uid, uid}, {"show\x00", uid, uid}, {"show --config /tmp/file", uid, uid},
+		{"blocks\n", uid, uid}, {"blocks --interface en0", uid, uid}, {"enable-pflog", uid, uid},
 	} {
 		calls := 0
 		_, err := roundTripReader(t, tc.action, tc.clientUID, tc.serverUID, func(context.Context, string) ([]byte, error) {

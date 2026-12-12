@@ -24,11 +24,12 @@ var (
 	grow    = s.Of(s.Grow(1), s.MinWidth(0), s.MinHeight(0))
 )
 
-// Model is shared by the panel and whitelist window. The shell owns visibility.
+// Model is shared by the desktop windows. The shell owns visibility.
 type Model struct {
 	Control              *client.Controller
 	state                *ui.Signal[*client.State]
 	OpenList, Quit, Hide func()
+	OpenLog              func()
 	query                ui.Element
 }
 
@@ -158,7 +159,7 @@ func (m *Model) pause(l i18n.Locale) {
 func (m *Model) feedback(l i18n.Locale, list bool) {
 	text := ui.NewMemo(func() string {
 		state := *m.state.Get()
-		if list && state.Busy == client.Idle && state.Problem == nil && state.Changed == "" && state.Covered == "" {
+		if list && state.Busy == client.Idle && state.Problem == nil && state.Changed == "" && state.Covered == "" && state.GeoIPResult == nil {
 			return ""
 		}
 		return l.Feedback(state)
@@ -182,7 +183,7 @@ func (m *Model) confirm(l i18n.Locale, list bool) {
 	ui.Watch(func() *client.Confirmation {
 		st := m.state.Get()
 		p := st.Prompt
-		if p != nil && st.Mac && list != (p.Action == client.Add || p.Action == client.Delete) {
+		if p != nil && st.Mac && list != (p.Action == client.Add || p.Action == client.Delete || p.Action == client.UpdateGeoIP) {
 			return nil
 		}
 		return p

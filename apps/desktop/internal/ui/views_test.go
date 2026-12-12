@@ -32,7 +32,7 @@ func (f *fixture) Status(context.Context) (client.Status, error) {
 	return client.Status{State: "healthy", WatchService: "absent", Verify: &client.Verification{PFEnabled: true, TUNDevices: []string{"utun2"}, ExpectedNetworks: 128}}, nil
 }
 func (f *fixture) List(context.Context) (client.Whitelist, error) {
-	return client.Whitelist{Networks: f.networks}, nil
+	return client.Whitelist{Networks: f.networks, GeoIPCodes: []string{"CN"}, GeoIPStateSHA256: strings.Repeat("a", 64)}, nil
 }
 func (f *fixture) LoadEntries() (string, string, error) {
 	return "192.0.2.42\n198.51.100.0/24", `%LOCALAPPDATA%\Clatch\windows.json`, nil
@@ -67,6 +67,9 @@ type testMac struct{ *fixture }
 
 func (testMac) Add(context.Context, string) (client.Whitelist, error)    { panic("unexpected Add") }
 func (testMac) Remove(context.Context, string) (client.Whitelist, error) { panic("unexpected Remove") }
+func (testMac) UpdateGeoIP(context.Context, client.GeoIPSelection, func()) (client.GeoIPResult, error) {
+	panic("unexpected UpdateGeoIP")
+}
 func (testMac) Pause(context.Context, time.Duration) (client.Status, error) {
 	panic("unexpected Pause")
 }
@@ -116,6 +119,9 @@ func setup(t *testing.T, view, lang string, n int) (*Model, *ui.Tester) {
 		return m, ui.NewTester(m.Panel, 378, 408)
 	case "whitelist":
 		return m, ui.NewTester(m.Whitelist, 568, 554)
+	case "blocks":
+		v := blockFixture(m)
+		return m, ui.NewTester(v.View, 800, 586)
 	}
 	t.Fatal("unknown fixture")
 	return nil, nil
@@ -129,7 +135,7 @@ func click(t *testing.T, tt *ui.Tester, name string) {
 }
 
 func TestRenderPreviews(t *testing.T) {
-	for _, view := range []string{"windows", "menu", "whitelist"} {
+	for _, view := range []string{"windows", "menu", "whitelist", "blocks"} {
 		for _, lang := range []string{"en", "zh"} {
 			t.Run(view+"-"+lang, func(t *testing.T) {
 				_, tt := setup(t, view, lang, 3)
@@ -192,7 +198,7 @@ func TestDraftPreview(t *testing.T) {
 func TestSafeConfirmation(t *testing.T) {
 	for _, step := range []struct{ view, button string }{
 		{"windows", "Reapply rules…"}, {"windows", "Remove protection…"}, {"windows", "Pause protection"},
-		{"menu", "Pause protection"}, {"menu", "Enable…"},
+		{"menu", "Pause protection"}, {"menu", "Enable…"}, {"whitelist", "Update…"},
 	} {
 		t.Run(step.view+step.button, func(t *testing.T) {
 			m, tt := setup(t, step.view, "en", 3)
@@ -211,11 +217,16 @@ func TestSafeConfirmation(t *testing.T) {
 
 func TestWhitelistGeoIPSummary(t *testing.T) {
 	m, tt := setup(t, "whitelist", "zh", 3)
+	tt.Resize(472, 466)
+	click(t, tt, "更新…")
+	tt.Advance(time.Second)
+	if !tt.HasText("更新 GeoIP CN？") || !tt.HasText("管理员授权") || !tt.HasText("V2Fly") || !tt.Focused("取消") {
+		t.Fatal(tt.Texts())
+	}
+	click(t, tt, "取消")
 	s := m.Control.State()
-	s.GeoIPCodes = []string{"CN"}
 	s.Networks = []string{"203.0.113.7/32"}
 	m.Update(s)
-	tt.Resize(472, 466)
 	tt.Advance(time.Second)
 	if !tt.HasText("GeoIP CN") || !tt.HasText("自定义 · 1 / 1 条") || tt.HasText("192.0.2.42/32") {
 		t.Fatal(tt.Texts())
@@ -223,6 +234,32 @@ func TestWhitelistGeoIPSummary(t *testing.T) {
 	click(t, tt, "搜索")
 	tt.Type("missing")
 	if !tt.HasText("GeoIP CN") || !tt.HasText("自定义 · 0 / 1 条") || tt.HasText("203.0.113.7/32") {
+		t.Fatal(tt.Texts())
+	}
+	s.GeoIPResult = &client.GeoIPResult{}
+	m.Update(s)
+	if !tt.HasText("GeoIP CN 已是最新。") {
+		t.Fatal(tt.Texts())
+	}
+	s.GeoIPResult = &client.GeoIPResult{Applied: true, Added: 12, Removed: 3}
+	m.Update(s)
+	if !tt.HasText("新增 12 个网段，移除 3 个") {
+		t.Fatal(tt.Texts())
+	}
+	s.GeoIPCodes = []string{"CN", "JP"}
+	m.Update(s)
+	if tt.HasText("更新…") || !tt.HasText("只读") {
+		t.Fatal(tt.Texts())
+	}
+	s.GeoIPCodes = []string{"CN"}
+	s.GeoIP.StateSHA256 = ""
+	m.Update(s)
+	if tt.HasText("更新…") || !tt.HasText("只读") {
+		t.Fatal(tt.Texts())
+	}
+	s.GeoIPCodes = nil
+	m.Update(s)
+	if tt.HasText("更新…") || tt.HasText("只读") {
 		t.Fatal(tt.Texts())
 	}
 }
