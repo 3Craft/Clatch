@@ -11,7 +11,7 @@
 [![最新版本](https://img.shields.io/github/v/release/3Craft/Clatch?label=release&color=087f74)](https://github.com/3Craft/Clatch/releases/latest)
 [![许可证 GPL-2.0-only](https://img.shields.io/badge/license-GPL--2.0--only-475569)](./LICENSE)
 
-[选择设备开始安装](#get-started) · [预览桌面客户端](#screenshots) · [阅读完整指南](./docs/guide.zh_CN.md)
+[选择设备开始安装](#get-started) · [预览桌面客户端](#screenshots) · [阅读完整指南](./docs/guide.zh_CN.md) · [贡献与协作](#contributing)
 
 </div>
 
@@ -60,3 +60,23 @@ Clatch 配合你现有的代理使用。在 Linux 和 OpenWrt 上，即使 Clatc
 | DNS 解析和 HTTPS 访问正常吗？ | `clatch health` |
 
 在 Linux、OpenWrt 或 macOS 上放行地址时，见[管理直连白名单](./docs/guide.zh_CN.md#whitelist)。升级、故障排查和源码构建步骤都在[安装与运维指南](./docs/guide.zh_CN.md)中。
+
+<a id="contributing"></a>
+
+## 贡献与协作
+
+照着指南操作，却在某一步卡住了？欢迎[提交 Issue](https://github.com/3Craft/Clatch/issues/new/choose)，选择故障报告、功能建议、文档反馈或使用问题。想直接动手改进 Clatch，可以先看[贡献指南](./CONTRIBUTING.md#zh-cn)和 [PR 模板](./.github/PULL_REQUEST_TEMPLATE.md)。
+
+- **连接问题**：Clatch 装在哪台设备上？应用怎么连接代理？代理掉线后，你希望哪些连接还能用，哪些应该被拦截？
+- **桌面客户端**：说明在 Windows 还是 macOS 上测试，附上操作步骤和使用示例数据的截图。
+- **文档与翻译**：贴出具体章节的链接，告诉我们哪一步容易误解，以及怎样写更清楚。
+
+### 感谢贡献者
+
+截至 **2026 年 12 月 12 日**，Clatch 已合并 **3 位贡献者**提交的 **[17 个 PR](https://github.com/3Craft/Clatch/pulls?q=is%3Apr+is%3Amerged)**。鼠标悬停在头像上可查看合并数量，点击头像可访问作者的 GitHub 主页。
+
+<p>
+  <a href="https://github.com/justdn"><img src="https://avatars.githubusercontent.com/u/8037149?v=4" width="56" height="56" alt="justdn，9 个已合并 PR" title="justdn · 9 个已合并 PR"></a>
+  <a href="https://github.com/ArnonEnbar"><img src="https://avatars.githubusercontent.com/u/283584785?v=4" width="56" height="56" alt="ArnonEnbar，6 个已合并 PR" title="ArnonEnbar · 6 个已合并 PR"></a>
+  <a href="https://github.com/ignize9527"><img src="https://avatars.githubusercontent.com/u/37411538?v=4" width="56" height="56" alt="ignize9527，2 个已合并 PR" title="ignize9527 · 2 个已合并 PR"></a>
+</p>

@@ -1,0 +1,27 @@
+name: Usage question / 使用问题
+description: Ask about setup, the direct whitelist or connection checks. / 咨询安装、直连白名单或连接检查。
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Share only the relevant steps. Keep real addresses, credentials, subscription links and full configurations private.
+        只需提供相关步骤。请勿公开真实地址、凭据、订阅链接或完整配置。
+  - type: input
+    id: environment
+    attributes:
+      label: Device and Clatch version / 设备与 Clatch 版本
+      placeholder: "OpenWrt 24.10, Clatch v…"
+    validations:
+      required: true
+  - type: textarea
+    id: question
+    attributes:
+      label: What do you need help with? / 你在哪一步需要帮助？
+      description: Describe the outcome you want and the step you are unsure about. / 请说明你想达到的效果和有疑问的步骤。
+    validations:
+      required: true
+  - type: textarea
+    id: attempts
+    attributes:
+      label: What have you tried? / 已尝试的方法
+      description: Link the guide you followed and describe what happened. / 可附上参考的指南链接，并说明操作结果。
