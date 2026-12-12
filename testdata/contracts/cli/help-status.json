@@ -1,0 +1,44 @@
+{
+  "command": {
+    "name": "status",
+    "usage": "clatch status [CONFIG] [--config CONFIG] [--strict] [--json]",
+    "summary": "Show local guard, policy, and service status",
+    "category": "Inspect",
+    "mutating": false,
+    "requires_root": false,
+    "linux_only": false,
+    "platforms": [
+      "linux",
+      "darwin"
+    ],
+    "flags": [
+      {
+        "name": "--json",
+        "type": "bool",
+        "description": "Emit structured JSON"
+      },
+      {
+        "name": "--format",
+        "type": "string",
+        "default": "text",
+        "description": "Output format (text or json)",
+        "values": [
+          "text",
+          "json"
+        ]
+      },
+      {
+        "name": "--config",
+        "type": "path",
+        "default": "/etc/clatch/config.json",
+        "description": "Path to config.json",
+        "is_path": true
+      },
+      {
+        "name": "--strict",
+        "type": "bool",
+        "description": "Exit 1 unless status is healthy"
+      }
+    ]
+  }
+}

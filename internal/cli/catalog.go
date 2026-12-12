@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"fmt"
@@ -265,7 +265,7 @@ func commandHelp(topic string) string {
 	return b.String()
 }
 
-func runHelp(args []string) (inspection, error) {
+func (c Command) runHelp(args []string) (inspection, error) {
 	jsonMode, pos, err := parseFormatOnly("help", args)
 	if err != nil {
 		return inspection{}, err
@@ -273,7 +273,7 @@ func runHelp(args []string) (inspection, error) {
 	topic := strings.Join(pos, " ")
 	if topic == "" {
 		return inspection{jsonMode: jsonMode, value: helpManifest{
-			Tool: "clatch", CLISchemaVersion: cliSchemaVersion, Version: resolvedVersion().Version,
+			Tool: "clatch", CLISchemaVersion: cliSchemaVersion, Version: c.Build.resolvedVersion().Version,
 			DefaultConfig: policy.DefaultConfigPath,
 			ExitCodes:     map[string]string{"0": "succeeded", "1": "operation or check failed", "2": "invalid arguments or unknown command"},
 			Commands:      commandCatalog,

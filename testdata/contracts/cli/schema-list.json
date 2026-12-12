@@ -1,0 +1,32 @@
+{
+  "schemas": [
+    {
+      "name": "config",
+      "description": "Linux single-arm runtime configuration (/etc/clatch/config.json)"
+    },
+    {
+      "name": "health",
+      "description": "Health probe defaults (health.json alongside config.json)"
+    },
+    {
+      "name": "install-profile",
+      "description": "Linux systemd gateway install profile (clatch install plan/apply)"
+    },
+    {
+      "name": "macos",
+      "description": "macOS host fail-closed PF guard config (/etc/clatch/config.json)"
+    },
+    {
+      "name": "openwrt",
+      "description": "OpenWrt or multi-WAN routed gateway config (/etc/clatch/config.json)"
+    },
+    {
+      "name": "policy-source",
+      "description": "Approved direct IPv4/IPv6 CIDR policy source (policy.json)"
+    },
+    {
+      "name": "windows",
+      "description": "Direct IPv4 exceptions for a local application proxy on Windows"
+    }
+  ]
+}

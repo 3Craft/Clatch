@@ -1,6 +1,6 @@
 //go:build linux
 
-package main
+package cli
 
 import (
 	"context"
@@ -13,12 +13,10 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
-	"sync"
 
 	"clatch-gateway/internal/capture"
 	"clatch-gateway/internal/deploy"
 	"clatch-gateway/internal/diagnostic"
-	"clatch-gateway/internal/engine"
 	"clatch-gateway/internal/gateway"
 	"clatch-gateway/internal/guard"
 	"clatch-gateway/internal/health"
@@ -26,43 +24,6 @@ import (
 	"clatch-gateway/internal/system"
 )
 
-var initLinuxEngine = sync.OnceValue(func() *engine.Engine {
-	reg := engine.NewRegistry()
-	reg.Register(gateway.SingleArmDriver{
-		UninstallFn: func(opts engine.UninstallOptions) (engine.UninstallReport, error) {
-			res, err := deploy.Uninstall(deploy.UninstallOptions{
-				ConfigPath: opts.ConfigPath, KeepConfig: opts.KeepConfig, Apply: opts.Apply,
-				StopCaptureFn: capture.StopActiveSingleArm,
-			})
-			return engine.UninstallReport{
-				Mode: string(policy.ModeSingleArm), GuardMode: "tcx+nftables",
-				Config: res.ConfigPath, Applied: res.Applied, KeepConfig: res.KeepConfig,
-				Actions: res.Actions, Warnings: res.Warnings,
-			}, err
-		},
-		LocalInfoFn: func(cfg policy.Config) map[string]any {
-			if st, err := deploy.LocalStatus(cfg); err == nil {
-				return map[string]any{"deployment": st}
-			}
-			return nil
-		},
-		Capture: gateway.CaptureHooks{
-			Stop:    capture.StopActiveSingleArm,
-			Restore: capture.RestoreSingleArm,
-			Refresh: capture.RefreshActiveSingleArm,
-		},
-	})
-	reg.Register(gateway.RoutedDriver{
-		Capture: gateway.CaptureHooks{
-			Stop:    capture.StopActiveRouted,
-			Restore: capture.RestoreRouted,
-		},
-	})
-	return engine.New(reg)
-})
-
-func defaultEngine() *engine.Engine                       { return initLinuxEngine() }
-func defaultHostMode() policy.Mode                        { return policy.ModeSingleArm }
 func detectDefaultMihomoConfig() string                   { return "" }
 func detectMacOSTUNDevices(_ policy.MacOSConfig) []string { return nil }
 

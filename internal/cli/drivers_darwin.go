@@ -1,6 +1,6 @@
 //go:build darwin
 
-package main
+package cli
 
 import (
 	"context"
@@ -11,24 +11,14 @@ import (
 	"os/exec"
 	"os/signal"
 	"strings"
-	"sync"
 	"syscall"
 
 	"clatch-gateway/internal/deploy"
-	"clatch-gateway/internal/engine"
 	"clatch-gateway/internal/health"
 	"clatch-gateway/internal/macos"
 	"clatch-gateway/internal/policy"
 )
 
-var initDarwinEngine = sync.OnceValue(func() *engine.Engine {
-	reg := engine.NewRegistry()
-	reg.Register(macos.NewDriver())
-	return engine.New(reg)
-})
-
-func defaultEngine() *engine.Engine                       { return initDarwinEngine() }
-func defaultHostMode() policy.Mode                        { return policy.ModeMacOS }
 func detectDefaultMihomoConfig() string                   { return macos.DetectDefaultClashVergeConfig() }
 func detectHostNetwork() (string, string, string, string) { return macos.DetectPrimaryIPv4Network() }
 func detectMacOSTUNDevices(cfg policy.MacOSConfig) []string {

@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bytes"
@@ -234,16 +234,16 @@ func TestHelpFormatFlagTopicAndPlatformContracts(t *testing.T) {
 	}
 }
 
-// TestMainDispatchMatchesCommandCatalog parses main.go via go/ast so every
+// TestDispatchMatchesCommandCatalog parses dispatch.go via go/ast so every
 // dispatched top-level command is guaranteed to exist in commandCatalog (and vice versa).
-func TestMainDispatchMatchesCommandCatalog(t *testing.T) {
+func TestDispatchMatchesCommandCatalog(t *testing.T) {
 	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "main.go", nil, 0)
+	file, err := parser.ParseFile(fset, "dispatch.go", nil, 0)
 	if err != nil {
-		t.Fatalf("parse main.go: %v", err)
+		t.Fatalf("parse dispatch.go: %v", err)
 	}
 	dispatched := map[string]bool{
-		"diagnostic": true, // handled before switch in execute()
+		"diagnostic": true, // handled before switch in Run()
 	}
 	ast.Inspect(file, func(n ast.Node) bool {
 		sw, ok := n.(*ast.SwitchStmt)
@@ -293,12 +293,12 @@ func TestMainDispatchMatchesCommandCatalog(t *testing.T) {
 
 	for cmd := range dispatched {
 		if !catalogTop[cmd] {
-			t.Errorf("main.go dispatches %q but it is missing from commandCatalog (help --json / completion)", cmd)
+			t.Errorf("dispatch.go dispatches %q but it is missing from commandCatalog (help --json / completion)", cmd)
 		}
 	}
 	for cmd := range catalogTop {
 		if !dispatched[cmd] {
-			t.Errorf("commandCatalog lists top-level command %q that is not dispatched in main.go", cmd)
+			t.Errorf("commandCatalog lists top-level command %q that is not dispatched in dispatch.go", cmd)
 		}
 	}
 }

@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -216,7 +216,7 @@ func parseUnifiedWhitelistArgs(args []string) (whitelistCLIOpts, error) {
 	return o, nil
 }
 
-func runWhitelist(args []string) (inspection, error) {
+func (c Command) runWhitelist(args []string) (inspection, error) {
 	o, err := parseUnifiedWhitelistArgs(args)
 	if err != nil {
 		return inspection{jsonMode: wantJSON(args)}, err
@@ -231,11 +231,11 @@ func runWhitelist(args []string) (inspection, error) {
 	// If --apply is requested, verify the host supports live reload for this topology before mutating disk!
 	var reloadFn policy.LiveReloadFunc
 	if o.apply {
-		if _, err := defaultEngine().Driver("whitelist --apply", cfg.Mode); err != nil {
+		if _, err := c.Engine.Driver("whitelist --apply", cfg.Mode); err != nil {
 			return inspection{jsonMode: o.json}, err
 		}
 		reloadFn = func(path string) (policy.ReloadResult, error) {
-			return defaultEngine().Reload(context.Background(), path, true)
+			return c.Engine.Reload(context.Background(), path, true)
 		}
 	}
 

@@ -20,6 +20,8 @@ const modulePrefix = "clatch-gateway/"
 func TestPackageLayeringAndBoundaries(t *testing.T) {
 	repoRoot := filepath.Join("..", "..")
 	allowedInternalImports := map[string][]string{
+		"internal/bootstrap":  {"internal/capture", "internal/deploy", "internal/engine", "internal/gateway", "internal/macos", "internal/policy"},
+		"internal/cli":        {"internal/capture", "internal/deploy", "internal/diagnostic", "internal/engine", "internal/firewall", "internal/gateway", "internal/guard", "internal/health", "internal/macos", "internal/pause", "internal/policy", "internal/proxy", "internal/system", "internal/winguard"},
 		"internal/system":     {},
 		"internal/winguard":   {},
 		"internal/device":     {"internal/system"},

@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -19,11 +19,12 @@ import (
 	"clatch-gateway/internal/policy"
 )
 
-var (
-	version   = "dev"
-	commit    = ""
-	buildTime = ""
-)
+// BuildInfo holds the release metadata injected by the executable at link time.
+type BuildInfo struct {
+	Version   string
+	Commit    string
+	BuildTime string
+}
 
 type versionInfo struct {
 	Version          string `json:"version"`
@@ -36,8 +37,8 @@ type versionInfo struct {
 	CLISchemaVersion int    `json:"cli_schema_version"`
 }
 
-func resolvedVersion() versionInfo {
-	v, c := version, commit
+func (b BuildInfo) resolvedVersion() versionInfo {
+	v, c := b.Version, b.Commit
 	if bi, ok := debug.ReadBuildInfo(); ok {
 		if (v == "" || v == "dev") && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
 			v = bi.Main.Version
@@ -54,13 +55,13 @@ func resolvedVersion() versionInfo {
 		v = "dev"
 	}
 	return versionInfo{
-		Version: v, Commit: c, BuildTime: buildTime,
+		Version: v, Commit: c, BuildTime: b.BuildTime,
 		GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, GoVersion: runtime.Version(),
 		EmbeddedBPF: guard.EmbeddedBPF(), CLISchemaVersion: cliSchemaVersion,
 	}
 }
 
-func runVersion(args []string) (inspection, error) {
+func (c Command) runVersion(args []string) (inspection, error) {
 	var fmtOpts formatOptions
 	var short bool
 	fs := newFlagSet("version")
@@ -77,7 +78,7 @@ func runVersion(args []string) (inspection, error) {
 	if err != nil {
 		return inspection{}, err
 	}
-	info := resolvedVersion()
+	info := c.Build.resolvedVersion()
 	if short {
 		return inspection{jsonMode: jsonMode, value: info, text: info.Version + "\n"}, nil
 	}
@@ -89,12 +90,12 @@ func runVersion(args []string) (inspection, error) {
 	return inspection{jsonMode: jsonMode, value: info, text: text}, nil
 }
 
-func runStatus(args []string) (inspection, error) {
+func (c Command) runStatus(args []string) (inspection, error) {
 	opts, err := readOptions("status", args, true)
 	if err != nil {
 		return inspection{}, err
 	}
-	rep, err := defaultEngine().Status(context.Background(), opts.config, opts.explicit)
+	rep, err := c.Engine.Status(context.Background(), opts.config, opts.explicit)
 	if err != nil {
 		return checkReport(opts, nil, "", err)
 	}
@@ -118,7 +119,7 @@ func runStatus(args []string) (inspection, error) {
 	return inspection{jsonMode: opts.json, value: rep, text: b.String(), exitCode: code}, nil
 }
 
-func runGuard(args []string) (inspection, error) {
+func (c Command) runGuard(args []string) (inspection, error) {
 	if len(args) == 0 {
 		return inspection{}, usageError("usage: clatch guard verify|ensure|prepare ...")
 	}
@@ -134,7 +135,7 @@ func runGuard(args []string) (inspection, error) {
 		if err != nil {
 			return inspection{}, err
 		}
-		rep, err := defaultEngine().Verify(context.Background(), opts.config, opts.explicit)
+		rep, err := c.Engine.Verify(context.Background(), opts.config, opts.explicit)
 		if err != nil {
 			return checkReport(opts, nil, "", err)
 		}
@@ -155,12 +156,12 @@ func runGuard(args []string) (inspection, error) {
 	}
 }
 
-func runStats(args []string) (inspection, error) {
+func (c Command) runStats(args []string) (inspection, error) {
 	opts, err := readOptions("stats", args, false)
 	if err != nil {
 		return inspection{}, err
 	}
-	rep, err := defaultEngine().Stats(context.Background(), opts.config, opts.explicit)
+	rep, err := c.Engine.Stats(context.Background(), opts.config, opts.explicit)
 	if err != nil {
 		return inspection{jsonMode: opts.json}, err
 	}
@@ -178,12 +179,12 @@ func runStats(args []string) (inspection, error) {
 	return inspection{jsonMode: opts.json, value: rep, text: b.String()}, nil
 }
 
-func runReload(args []string) (inspection, error) {
+func (c Command) runReload(args []string) (inspection, error) {
 	opts, err := readOptions("reload", args, false)
 	if err != nil {
 		return inspection{}, err
 	}
-	res, err := defaultEngine().Reload(context.Background(), opts.config, opts.explicit)
+	res, err := c.Engine.Reload(context.Background(), opts.config, opts.explicit)
 	if err != nil {
 		return inspection{jsonMode: opts.json}, err
 	}
@@ -199,7 +200,7 @@ func runReload(args []string) (inspection, error) {
 	return inspection{jsonMode: opts.json, value: res, text: b.String()}, nil
 }
 
-func runPause(args []string) (inspection, error) {
+func (c Command) runPause(args []string) (inspection, error) {
 	if len(args) > 0 && args[0] == "_watchdog" {
 		var cfgPath, nonce string
 		var waitSecs int64
@@ -213,7 +214,7 @@ func runPause(args []string) (inspection, error) {
 		if waitSecs > 0 {
 			time.Sleep(time.Duration(waitSecs) * time.Second)
 		}
-		_, err := defaultEngine().Resume(context.Background(), engine.ResumeOptions{
+		_, err := c.Engine.Resume(context.Background(), engine.ResumeOptions{
 			ConfigPath:    cfgPath,
 			ExpectedNonce: nonce,
 		}, true)
@@ -273,7 +274,7 @@ func runPause(args []string) (inspection, error) {
 		cfgPath = pos[0]
 	}
 
-	rep, err := defaultEngine().Pause(context.Background(), engine.PauseOptions{
+	rep, err := c.Engine.Pause(context.Background(), engine.PauseOptions{
 		ConfigPath:  cfgPath,
 		Duration:    dur,
 		UntilResume: untilResume,
@@ -311,12 +312,12 @@ func runPause(args []string) (inspection, error) {
 	return inspection{jsonMode: jsonMode, value: rep, text: b.String()}, nil
 }
 
-func runResume(args []string) (inspection, error) {
+func (c Command) runResume(args []string) (inspection, error) {
 	opts, err := readOptions("resume", args, false)
 	if err != nil {
 		return inspection{}, err
 	}
-	rep, err := defaultEngine().Resume(context.Background(), engine.ResumeOptions{
+	rep, err := c.Engine.Resume(context.Background(), engine.ResumeOptions{
 		ConfigPath: opts.config,
 	}, opts.explicit)
 	if err != nil {
@@ -338,7 +339,7 @@ func runResume(args []string) (inspection, error) {
 	return inspection{jsonMode: opts.json, value: rep, text: b.String()}, nil
 }
 
-func runUninstall(args []string) (inspection, error) {
+func (c Command) runUninstall(args []string) (inspection, error) {
 	var fmtOpts formatOptions
 	var cfgFlag string
 	var keepConfig, apply bool
@@ -363,7 +364,7 @@ func runUninstall(args []string) (inspection, error) {
 	if len(pos) == 1 {
 		cfgPath = pos[0]
 	}
-	rep, err := defaultEngine().Uninstall(context.Background(), engine.UninstallOptions{
+	rep, err := c.Engine.Uninstall(context.Background(), engine.UninstallOptions{
 		ConfigPath: cfgPath, KeepConfig: keepConfig, Apply: apply,
 	}, explicit)
 	if err != nil {
@@ -387,7 +388,7 @@ func runUninstall(args []string) (inspection, error) {
 	return inspection{jsonMode: jsonMode, value: rep, text: b.String()}, nil
 }
 
-func runWatch(args []string, stdout io.Writer) (inspection, error) {
+func (c Command) runWatch(args []string, stdout io.Writer) (inspection, error) {
 	var fmtOpts formatOptions
 	var cfgFlag, dnsServer string
 	var interval int
@@ -417,7 +418,7 @@ func runWatch(args []string, stdout io.Writer) (inspection, error) {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	err = defaultEngine().Watch(ctx, engine.WatchOptions{
+	err = c.Engine.Watch(ctx, engine.WatchOptions{
 		ConfigPath: cfgPath, Interval: interval, Once: once,
 		SyncMihomo: syncMihomo, DNSServer: dnsServer, JSON: jsonMode,
 	}, explicit, stdout)
@@ -426,7 +427,7 @@ func runWatch(args []string, stdout io.Writer) (inspection, error) {
 
 type explainReport = engine.ExplainReport
 
-func runExplain(args []string) (inspection, error) {
+func (c Command) runExplain(args []string) (inspection, error) {
 	var fmtOpts formatOptions
 	var cfgFlag, owrtFlag string
 	var live bool
@@ -453,7 +454,7 @@ func runExplain(args []string) (inspection, error) {
 	if cfgPath == "" {
 		cfgPath = owrtFlag
 	}
-	rep, err := defaultEngine().Explain(context.Background(), cfgPath, cfgPath != "", pos[0], live)
+	rep, err := c.Engine.Explain(context.Background(), cfgPath, cfgPath != "", pos[0], live)
 	if err != nil {
 		return inspection{jsonMode: jsonMode}, err
 	}
@@ -590,9 +591,9 @@ func runDoctor(args []string) (inspection, error) {
 	return inspection{jsonMode: jsonMode, value: rep, text: b.String(), exitCode: code}, nil
 }
 
-func runUpgrade(args []string) (inspection, error) {
+func (c Command) runUpgrade(args []string) (inspection, error) {
 	var fmtOpts formatOptions
-	opts := deploy.UpgradeOptions{CurrentVersion: resolvedVersion().Version}
+	opts := deploy.UpgradeOptions{CurrentVersion: c.Build.resolvedVersion().Version}
 	fs := newFlagSet("upgrade")
 	fmtOpts.bind(fs)
 	fs.StringVar(&opts.ConfigPath, "config", "", "config path")

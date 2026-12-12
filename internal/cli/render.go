@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"clatch-gateway/internal/engine"
 	"clatch-gateway/internal/firewall"
 	"clatch-gateway/internal/health"
 	"clatch-gateway/internal/policy"
@@ -176,7 +177,7 @@ func runPF(args []string, stdout, stderr io.Writer) (inspection, error) {
 	}
 }
 
-func runHealth(args []string) (inspection, error) {
+func (c Command) runHealth(args []string) (inspection, error) {
 	var fmtOpts formatOptions
 	var cfgFlag, dnsFlag, directURL, proxyURL string
 	var expectedExits []string
@@ -213,9 +214,9 @@ func runHealth(args []string) (inspection, error) {
 	resolved, mode, exists := policy.ResolveConfigPath(cfgPath, explicit)
 	if !exists {
 		if !explicit {
-			mode = defaultHostMode()
+			mode = engine.DefaultHostMode()
 		}
-		if _, dErr := defaultEngine().Driver("health", mode); dErr != nil {
+		if _, dErr := c.Engine.Driver("health", mode); dErr != nil {
 			return inspection{jsonMode: jsonMode}, dErr
 		}
 		return failedHealthInspection(jsonMode, resolved, netip.AddrPort{}, nil, fmt.Errorf("config file not found: %s", resolved))
@@ -224,7 +225,7 @@ func runHealth(args []string) (inspection, error) {
 	if err != nil {
 		return failedHealthInspection(jsonMode, resolved, netip.AddrPort{}, nil, err)
 	}
-	if _, dErr := defaultEngine().Driver("health", cfg.Mode); dErr != nil {
+	if _, dErr := c.Engine.Driver("health", cfg.Mode); dErr != nil {
 		return inspection{jsonMode: jsonMode}, dErr
 	}
 

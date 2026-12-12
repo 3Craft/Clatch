@@ -1,6 +1,6 @@
 //go:build !linux && !darwin
 
-package main
+package cli
 
 import (
 	"context"
@@ -8,13 +8,10 @@ import (
 	"runtime"
 
 	"clatch-gateway/internal/deploy"
-	"clatch-gateway/internal/engine"
 	"clatch-gateway/internal/health"
 	"clatch-gateway/internal/policy"
 )
 
-func defaultEngine() *engine.Engine                           { return engine.New(nil) }
-func defaultHostMode() policy.Mode                            { return policy.ModeSingleArm }
 func detectDefaultMihomoConfig() string                       { return "" }
 func detectHostNetwork() (string, string, string, string)     { return "", "", "", "" }
 func detectMacOSTUNDevices(_ policy.MacOSConfig) []string     { return nil }

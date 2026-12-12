@@ -1,0 +1,12 @@
+{
+  "ok": false,
+  "passed": false,
+  "command": "pause",
+  "error": "invalid --for duration \"bogus\" (expected positive duration like 15m or 1h)",
+  "error_detail": {
+    "code": "INVALID_ARGUMENTS",
+    "message": "invalid --for duration \"bogus\" (expected positive duration like 15m or 1h)",
+    "hint": "Run `clatch pause --help` for usage.",
+    "retryable": false
+  }
+}
