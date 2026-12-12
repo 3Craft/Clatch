@@ -1,0 +1,10 @@
+{
+  "action": "plan",
+  "active": false,
+  "direct_cidrs": [
+    "127.0.0.0/8",
+    "192.0.2.8/32",
+    "198.51.100.0/24"
+  ],
+  "ipv4_blocks": 4
+}

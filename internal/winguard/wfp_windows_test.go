@@ -6,11 +6,27 @@ import (
 	"context"
 	"errors"
 	"os"
+	"syscall"
 	"testing"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
+
+func TestWFPDWORDStatus(t *testing.T) {
+	for _, result := range []uintptr{0x80320007, 0xffffffff80320007} {
+		err := wfpError("FwpmSubLayerGetByKey0", result)
+		if !errors.Is(err, syscall.Errno(windows.FWP_E_SUBLAYER_NOT_FOUND)) {
+			t.Errorf("missing sublayer (%#x): %v", result, err)
+		}
+	}
+	if err := wfpError("FwpmTransactionBegin0", 5); !errors.Is(err, os.ErrPermission) {
+		t.Errorf("access denied: %v", err)
+	}
+	if err := wfpError("FwpmTransactionBegin0", 0); err != nil {
+		t.Errorf("success: %v", err)
+	}
+}
 
 func TestWFPLayout(t *testing.T) {
 	var f filter

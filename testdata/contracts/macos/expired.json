@@ -1,0 +1,15 @@
+{
+  "state": "degraded",
+  "healthy": false,
+  "mode": "macos",
+  "guard_mode": "pf-single-layer",
+  "config": "/etc/clatch/config.json",
+  "summary": "Guard did not resume",
+  "issues": ["pause lease expired at 2026-12-11T02:00:00Z"],
+  "details": {
+    "pause": {
+      "expires_at": "2026-12-11T02:00:00Z",
+      "watchdog_pid": 0
+    }
+  }
+}

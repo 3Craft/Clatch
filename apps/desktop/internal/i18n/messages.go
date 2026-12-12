@@ -1,0 +1,170 @@
+// Package i18n contains the desktop's English and Simplified Chinese copy.
+// CLI diagnostics remain verbatim so they can be copied into a support report.
+package i18n
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"clatch-gateway/internal/client"
+)
+
+type Locale bool
+
+func (l Locale) Text(en, zh string) string {
+	if l {
+		return zh
+	}
+	return en
+}
+
+func (l Locale) Title() string     { return l.Text("Network protection", "网络保护") }
+func (l Locale) Whitelist() string { return l.Text("Direct whitelist", "直连白名单") }
+func (l Locale) Quit() string      { return l.Text("Quit Clatch", "退出客户端") }
+func (l Locale) Open() string      { return l.Text("Open Clatch", "打开 Clatch") }
+func (l Locale) Manage() string    { return l.Text("Manage whitelist", "管理白名单") }
+func (l Locale) PauseLabel(resume bool) string {
+	if resume {
+		return l.Text("Resume now", "立即恢复")
+	}
+	return l.Text("Pause protection", "暂停防护")
+}
+
+func (l Locale) Status(s client.State) string {
+	t := l.Text
+	if s.Retrying {
+		return t("Retrying recovery", "正在重试恢复")
+	}
+	if s.Busy == client.Resume {
+		return t("Resuming…", "正在恢复…")
+	}
+	switch s.Status.State {
+	case "healthy":
+		return t("Protected", "防护正常")
+	case "inactive":
+		return t("Off", "未启用")
+	case "paused":
+		return t("Paused", "已暂停")
+	case "degraded":
+		return t("Needs attention", "需要处理")
+	case "pending":
+		return t("Pending", "待确认")
+	case "unconfigured":
+		return t("Not configured", "未配置")
+	}
+	if s.Busy == client.Refresh {
+		return t("Checking…", "正在核验…")
+	}
+	return t("Unverified", "待核验")
+}
+
+func (l Locale) Feedback(s client.State) string {
+	t := l.Text
+	if s.Busy != client.Idle {
+		return t("Working…", "正在处理…")
+	}
+	if err := s.Problem; err != nil {
+		switch {
+		case errors.Is(err, client.ErrInput):
+			return t("Enter one IPv4 address or an aligned CIDR such as 192.0.2.0/24.", "请输入一个 IPv4 地址或对齐的网段，例如 192.0.2.0/24。")
+		case errors.Is(err, client.ErrMinutes):
+			return t("Enter a positive whole number of minutes.", "请输入有效的正整数分钟数。")
+		case errors.Is(err, client.ErrNotFound):
+			return t("No exact entry matches.", "没有完全匹配的条目。")
+		case errors.Is(err, client.ErrLastEntry):
+			return t("Keep at least one direct network.", "至少需保留一条直连网段。")
+		case errors.Is(err, client.ErrVerifyPermission):
+			return t("Reopen as administrator to verify installed rules. You can still edit and preview the list.", "请进入管理员模式核验已安装的规则。当前仍可编辑白名单和预览规则。")
+		case errors.Is(err, client.ErrCancelled):
+			return t("Authorization cancelled.", "已取消授权。")
+		case errors.Is(err, client.ErrSaved):
+			return t("Draft saved. Protection unverified. ", "草稿已保存，防护待核验。") + err.Error()
+		default:
+			return err.Error()
+		}
+	}
+	if s.Covered != "" {
+		return t("Already allowed by ", "已放行于 ") + s.Covered
+	}
+	if s.Changed != "" {
+		if s.LastAction == client.Delete {
+			return t("Removed ", "已移除 ") + s.Changed
+		}
+		return t("Added ", "已添加 ") + s.Changed
+	}
+	var lines []string
+	if until := s.Status.ExpiresAt; until != "" {
+		if end, err := time.Parse(time.RFC3339, until); err == nil {
+			until = end.Local().Format("2006-01-02 15:04:05")
+		}
+		lines = append(lines, t("Scheduled end · ", "预计结束时间 · ")+until)
+	}
+	lines = append(lines, s.Status.Issues...)
+	lines = append(lines, s.Status.Warnings...)
+	if len(lines) > 0 {
+		return strings.Join(lines, "\n")
+	}
+	if s.Mac {
+		if s.Status.State == "" {
+			return t("Refresh to check protection with macOS authorization.", "点刷新，通过 macOS 授权核验防护状态。")
+		}
+		if s.Status.Verify == nil {
+			return s.Status.Summary
+		}
+	}
+	return ""
+}
+
+type Prompt struct{ Title, Body, Details, Action string }
+
+func (l Locale) Confirm(s client.State) Prompt {
+	t := l.Text
+	p := s.Prompt
+	switch p.Action {
+	case client.ConfirmQuit:
+		msg := t("Unsaved whitelist changes will be lost.", "尚未保存的白名单改动将丢失。")
+		if s.Status.CanResume {
+			msg = t("Quitting ends this pause immediately and restores the installed rules.", "退出将提前结束暂停，恢复已安装的防护规则。")
+		}
+		return Prompt{t("Quit Clatch?", "退出客户端？"), msg, "", l.Quit()}
+	case client.Apply:
+		body := t("Only the following IPv4 networks and IPv6 loopback (::1) will be allowed on all interfaces. TUN, Fake-IP, direct DNS and LAN traffic may stop working. To recover, choose Remove protection.", "所有网卡仅放行以下 IPv4 网段和 IPv6 回环地址 (::1)。TUN、Fake-IP、直连 DNS 和局域网可能中断。需要恢复时请点“解除保护”。")
+		if len(s.Plan.DirectCIDRs) == 1 && s.Plan.DirectCIDRs[0] == "127.0.0.0/8" {
+			body = t("Loopback only. Your remote proxy will be disconnected. ", "仅放行回环地址，远端代理将断开。") + body
+		}
+		title, action := t("Enable protection?", "启用网络保护？"), t("Enable", "确认启用")
+		if s.Status.State == "healthy" {
+			title, action = t("Reapply protection rules?", "重新应用防护规则？"), t("Reapply", "重新应用")
+		}
+		return Prompt{title, body, strings.Join(s.Plan.DirectCIDRs, "\n"), action}
+	case client.Disable:
+		return Prompt{t("Remove protection?", "解除网络保护？"), t("Clatch will remove its rules from all interfaces. Apps may then connect directly, subject to other firewall rules.", "Clatch 将从所有网卡移除保护规则。应用随后可以直连网络，系统的其他防火墙规则仍然有效。"), "", t("Remove protection", "解除保护")}
+	case client.Elevate:
+		body := t("Review the settings and confirm the operation again in the new window.", "请在管理员窗口中核对设置并再次确认操作。")
+		if p.Save {
+			body += t(" The edited list will be saved before requesting access.", "请求权限前会保存当前白名单。")
+		} else if s.Edited() {
+			body += t(" Unsaved edits will be lost.", "尚未保存的改动将丢失。")
+		}
+		return Prompt{t("Reopen as administrator?", "以管理员身份重新打开？"), body, "", t("Reopen", "重新打开")}
+	case client.Pause:
+		body := fmt.Sprintf(t("Allow direct connections for %d minutes?", "允许直接连接 %d 分钟？"), p.Minutes)
+		if !s.Mac {
+			body += t(" Other Windows firewall rules still apply. Quitting ends this pause.", "其他 Windows 防火墙规则仍然生效。退出客户端会提前结束暂停。")
+		} else {
+			body += t(" The pause continues if you quit Clatch.", "退出客户端后，暂停仍会继续。")
+		}
+		return Prompt{t("Pause protection?", "暂停防护？"), body, "", t("Pause", "确认暂停")}
+	case client.Add:
+		return Prompt{t("Allow this network?", "允许直连此网段？"), t("This change takes effect immediately.", "此改动立即生效。"), p.CIDR, t("Allow now", "立即放行")}
+	case client.Delete:
+		when := t("After applying this change", "应用后")
+		if s.Mac {
+			when = t("This change takes effect immediately. After removal", "改动立即生效。移除后")
+		}
+		return Prompt{t("Remove this entry?", "删除此条目？"), when + t(", a proxy using this address may disconnect.", "，依赖该地址的代理可能断开。"), p.CIDR, t("Delete entry", "删除条目")}
+	}
+	return Prompt{}
+}

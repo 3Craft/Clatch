@@ -1,0 +1,8 @@
+{
+  "name": "Clatch",
+  "identifier": "org.3craft.clatch.desktop",
+  "main": "../..",
+  "icon": "../../assets/clatch-mark.png",
+  "publisher": "3Craft",
+  "license": "GPL-2.0-only"
+}

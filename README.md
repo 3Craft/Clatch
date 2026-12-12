@@ -11,7 +11,7 @@
 [![Latest release](https://img.shields.io/github/v/release/3Craft/Clatch?label=release&color=087f74)](https://github.com/3Craft/Clatch/releases/latest)
 [![License: GPL-2.0-only](https://img.shields.io/badge/license-GPL--2.0--only-475569)](./LICENSE)
 
-[Get started](#get-started) · [See the Mac app](#screenshots) · [Read the guide](./docs/guide.md)
+[Get started](#get-started) · [Desktop previews](#screenshots) · [Read the guide](./docs/guide.md)
 
 </div>
 
@@ -19,7 +19,7 @@
 
 Suppose your browser uses a proxy on your home gateway. If the proxy stops, the gateway may still have a working internet connection. Clatch blocks an attempt to reach the website directly. It can still let the proxy connect to its own server if you’ve added that server’s IP to the direct whitelist.
 
-Clatch works alongside your existing proxy. On Linux and OpenWrt, the kernel checks outgoing traffic even if the Clatch process exits. On a Mac, Clatch uses the built-in packet filter and follows the proxy tunnel when its interface changes. Public IPv6 traffic is blocked.
+Clatch works alongside your existing proxy. On Linux and OpenWrt, the kernel checks outgoing traffic even if the Clatch process exits. On a Mac, Clatch uses the built-in packet filter and follows the proxy tunnel when its interface changes. On Windows, it filters outbound packets across all interfaces. Public IPv6 traffic is blocked.
 
 <a id="get-started"></a>
 
@@ -39,13 +39,15 @@ Choose the guide for the machine that will run Clatch. Each guide covers the ava
 
 <a id="screenshots"></a>
 
-## A look at the Mac app
+## Desktop previews
 
-Click the shield in the menu bar to see whether protection is active, which tunnel Clatch is using, and which addresses may connect directly. The optional app is built from source. [Build the menu bar app](./docs/guide.md#macos-menu)
+On [Windows](./docs/guide.md#windows-desktop), preview the draft before enabling protection. On [macOS](./docs/guide.md#macos-menu), refresh the menu bar panel to check the tunnel. Changes in the [Mac whitelist editor](./docs/assets/desktop/whitelist-en.png) take effect as soon as you confirm and authorize them.
 
-| Guard status | Direct whitelist |
+| Windows desktop | macOS menu bar |
 | :---: | :---: |
-| [<img src="./macos/ClatchMenu/preview.png" width="260" alt="Menu showing a healthy packet filter and the active utun2 proxy interface">](./macos/ClatchMenu/preview.png) | [<img src="./macos/ClatchMenu/whitelist.png" width="360" alt="Whitelist editor with a search field and three example IPv4 entries">](./macos/ClatchMenu/whitelist.png) |
+| [<img src="./docs/assets/desktop/windows-en.png" width="540" alt="Windows direct whitelist and rule details">](./docs/assets/desktop/windows-en.png) | [<img src="./docs/assets/desktop/menu-en.png" width="260" alt="Mac packet filter status, proxy interface and pause controls">](./docs/assets/desktop/menu-en.png) |
+
+These previews use sample data. See the [desktop build guide](./apps/desktop/README.md) and [upgrade or roll back the app](./docs/guide.md#desktop-rollback).
 
 ## Check a connection
 
@@ -57,4 +59,4 @@ On Windows, refresh the status in the desktop app or run `clatch windows verify 
 | Do the current rules let me reach this IP directly? | `clatch explain 1.1.1.1 --live` |
 | Are DNS and HTTPS working? | `clatch health` |
 
-To change which destinations are allowed, see [manage the direct whitelist](./docs/guide.md#whitelist). For upgrades, diagnostics and source builds, see the [installation and operations guide](./docs/guide.md).
+To change direct destinations on Linux, OpenWrt or macOS, see [manage the direct whitelist](./docs/guide.md#whitelist). For upgrades, diagnostics and source builds, see the [installation and operations guide](./docs/guide.md).
