@@ -77,6 +77,12 @@ func (l Locale) Feedback(s client.State) string {
 			return t("Keep at least one direct network.", "至少需保留一条直连网段。")
 		case errors.Is(err, client.ErrVerifyPermission):
 			return t("Reopen as administrator to verify installed rules. You can still edit and preview the list.", "请进入管理员模式核验已安装的规则。当前仍可编辑白名单和预览规则。")
+		case errors.Is(err, client.ErrReaderUnavailable):
+			return t("Read-only service unavailable. Check the Clatch menu setup guide.", "无法连接只读服务。请按菜单栏安装指南检查服务。")
+		case errors.Is(err, client.ErrReaderQuery):
+			return t("Could not read Clatch data. Check the configuration and try again.", "读取失败，请检查 Clatch 配置后重试。")
+		case errors.Is(err, client.ErrTouchID):
+			return t("Touch ID cancelled or unavailable. Try again to recheck authorization options.", "Touch ID 授权已取消或不可用。再次操作时将重新检测授权方式。")
 		case errors.Is(err, client.ErrCancelled):
 			return t("Authorization cancelled.", "已取消授权。")
 		case errors.Is(err, client.ErrSaved):
@@ -108,7 +114,7 @@ func (l Locale) Feedback(s client.State) string {
 	}
 	if s.Mac {
 		if s.Status.State == "" {
-			return t("Refresh to check protection with macOS authorization.", "点刷新，通过 macOS 授权核验防护状态。")
+			return t("Check protection again.", "请重新核验防护状态。")
 		}
 		if s.Status.Verify == nil {
 			return s.Status.Summary
@@ -123,6 +129,16 @@ func (l Locale) Confirm(s client.State) Prompt {
 	t := l.Text
 	p := s.Prompt
 	switch p.Action {
+	case client.EnableWatch:
+		return Prompt{t("Enable background guard?", "启用后台守护？"),
+			t("After authorization, macOS will start Clatch now and at boot. It checks PF rules and proxy interfaces every 3 seconds and repairs changes, even after you quit the menu app. Pauses are respected.",
+				"授权后立即注册并启动守护进程，开机自动运行。每 3 秒检查 PF 规则和代理接口，发现异常会尝试修复。退出客户端后仍有效，暂停防护期间不会自动修复。"),
+			"", t("Enable", "确认启用")}
+	case client.DisableWatch:
+		return Prompt{t("Disable background guard?", "停用后台守护？"),
+			t("Stop automatic checks and repairs and remove the startup job. Existing PF rules, pause timers and the read-only service stay in place.",
+				"停止自动检查和修复，并取消开机启动。现有 PF 规则、暂停计时和只读服务都会保留。"),
+			"", t("Disable", "确认停用")}
 	case client.ConfirmQuit:
 		msg := t("Unsaved whitelist changes will be lost.", "尚未保存的白名单改动将丢失。")
 		if s.Status.CanResume {

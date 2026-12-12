@@ -44,18 +44,61 @@ type ReloadResult struct {
 
 // DirectWhitelistResult reports the outcome of a direct whitelist inspection or edit.
 type DirectWhitelistResult struct {
-	Action         string        `json:"action"`
-	Config         string        `json:"config"`
-	Policy         string        `json:"policy"`
-	Applied        bool          `json:"applied"`
-	Unchanged      bool          `json:"unchanged"`
-	TotalNetworks  int           `json:"total_networks"`
-	HostEntries    []string      `json:"host_entries"`
-	Networks       []string      `json:"networks,omitempty"`
-	Added          []string      `json:"added,omitempty"`
-	Removed        []string      `json:"removed,omitempty"`
-	AlreadyCovered []string      `json:"already_covered,omitempty"`
-	Reload         *ReloadResult `json:"reload,omitempty"`
+	Action         string            `json:"action"`
+	Config         string            `json:"config"`
+	Policy         string            `json:"policy"`
+	Applied        bool              `json:"applied"`
+	Unchanged      bool              `json:"unchanged"`
+	TotalNetworks  int               `json:"total_networks"`
+	HostEntries    []string          `json:"host_entries"`
+	Networks       []string          `json:"networks,omitempty"`
+	Sources        *WhitelistSources `json:"sources,omitempty"`
+	Added          []string          `json:"added,omitempty"`
+	Removed        []string          `json:"removed,omitempty"`
+	AlreadyCovered []string          `json:"already_covered,omitempty"`
+	Reload         *ReloadResult     `json:"reload,omitempty"`
+}
+
+// WhitelistSources splits an existing policy for display. Networks remains
+// the complete, canonical policy for clients that don't use source grouping.
+type WhitelistSources struct {
+	GeoIPCodes     []string `json:"geoip_codes"`
+	CustomNetworks []string `json:"custom_networks"`
+}
+
+// Use the same exact-prefix ownership as refresh. A broader custom CIDR must
+// not disappear simply because part of it overlaps an imported range.
+func whitelistSources(path string, metadata map[string]any, networks []netip.Prefix) *WhitelistSources {
+	var snapshot GeoIPRefreshState
+	if err := readJSON(GeoIPStatePath(path), &snapshot, true); err != nil || snapshot.Schema != 1 {
+		return nil
+	}
+	if len(snapshot.Networks) == 0 || len(snapshot.Codes) == 0 {
+		return nil
+	}
+	for _, code := range snapshot.Codes {
+		if strings.TrimSpace(code) == "" || strings.ContainsAny(code, "\r\n\t") {
+			return nil
+		}
+	}
+	// A refresh can replace the policy and its snapshot between reads.
+	if meta, ok := metadata["geoip"].(map[string]any); ok {
+		if hash, ok := meta["sha256"].(string); ok && hash != snapshot.SHA256 {
+			return nil
+		}
+		if stamp, ok := meta["updated_at"].(string); ok && stamp != snapshot.UpdatedAt {
+			return nil
+		}
+	}
+	managed, err := Parse(snapshot.Networks)
+	if err != nil {
+		return nil
+	}
+	custom := subtractExactPrefixes(networks, managed)
+	if len(custom) == len(networks) {
+		return nil
+	}
+	return &WhitelistSources{GeoIPCodes: normalizeGeoIPCodes(snapshot.Codes), CustomNetworks: Strings(custom)}
 }
 
 // LiveReloadFunc atomically applies the updated policy.json to live kernel state.
@@ -154,6 +197,7 @@ func runPolicyFileWhitelist(req DirectWhitelistRequest, policyPath string, reloa
 	if req.Action == "show" {
 		res.HostEntries = hostEntries(current)
 		res.Networks = source.Networks
+		res.Sources = whitelistSources(policyPath, source.Metadata, current)
 		res.Unchanged = true
 		return res, nil
 	}
@@ -230,6 +274,7 @@ func runPolicyFileWhitelist(req DirectWhitelistRequest, policyPath string, reloa
 	res.TotalNetworks = len(next)
 	res.HostEntries = hostEntries(next)
 	res.Networks = nextStrings
+	res.Sources = whitelistSources(policyPath, source.Metadata, next)
 	res.Added = added
 	res.Removed = removed
 	res.AlreadyCovered = alreadyCovered

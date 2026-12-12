@@ -13,11 +13,13 @@ import (
 )
 
 type application struct {
-	model      *desktop.Model
-	main, list *mygo.Window
-	tray       *mygo.Tray
-	anchor     mygo.Rectangle
-	quitting   bool
+	model             *desktop.Model
+	main, list        *mygo.Window
+	tray              *mygo.Tray
+	anchor            mygo.Rectangle
+	quitting          bool
+	listAuthorization bool
+	expiryCheck       *time.Timer
 }
 
 func (a *application) ready() {
@@ -42,9 +44,13 @@ func (a *application) ready() {
 		AlwaysOnTop: a.tray != nil, SkipTaskbar: a.tray != nil, Content: ui.View(a.model.Panel),
 	})
 	a.interceptClose(a.main, a.hide)
+	a.main.OnHide(a.stopExpiryCheck)
+	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { a.stopExpiryCheck() })
+	a.main.OnFocus(a.cancelListFocus)
 	if a.tray != nil {
 		a.main.OnBlur(func() {
-			if a.model.Control.State().Prompt == nil {
+			st := a.model.Control.State()
+			if st.Prompt == nil && st.Busy != client.EnableWatch && st.Busy != client.DisableWatch {
 				a.main.Hide()
 			}
 		})
@@ -79,6 +85,9 @@ func (a *application) show() {
 		}
 	}
 	a.main.Show()
+	if a.model.Control.State().Can(client.Refresh) {
+		a.model.Control.Request(client.Refresh, "")
+	}
 }
 
 func (a *application) hide() {
@@ -106,6 +115,8 @@ func (a *application) openList() {
 			Content: ui.View(a.model.Whitelist),
 		})
 		a.interceptClose(a.list, a.list.Hide)
+		a.list.OnHide(a.cancelListFocus)
+		a.list.OnMinimize(a.cancelListFocus)
 		a.sync(a.model.Control.State())
 	}
 	if a.list.IsMinimized() {
@@ -116,9 +127,62 @@ func (a *application) openList() {
 }
 
 func (a *application) sync(s client.State) {
-	if a.list != nil {
-		a.list.SetTitle("Clatch · " + i18n.Locale(s.IsChinese()).Whitelist())
+	a.scheduleExpiryCheck(s)
+	if a.list == nil {
+		return
 	}
+	a.list.SetTitle("Clatch · " + i18n.Locale(s.IsChinese()).Whitelist())
+	// The system authorization panel can send an accessory app behind the
+	// previous application. Return only to the still-open requesting window.
+	if a.finishListAuthorization(s.Busy) && !a.quitting && !mygo.App.IsHidden() &&
+		a.list.IsVisible() && !a.list.IsMinimized() && !a.main.IsFocused() &&
+		(!a.list.IsFocused() || !mygo.App.IsActive()) {
+		a.list.Focus()
+	}
+}
+
+func (a *application) stopExpiryCheck() {
+	if a.expiryCheck != nil {
+		a.expiryCheck.Stop()
+		a.expiryCheck = nil
+	}
+}
+
+func expiryCheckAt(s client.State) time.Time {
+	if s.Status.State != "paused" || !s.Can(client.Refresh) {
+		return time.Time{}
+	}
+	end, err := time.Parse(time.RFC3339, s.Status.ExpiresAt)
+	// Allow a default watch tick and the timer's whole-second rounding.
+	check := end.Add(4 * time.Second)
+	if err != nil || !s.Updated.Before(check) {
+		return time.Time{}
+	}
+	return check
+}
+
+// Re-read once after the watchdog has had a chance to restore protection.
+func (a *application) scheduleExpiryCheck(s client.State) {
+	a.stopExpiryCheck()
+	check := expiryCheckAt(s)
+	if check.IsZero() || !a.main.IsVisible() {
+		return
+	}
+	a.expiryCheck = time.AfterFunc(time.Until(check), func() {
+		Dispatch(func() {
+			if !a.quitting && a.main.IsVisible() && expiryCheckAt(a.model.Control.State()).Equal(check) {
+				a.model.Control.Request(client.Refresh, "")
+			}
+		})
+	})
+}
+
+func (a *application) cancelListFocus() { a.listAuthorization = false }
+
+func (a *application) finishListAuthorization(busy client.Action) bool {
+	wasPending := a.listAuthorization
+	a.listAuthorization = busy == client.Add || busy == client.Delete
+	return wasPending && busy == client.Idle
 }
 
 func menuAnchor(current, previous mygo.Rectangle, displays []mygo.Display) (mygo.Rectangle, mygo.Display, bool) {

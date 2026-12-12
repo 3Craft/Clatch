@@ -10,6 +10,7 @@ import (
 
 	"clatch-gateway/internal/deploy"
 	"clatch-gateway/internal/health"
+	"clatch-gateway/internal/identity"
 	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/winguard"
 )
@@ -41,6 +42,10 @@ func buildSchemaCatalog() map[string]schemaEntry {
 	out := make(map[string]schemaEntry, len(specs))
 	for _, s := range specs {
 		doc := reflectSchema(s.typ)
+		if s.name == "macos" {
+			anchor := doc["properties"].(map[string]any)["anchor"].(map[string]any)
+			anchor["description"] = "Schema 1 keeps " + identity.LegacyGuard + " for an omitted or empty anchor. New configurations use " + identity.Guard + "."
+		}
 		doc["$schema"] = "https://json-schema.org/draft/2020-12/schema"
 		doc["title"] = s.title
 		doc["description"] = s.desc

@@ -59,7 +59,7 @@ func TestRealPFctlSyntaxValidation(t *testing.T) {
 		})
 	}
 
-	mainRules := firewall.RenderMacOSMainPF("com.clatch.guard", "")
+	mainRules := firewall.RenderMacOSMainPF("work.ontology.clatch.guard", "")
 	if err := CheckPFSyntax(mainRules); err != nil {
 		t.Fatalf("pfctl syntax check failed for main wrapper:\n%s\nerror: %v", mainRules, err)
 	}

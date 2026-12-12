@@ -20,7 +20,7 @@ func TestRenderMacOSPFAndTable(t *testing.T) {
 		Schema:      1,
 		Platform:    "macos",
 		Policy:      polPath,
-		Anchor:      "com.clatch.guard",
+		Anchor:      "work.ontology.clatch.guard",
 		AllowLAN:    policy.BoolPtr(true),
 		BlockLANDNS: policy.BoolPtr(true),
 		AllowDHCP:   policy.BoolPtr(true),
@@ -92,22 +92,23 @@ func TestRenderMacOSPFAndTable(t *testing.T) {
 		t.Errorf("unexpected table content: %q", table)
 	}
 
-	mainPF := RenderMacOSMainPF("com.clatch.guard", "/etc/clatch/pf-guard.conf")
+	mainPF := RenderMacOSMainPF("work.ontology.clatch.guard", "/etc/clatch/pf-guard.conf")
 	for _, want := range []string{
 		`anchor "com.apple/*"`,
 		`load anchor "com.apple" from "/etc/pf.anchors/com.apple"`,
-		`anchor "com.clatch.guard"`,
-		`load anchor "com.clatch.guard" from "/etc/clatch/pf-guard.conf"`,
+		`anchor "work.ontology.clatch.guard"`,
+		`load anchor "work.ontology.clatch.guard" from "/etc/clatch/pf-guard.conf"`,
 	} {
 		if !strings.Contains(mainPF, want) {
 			t.Errorf("main PF wrapper missing %q:\n%s", want, mainPF)
 		}
 	}
 
-	plist := RenderMacOSLaunchDaemon("com.clatch.guard", "/usr/local/bin/clatch", "/etc/clatch/config.json", 5*1e9, true, "223.5.5.5")
+	plist := RenderMacOSLaunchDaemon("work.ontology.clatch.watch", "/usr/local/bin/clatch", "/etc/clatch/config.json", 5*1e9, true, "223.5.5.5")
 	for _, want := range []string{
-		`<string>com.clatch.guard</string>`,
+		`<string>work.ontology.clatch.watch</string>`,
 		`<string>watch</string>`,
+		"<string>--interval</string>\n    <string>5</string>",
 		`<string>--sync-mihomo</string>`,
 		`<string>223.5.5.5</string>`,
 		`<key>KeepAlive</key>`,

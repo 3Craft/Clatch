@@ -26,8 +26,8 @@ func TestMacOSConfigValidationAndWhitelist(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadMacOSConfig: %v", err)
 	}
-	if cfg.Anchor != DefaultMacOSAnchor {
-		t.Fatalf("expected default anchor %q, got %q", DefaultMacOSAnchor, cfg.Anchor)
+	if cfg.Anchor != "com.clatch.guard" {
+		t.Fatalf("schema 1 without anchor must retain the original guard, got %q", cfg.Anchor)
 	}
 	if !cfg.AllowLANEnabled() || !cfg.BlockLANDNSEnabled() || !cfg.AllowDHCPEnabled() || !cfg.LogDeniedEnabled() {
 		t.Fatalf("unexpected macOS defaults")
@@ -261,5 +261,20 @@ func TestDecodeGeoIPv4(t *testing.T) {
 
 	if _, err := DecodeGeoIPv4(raw, []string{"ZZ"}); err == nil {
 		t.Fatalf("expected error for missing GeoIP group ZZ")
+	}
+}
+
+func TestSchemaOneAnchorCompatibility(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "policy.json")
+	if err := os.WriteFile(path, []byte(`{"schema":1,"networks":["192.0.2.1/32"]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for anchor, want := range map[string]string{
+		"": "com.clatch.guard", "com.clatch.guard": "com.clatch.guard", "lab.custom": "lab.custom", DefaultMacOSAnchor: "work.ontology.clatch.guard",
+	} {
+		cfg := MacOSConfig{Schema: 1, Platform: "macos", Policy: path, Anchor: anchor}
+		if err := cfg.Validate(); err != nil || cfg.Anchor != want {
+			t.Errorf("anchor %q resolved as %q: %v", anchor, cfg.Anchor, err)
+		}
 	}
 }

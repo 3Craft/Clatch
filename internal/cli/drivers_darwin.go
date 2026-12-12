@@ -45,7 +45,7 @@ func runPlatformHealth(ctx context.Context, _ policy.LoadedConfig, req health.Re
 
 func runInstall(args []string) (inspection, error) {
 	if len(args) == 0 {
-		return inspection{}, usageError("usage: clatch install plan|apply|confirm|rollback [CONFIG] [--trial SECS] [--json]")
+		return inspection{}, usageError("usage: " + commandIndex["install"].Usage)
 	}
 	sub, rest := args[0], args[1:]
 	if sub == "recover" {
@@ -68,6 +68,36 @@ func runInstall(args []string) (inspection, error) {
 	var trial int
 	fs := newFlagSet("install " + sub)
 	fmtOpts.bind(fs)
+	if sub == "migrate-identity" {
+		apply := fs.Bool("yes", false, "apply identity migration")
+		if err := fs.Parse(rest); err != nil || fs.NArg() != 0 {
+			return inspection{}, usageError("usage: " + commandIndex["install migrate-identity"].Usage)
+		}
+		jsonMode, err := fmtOpts.resolve()
+		if err != nil {
+			return inspection{}, err
+		}
+		report, err := macos.MigrateIdentity(*apply)
+		if err != nil {
+			return inspection{jsonMode: jsonMode}, err
+		}
+		raw, _ := json.MarshalIndent(report, "", "  ")
+		return inspection{jsonMode: jsonMode, value: report, text: string(raw) + "\n"}, nil
+	}
+	if sub == "enable-watch" || sub == "disable-watch" {
+		if err := fs.Parse(rest); err != nil || fs.NArg() != 0 {
+			return inspection{}, usageError("usage: clatch install " + sub + " [--json]")
+		}
+		jsonMode, err := fmtOpts.resolve()
+		if err != nil {
+			return inspection{}, err
+		}
+		state, err := macos.SetWatchService(sub == "enable-watch")
+		if err != nil {
+			return inspection{jsonMode: jsonMode}, err
+		}
+		return inspection{jsonMode: jsonMode, value: map[string]string{"watch_service": state}, text: "Watch service: " + state + "\n"}, nil
+	}
 	fs.StringVar(&cfgFlag, "config", "", "macOS config path")
 	fs.IntVar(&trial, "trial", 600, "rollback trial window in seconds")
 	fArgs, pos := splitMixedFlags(rest, map[string]bool{"--format": true, "--config": true, "--trial": true})

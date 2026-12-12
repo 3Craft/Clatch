@@ -110,6 +110,13 @@ func TestGeoIPRefreshPreservesCustomAndUpdatesStale(t *testing.T) {
 		t.Fatalf("apply v1 failed: res=%+v reloaded=%d err=%v", res1, reloaded, err)
 	}
 
+	shown, err := ManagePolicyFileWhitelist(DirectWhitelistRequest{Action: "show"}, polPath, nil)
+	if err != nil || len(shown.Networks) != 1203 || shown.Sources == nil ||
+		!slices.Equal(shown.Sources.GeoIPCodes, []string{"CN"}) ||
+		!slices.Equal(shown.Sources.CustomNetworks, []string{"10.208.0.0/24", "198.51.100.10/32", "203.0.113.50/32"}) {
+		t.Fatalf("whitelist grouping after refresh: %+v, %v", shown.Sources, err)
+	}
+
 	// Re-applying identical geoip.dat is unchanged and skips reload
 	resSame, err := RefreshPolicyFileGeoIP(context.Background(), polPath, nil, GeoIPRefreshRequest{
 		GeoIPPath: datV1Path,
@@ -123,10 +130,10 @@ func TestGeoIPRefreshPreservesCustomAndUpdatesStale(t *testing.T) {
 	}
 
 	// Operator manually adds a new custom node IP via whitelist add
-	if _, err := ManagePolicyFileWhitelist(DirectWhitelistRequest{
+	if added, err := ManagePolicyFileWhitelist(DirectWhitelistRequest{
 		Action: "add", Inputs: []string{"198.51.100.77/32"}, Apply: true,
-	}, polPath, nil); err != nil {
-		t.Fatalf("add custom node failed: %v", err)
+	}, polPath, nil); err != nil || added.Sources == nil || len(added.Sources.CustomNetworks) != 4 {
+		t.Fatalf("add custom node failed: %+v, %v", added.Sources, err)
 	}
 
 	// v2: shift by 50 entries (removes 50 old CN, adds 50 new CN; churn = 100/1200 = 8.3% < 35%)

@@ -35,11 +35,12 @@ func PFEnabled() (bool, error) {
 }
 
 func EnablePF() (string, error) {
-	out, err := pfctl("", "-E")
+	// macOS can print the reference token on stderr along with PF warnings.
+	out, err := system.Command("", pfctlPath, "-E")
 	if err != nil {
 		return "", err
 	}
-	return parseEnablePFToken(out), nil
+	return parseEnablePFToken(string(out)), nil
 }
 
 func DisablePFToken(token string) error {

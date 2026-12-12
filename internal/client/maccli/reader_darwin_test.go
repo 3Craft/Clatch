@@ -1,0 +1,178 @@
+package maccli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"clatch-gateway/internal/client"
+)
+
+// Use an actual Unix socket and kernel peer credentials, without changing
+// system files, invoking the installed CLI or requiring administrator access.
+func roundTripReader(t *testing.T, action string, clientUID, serverUID uint32, get func(context.Context, string) ([]byte, error)) (reply, error) {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "clatch-reader-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(dir)
+	addr := &net.UnixAddr{Name: filepath.Join(dir, "test.sock"), Net: "unix"}
+	ln, err := net.ListenUnix("unix", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	conn, err := net.DialUnix("unix", nil, addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	peer, err := ln.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		serveQuery(peer, clientUID, get)
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	r, err := exchange(ctx, conn, serverUID, action)
+	conn.Close()
+	<-done
+	return r, err
+}
+
+func TestReaderAccess(t *testing.T) {
+	uid := uint32(os.Geteuid())
+	for _, tc := range []struct {
+		action               string
+		clientUID, serverUID uint32
+	}{
+		{"status", uid + 1, uid}, {"show", uid, uid + 1},
+		{"add", uid, uid}, {"remove", uid, uid}, {"pause", uid, uid}, {"resume", uid, uid},
+		{"status\n", uid, uid}, {"show ", uid, uid}, {"show\x00", uid, uid}, {"show --config /tmp/file", uid, uid},
+	} {
+		calls := 0
+		_, err := roundTripReader(t, tc.action, tc.clientUID, tc.serverUID, func(context.Context, string) ([]byte, error) {
+			calls++
+			return nil, nil
+		})
+		if err == nil || calls != 0 {
+			t.Fatalf("accepted %+v: %d calls, err=%v", tc, calls, err)
+		}
+	}
+}
+
+func TestReaderFallbackBeforeInstallOnly(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "clatch-upgrade-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	job := filepath.Join(dir, "job.plist")
+	socket, old := filepath.Join(dir, "new"), filepath.Join(dir, "old")
+	listen := func(path string) {
+		ln, err := net.Listen("unix", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+	}
+	check := func(allowLegacy bool, want string) {
+		t.Helper()
+		conn, err := connectReader(t.Context(), allowLegacy, socket, job, old)
+		if err != nil {
+			if want != "" {
+				t.Fatalf("wanted %s, got %v", want, err)
+			}
+			return
+		}
+		defer conn.Close()
+		if got := conn.RemoteAddr().String(); got != want {
+			t.Fatalf("connected to %s, want %s", got, want)
+		}
+	}
+	listen(old)
+	check(true, old)
+	check(false, "")
+	if err := os.Symlink("missing.sock", socket); err != nil {
+		t.Fatal(err)
+	}
+	check(true, "")
+	if err := os.Remove(socket); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(job, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(true, "")
+	listen(socket)
+	check(false, socket)
+	check(true, socket)
+}
+
+func TestReaderStaleSocket(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "reader-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	path := filepath.Join(dir, "reader.sock")
+	if socketStale(t.Context(), path) {
+		t.Fatal("missing path reported stale")
+	}
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln.SetUnlinkOnClose(false)
+	live := !socketStale(t.Context(), path)
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !live || !socketStale(t.Context(), path) || ReaderSocketStale(t.Context(), path) {
+		t.Fatal("only a fixed, unbound reader socket may be retired")
+	}
+}
+
+func TestReaderProjection(t *testing.T) {
+	uid := uint32(os.Geteuid())
+	status := []byte(`{"state":"paused","summary":"private reason","details":{"pause":{"expires_at":"2026-12-11T02:00:00Z","reason":"private reason"},"pending":{"token":"private token"}}}`)
+	list := []byte(`{"action":"show","networks":["192.0.2.0/24","198.51.100.0/24"],"applied":false,"sources":{"geoip_codes":["CN"],"custom_networks":["198.51.100.0/24"]}}`)
+	h := Host{query: func(_ context.Context, action string) (reply, error) {
+		return roundTripReader(t, action, uid, uid, func(_ context.Context, verb string) ([]byte, error) {
+			if verb == "status" {
+				return status, nil
+			}
+			return list, nil
+		})
+	}}
+	s, err := h.Status(t.Context())
+	if err != nil || !s.CanResume || s.ExpiresAt == "" {
+		t.Fatalf("status=%+v err=%v", s, err)
+	}
+	w, err := h.List(t.Context())
+	if err != nil || !slices.Equal(w.Networks, []string{"198.51.100.0/24"}) || !slices.Equal(w.GeoIPCodes, []string{"CN"}) {
+		t.Fatalf("list=%+v err=%v", w, err)
+	}
+	data, err := json.Marshal(reply{Status: &s, List: &w})
+	if err != nil || bytes.Contains(data, []byte("private")) || bytes.Contains(data, []byte("192.0.2.0")) {
+		t.Fatalf("unexpected data in reply: %s", data)
+	}
+	_, err = roundTripReader(t, "show", uid, uid, func(context.Context, string) ([]byte, error) {
+		return nil, errors.New("private file path")
+	})
+	if !errors.Is(err, client.ErrReaderQuery) {
+		t.Fatalf("query failure: %v", err)
+	}
+}

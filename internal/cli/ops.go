@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -104,6 +105,9 @@ func (c Command) runStatus(args []string) (inspection, error) {
 	fmt.Fprintf(&b, "Config: %s\n", rep.Config)
 	if rep.Summary != "" {
 		fmt.Fprintf(&b, "Summary: %s\n", rep.Summary)
+	}
+	if watch, ok := rep.Details["watch_service"].(string); ok {
+		fmt.Fprintf(&b, "Watch service: %s\n", watch)
 	}
 	for _, w := range rep.Warnings {
 		fmt.Fprintf(&b, "Warning: %s\n", w)
@@ -391,12 +395,24 @@ func (c Command) runUninstall(args []string) (inspection, error) {
 func (c Command) runWatch(args []string, stdout io.Writer) (inspection, error) {
 	var fmtOpts formatOptions
 	var cfgFlag, dnsServer string
-	var interval int
+	interval := 3
 	var once, syncMihomo bool
 	fs := newFlagSet("watch")
 	fmtOpts.bind(fs)
 	fs.StringVar(&cfgFlag, "config", "", "config path")
-	fs.IntVar(&interval, "interval", 3, "polling interval in seconds")
+	fs.Func("interval", "polling interval in seconds", func(value string) error {
+		seconds, err := strconv.Atoi(value)
+		if err != nil {
+			// Older LaunchDaemons used Duration.String(), e.g. 3s or 1m5s.
+			d, parseErr := time.ParseDuration(value)
+			if parseErr != nil || d <= 0 || d%time.Second != 0 || d.String() != value {
+				return fmt.Errorf("expected whole seconds")
+			}
+			seconds = int(d / time.Second)
+		}
+		interval = seconds
+		return nil
+	})
 	fs.BoolVar(&once, "once", false, "run one pass")
 	fs.BoolVar(&syncMihomo, "sync-mihomo", false, "auto-sync Mihomo nodes")
 	fs.StringVar(&dnsServer, "dns", "", "DNS server for Mihomo domain resolution")

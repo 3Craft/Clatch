@@ -97,13 +97,23 @@ func (e *Engine) Status(ctx context.Context, configPath string, explicit bool) (
 	if err != nil {
 		return StatusReport{}, err
 	}
-	if insp, pErr := pause.Inspect(pause.LocationsForConfig(cfg), time.Now()); pErr == nil && insp.Active {
-		return pausedStatusReport(cfg, d, insp), nil
-	} else if pErr == nil && insp.Expired {
-		rep, err := d.Status(ctx, cfg)
+	var rep StatusReport
+	insp, pErr := pause.Inspect(pause.LocationsForConfig(cfg), time.Now())
+	if pErr == nil && insp.Active {
+		rep = pausedStatusReport(cfg, d, insp)
+	} else {
+		rep, err = d.Status(ctx, cfg)
 		if err != nil {
 			return rep, err
 		}
+	}
+	if watcher, ok := d.(WatchServiceDriver); ok {
+		if rep.Details == nil {
+			rep.Details = make(map[string]any)
+		}
+		rep.Details["watch_service"] = watcher.WatchServiceStatus(ctx, cfg)
+	}
+	if pErr == nil && insp.Expired {
 		rep.Issues = append(rep.Issues, fmt.Sprintf("pause lease expired at %s; run `%s` to restore guard", insp.State.ExpiresAt, ResumeCommandFor(cfg)))
 		rep.State = "degraded"
 		rep.Healthy = false
@@ -111,9 +121,8 @@ func (e *Engine) Status(ctx context.Context, configPath string, explicit bool) (
 			rep.Details = make(map[string]any)
 		}
 		rep.Details["pause"] = pauseStatusDetails(insp)
-		return rep, nil
 	}
-	return d.Status(ctx, cfg)
+	return rep, nil
 }
 
 // ResumeCommandFor formats the operator command to resume guard enforcement for cfg.

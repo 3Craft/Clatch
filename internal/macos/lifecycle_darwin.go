@@ -3,6 +3,7 @@
 package macos
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 
 	"clatch-gateway/internal/engine"
 	"clatch-gateway/internal/firewall"
+	"clatch-gateway/internal/identity"
 	"clatch-gateway/internal/pause"
 	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/system"
@@ -21,6 +23,19 @@ func WithLock(stateDir string, action func() error) error {
 		stateDir = policy.DefaultMacOSStateDir
 	}
 	return system.WithLock(filepath.Join(stateDir, LockFileName), action)
+}
+
+// A watch tick or CLI command may have read the old identity just before
+// waiting for a migration. Never publish a stale PF wrapper after it commits.
+func readLockedConfig(path string, before policy.MacOSConfig) (policy.MacOSConfig, error) {
+	current, err := policy.ReadMacOSConfig(path)
+	if err != nil {
+		return current, err
+	}
+	if before.Anchor != current.Anchor || before.StateDir != current.StateDir {
+		return current, errors.New("macOS guard identity changed while waiting for the state lock; retry with the current configuration")
+	}
+	return current, nil
 }
 
 func requireRoot(action string) error {
@@ -81,6 +96,10 @@ func InstallApply(cfgPath string, trialSeconds int) (ApplyReport, error) {
 	}
 	var report ApplyReport
 	err = WithLock(cfg.StateDir, func() error {
+		cfg, err := readLockedConfig(cfgPath, cfg)
+		if err != nil {
+			return err
+		}
 		clearPauseLocked(cfgPath, cfg.StateDir)
 		tuns, err := DetectTUNDevices(cfg)
 		if err != nil {
@@ -173,10 +192,20 @@ func InstallConfirm(cfgPath string) (ConfirmReport, error) {
 	}
 	var report ConfirmReport
 	err = WithLock(cfg.StateDir, func() error {
-		pending, ok := readPendingInstall(cfg.StateDir)
+		cfg, err := readLockedConfig(cfgPath, cfg)
+		if err != nil {
+			return err
+		}
+		pending, ok, err := pendingForRollback(cfg.StateDir)
+		if err != nil {
+			return err
+		}
 		if !ok {
 			report = ConfirmReport{Confirmed: true, Anchor: cfg.Anchor, Message: "No pending rollback timer found; guard is already confirmed."}
 			return nil
+		}
+		if pending.Anchor != cfg.Anchor || pending.ConfigPath != cfgPath {
+			return errors.New("pending installation belongs to a different configuration or PF anchor")
 		}
 		if err := os.Remove(filepath.Join(cfg.StateDir, pendingFileName)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -194,12 +223,31 @@ func InstallRollback(cfgPath string) (RollbackReport, error) {
 	if err := requireRoot("roll back macOS PF rules"); err != nil {
 		return RollbackReport{}, err
 	}
-	anchor, stateDir := policy.DefaultMacOSAnchor, policy.DefaultMacOSStateDir
-	if cfg, err := policy.ReadMacOSConfig(cfgPath); err == nil {
-		anchor, stateDir = cfg.Anchor, cfg.StateDir
+	cfg, cfgErr := policy.ReadMacOSConfig(cfgPath)
+	stateDir := policy.DefaultMacOSStateDir
+	if cfgErr == nil {
+		stateDir = cfg.StateDir
 	}
 	var report RollbackReport
 	err := WithLock(stateDir, func() error {
+		anchor := cfg.Anchor
+		pending, ok, err := pendingForRollback(stateDir)
+		if err != nil {
+			return err
+		}
+		if ok {
+			if pending.ConfigPath != cfgPath {
+				return errors.New("pending installation belongs to a different configuration")
+			}
+			anchor = pending.Anchor
+		} else if cfgErr != nil {
+			return fmt.Errorf("cannot identify the installed PF anchor for rollback: %w", cfgErr)
+		} else if _, err := readLockedConfig(cfgPath, cfg); err != nil {
+			return err
+		}
+		if err := stopManagedWatches(anchor, cfgPath); err != nil {
+			return fmt.Errorf("stop watch before rollback: %w", err)
+		}
 		var rErr error
 		report, rErr = installRollbackLocked(anchor, stateDir)
 		return rErr
@@ -252,11 +300,35 @@ func Reload(cfgPath string) (policy.ReloadResult, error) {
 }
 
 func reloadConfig(cfgPath string, cfg policy.MacOSConfig, reenablePF bool) (policy.ReloadResult, error) {
+	return reloadConfigContext(context.Background(), cfgPath, cfg, reenablePF)
+}
+
+func reloadConfigContext(ctx context.Context, cfgPath string, cfg policy.MacOSConfig, reenablePF bool) (policy.ReloadResult, error) {
 	var res policy.ReloadResult
+	if err := ctx.Err(); err != nil {
+		return res, err
+	}
 	err := WithLock(cfg.StateDir, func() error {
-		var rErr error
-		res, rErr = reloadConfigLocked(cfgPath, cfg, reenablePF)
-		return rErr
+		// A watch process can receive SIGTERM during bootout while blocked
+		// on the migration's state lock, even when the anchor stays the same.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// A pause can start after watch's initial inspection, during PF
+		// verification. Check again under the same lock used by Pause.
+		lease, err := pause.Inspect(pause.LocationsFor(policy.ModeMacOS, cfgPath, cfg.StateDir), time.Now())
+		if err == nil && lease.Active {
+			return pause.ActiveError(lease)
+		}
+		current, err := readLockedConfig(cfgPath, cfg)
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		res, err = reloadConfigLocked(cfgPath, current, reenablePF)
+		return err
 	})
 	return res, err
 }
@@ -316,6 +388,10 @@ func Pause(cfgPath string, opts engine.PauseOptions) (engine.PauseReport, error)
 	}
 	var report engine.PauseReport
 	err = WithLock(cfg.StateDir, func() error {
+		cfg, err := readLockedConfig(cfgPath, cfg)
+		if err != nil {
+			return err
+		}
 		now := time.Now().UTC()
 		locs := pause.LocationsFor(policy.ModeMacOS, cfgPath, cfg.StateDir)
 		prev, _ := pause.Inspect(locs, now)
@@ -398,6 +474,10 @@ func Resume(cfgPath string, opts engine.ResumeOptions) (engine.ResumeReport, err
 	}
 	var report engine.ResumeReport
 	err = WithLock(cfg.StateDir, func() error {
+		cfg, err := readLockedConfig(cfgPath, cfg)
+		if err != nil {
+			return err
+		}
 		locs := pause.LocationsFor(policy.ModeMacOS, cfgPath, cfg.StateDir)
 		prev, _ := pause.Inspect(locs, time.Now())
 		wasPaused := prev.Active || prev.Expired
@@ -441,11 +521,11 @@ func Resume(cfgPath string, opts engine.ResumeOptions) (engine.ResumeReport, err
 
 var launchDaemonDir = "/Library/LaunchDaemons"
 
-func launchDaemonPlistPath(anchor string) string {
-	if anchor == "" {
-		anchor = policy.DefaultMacOSAnchor
+func launchDaemonPlistPath(label string) string {
+	if label == "" {
+		label = identity.Watch
 	}
-	return filepath.Join(launchDaemonDir, anchor+".plist")
+	return filepath.Join(launchDaemonDir, label+".plist")
 }
 
 func Uninstall(cfgPath string, keepConfig, apply bool) (engine.UninstallReport, error) {
@@ -453,13 +533,20 @@ func Uninstall(cfgPath string, keepConfig, apply bool) (engine.UninstallReport, 
 	if err != nil {
 		return engine.UninstallReport{}, err
 	}
-	plistPath := launchDaemonPlistPath(cfg.Anchor)
-	_, plistStatErr := os.Lstat(plistPath)
-	hasPlist := plistStatErr == nil
-
 	actions := make([]string, 0, 5)
-	if hasPlist {
-		actions = append(actions, fmt.Sprintf("Unload and remove LaunchDaemon %s", plistPath))
+	for _, j := range watchJobs(cfg.Anchor, cfgPath) {
+		ours, err := j.ownsPlist()
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return engine.UninstallReport{}, err
+		}
+		if ours {
+			actions = append(actions, fmt.Sprintf("Unload and remove managed LaunchDaemon %s", j.path))
+		} else {
+			actions = append(actions, fmt.Sprintf("Preserve externally managed LaunchDaemon %s", j.path))
+		}
 	}
 	actions = append(actions,
 		fmt.Sprintf("Flush PF anchor %q and restore %s", cfg.Anchor, appleSystemPFConf),
@@ -481,12 +568,13 @@ func Uninstall(cfgPath string, keepConfig, apply bool) (engine.UninstallReport, 
 		return engine.UninstallReport{}, err
 	}
 	err = WithLock(cfg.StateDir, func() error {
+		cfg, err := readLockedConfig(cfgPath, cfg)
+		if err != nil {
+			return err
+		}
 		// Unload LaunchDaemon before flushing PF so `clatch watch` cannot auto-heal the anchor back in.
-		if hasPlist {
-			_, _ = system.Command("", "/bin/launchctl", "bootout", "system/"+cfg.Anchor)
-			if err := os.Remove(plistPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-				report.Warnings = append(report.Warnings, fmt.Sprintf("remove %s: %v", plistPath, err))
-			}
+		if err := stopManagedWatches(cfg.Anchor, cfgPath); err != nil {
+			return err
 		}
 		clearPauseLocked(cfgPath, cfg.StateDir)
 		if _, rbErr := installRollbackLocked(cfg.Anchor, cfg.StateDir); rbErr != nil {

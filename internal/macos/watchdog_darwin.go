@@ -5,9 +5,13 @@ package macos
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -24,28 +28,67 @@ func RunWatchdog(cfgPath, nonce string, trialSeconds int) error {
 		return nil
 	}
 	time.Sleep(time.Duration(trialSeconds) * time.Second)
-	anchor := policy.DefaultMacOSAnchor
 	stateDir := policy.DefaultMacOSStateDir
 	if cfg, err := policy.ReadMacOSConfig(cfgPath); err == nil {
-		anchor = cfg.Anchor
 		stateDir = cfg.StateDir
 	}
-	return runWatchdogLocked(anchor, stateDir, nonce, func() error {
+	return runWatchdogLocked(cfgPath, stateDir, nonce, func(anchor string) error {
 		if err := requireRoot("roll back macOS PF rules"); err != nil {
 			return err
+		}
+		if err := stopManagedWatches(anchor, cfgPath); err != nil {
+			return fmt.Errorf("stop watch before timed rollback: %w", err)
 		}
 		_, err := installRollbackLocked(anchor, stateDir)
 		return err
 	})
 }
 
-func runWatchdogLocked(anchor, stateDir, nonce string, rollbackFn func() error) error {
+// The pending record controls a privileged PF operation. Unlike the status
+// probe, never interpret a malformed or untrusted record as "no timer".
+func pendingForRollback(stateDir string) (PendingInstall, bool, error) {
+	var pending PendingInstall
+	file, err := os.OpenFile(filepath.Join(stateDir, pendingFileName), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return pending, false, nil
+	}
+	if err != nil {
+		return pending, false, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return pending, false, err
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != uint32(os.Geteuid()) || !info.Mode().IsRegular() || info.Mode().Perm()&022 != 0 || info.Size() > 64<<10 {
+		return pending, false, errors.New("unsafe pending PF installation record")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, 64<<10))
+	if err != nil {
+		return pending, false, err
+	}
+	if json.Unmarshal(data, &pending) != nil || pending.Nonce == "" || pending.ConfigPath == "" || !policy.ValidMacOSAnchor(pending.Anchor) {
+		return pending, false, errors.New("invalid pending PF installation record")
+	}
+	return pending, true, nil
+}
+
+// A timed rollback must address the anchor actually installed, even if the
+// config was edited or became unreadable during the trial.
+func runWatchdogLocked(cfgPath, stateDir, nonce string, rollbackFn func(string) error) error {
 	return WithLock(stateDir, func() error {
-		pending, ok := readPendingInstall(stateDir)
-		if !ok || pending.Nonce != nonce {
+		pending, ok, err := pendingForRollback(stateDir)
+		if err != nil {
+			return err
+		}
+		if !ok || nonce == "" || pending.Nonce != nonce {
 			return nil
 		}
-		return rollbackFn()
+		if pending.ConfigPath != cfgPath {
+			return fmt.Errorf("pending installation belongs to a different configuration than %s", cfgPath)
+		}
+		return rollbackFn(pending.Anchor)
 	})
 }
 
@@ -68,7 +111,7 @@ func startRollbackWatchdog(cfgPath, nonce string, trialSeconds int) (int, error)
 }
 
 func cancelExistingWatchdog(stateDir string) {
-	if pending, ok := readPendingInstall(stateDir); ok && pending.WatchdogPID > 0 {
+	if pending, ok, err := pendingForRollback(stateDir); err == nil && ok && pending.WatchdogPID > 0 {
 		terminateWatchdogPID(pending.WatchdogPID)
 	}
 }

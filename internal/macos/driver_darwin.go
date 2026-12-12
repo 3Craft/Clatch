@@ -4,6 +4,7 @@ package macos
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 
 	"clatch-gateway/internal/engine"
 	"clatch-gateway/internal/firewall"
+	"clatch-gateway/internal/pause"
 	"clatch-gateway/internal/policy"
 )
 
@@ -211,7 +213,7 @@ func (Driver) Resume(_ context.Context, cfg policy.LoadedConfig, opts engine.Res
 	return Resume(cfg.Path, opts)
 }
 
-func (Driver) ReconcileOnce(_ context.Context, cfg policy.LoadedConfig, _ engine.WatchOptions, fullVerify bool) engine.WatchEvent {
+func (Driver) ReconcileOnce(ctx context.Context, cfg policy.LoadedConfig, _ engine.WatchOptions, fullVerify bool) engine.WatchEvent {
 	now := time.Now().UTC().Format(time.RFC3339)
 	mc := *cfg.MacOS
 	ev := engine.WatchEvent{Timestamp: now, Mode: ModeName, Anchor: mc.Anchor, DirectNetworks: mc.DirectCount()}
@@ -232,7 +234,11 @@ func (Driver) ReconcileOnce(_ context.Context, cfg policy.LoadedConfig, _ engine
 		ev.Detail = "PF anchor, table, and TUN devices are aligned"
 		return ev
 	}
-	res, err := reloadConfig(cfg.Path, mc, !v.PFEnabled)
+	res, err := reloadConfigContext(ctx, cfg.Path, mc, !v.PFEnabled)
+	if errors.Is(err, pause.ErrPaused) {
+		ev.Action, ev.Detail = "paused", err.Error()
+		return ev
+	}
 	if err != nil {
 		ev.Action = "error"
 		ev.Detail = fmt.Sprintf("auto-heal failed: %v", err)

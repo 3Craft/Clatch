@@ -11,9 +11,12 @@ import (
 )
 
 var (
-	ErrVerifyPermission = errors.New("administrator access required to verify protection")
-	ErrCancelled        = errors.New("authorization cancelled")
-	ErrSaved            = errors.New("draft saved but protection could not be applied")
+	ErrReaderUnavailable = errors.New("Clatch read-only service unavailable")
+	ErrReaderQuery       = errors.New("Clatch read-only query failed")
+	ErrVerifyPermission  = errors.New("administrator access required to verify protection")
+	ErrCancelled         = errors.New("authorization cancelled")
+	ErrTouchID           = errors.New("Touch ID authorization cancelled or unavailable")
+	ErrSaved             = errors.New("draft saved but protection could not be applied")
 )
 
 type Preferences struct {
@@ -30,6 +33,7 @@ type Settings interface {
 
 type Status struct {
 	State, Summary   string
+	WatchService     string
 	Issues, Warnings []string
 	Verify           *Verification
 	CanResume        bool
@@ -44,6 +48,7 @@ type Verification struct {
 
 type Whitelist struct {
 	Networks       []string
+	GeoIPCodes     []string
 	Applied        bool
 	AlreadyCovered []string
 }
@@ -52,6 +57,7 @@ type Whitelist struct {
 type Mac interface {
 	Settings
 	Status(context.Context) (Status, error)
+	SetWatchService(context.Context, bool) (Status, error)
 	Pause(context.Context, time.Duration) (Status, error)
 	Resume(context.Context) (Status, error)
 	List(context.Context) (Whitelist, error)

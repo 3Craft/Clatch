@@ -29,7 +29,7 @@ func (f *fixture) Preferences() client.Preferences {
 func (f *fixture) SetMinutes(int) error          { return nil }
 func (f *fixture) SetLanguage(lang string) error { f.lang = lang; return nil }
 func (f *fixture) Status(context.Context) (client.Status, error) {
-	return client.Status{State: "healthy", Verify: &client.Verification{PFEnabled: true, TUNDevices: []string{"utun2"}, ExpectedNetworks: 128}}, nil
+	return client.Status{State: "healthy", WatchService: "absent", Verify: &client.Verification{PFEnabled: true, TUNDevices: []string{"utun2"}, ExpectedNetworks: 128}}, nil
 }
 func (f *fixture) List(context.Context) (client.Whitelist, error) {
 	return client.Whitelist{Networks: f.networks}, nil
@@ -71,6 +71,9 @@ func (testMac) Pause(context.Context, time.Duration) (client.Status, error) {
 	panic("unexpected Pause")
 }
 func (testMac) Resume(context.Context) (client.Status, error) { panic("unexpected Resume") }
+func (testMac) SetWatchService(context.Context, bool) (client.Status, error) {
+	panic("unexpected SetWatchService")
+}
 
 func setup(t *testing.T, view, lang string, n int) (*Model, *ui.Tester) {
 	t.Helper()
@@ -189,7 +192,7 @@ func TestDraftPreview(t *testing.T) {
 func TestSafeConfirmation(t *testing.T) {
 	for _, step := range []struct{ view, button string }{
 		{"windows", "Reapply rules…"}, {"windows", "Remove protection…"}, {"windows", "Pause protection"},
-		{"menu", "Pause protection"},
+		{"menu", "Pause protection"}, {"menu", "Enable…"},
 	} {
 		t.Run(step.view+step.button, func(t *testing.T) {
 			m, tt := setup(t, step.view, "en", 3)
@@ -203,6 +206,24 @@ func TestSafeConfirmation(t *testing.T) {
 				t.Fatal("Enter did not cancel")
 			}
 		})
+	}
+}
+
+func TestWhitelistGeoIPSummary(t *testing.T) {
+	m, tt := setup(t, "whitelist", "zh", 3)
+	s := m.Control.State()
+	s.GeoIPCodes = []string{"CN"}
+	s.Networks = []string{"203.0.113.7/32"}
+	m.Update(s)
+	tt.Resize(472, 466)
+	tt.Advance(time.Second)
+	if !tt.HasText("GeoIP CN") || !tt.HasText("自定义 · 1 / 1 条") || tt.HasText("192.0.2.42/32") {
+		t.Fatal(tt.Texts())
+	}
+	click(t, tt, "搜索")
+	tt.Type("missing")
+	if !tt.HasText("GeoIP CN") || !tt.HasText("自定义 · 0 / 1 条") || tt.HasText("203.0.113.7/32") {
+		t.Fatal(tt.Texts())
 	}
 }
 
@@ -267,5 +288,41 @@ func TestUnsavedDraftExit(t *testing.T) {
 	click(t, tt, "Quit Clatch")
 	if !m.Control.State().Exit {
 		t.Fatal("explicit quit ignored")
+	}
+}
+
+func TestMacWatchAndRetry(t *testing.T) {
+	m, tt := setup(t, "menu", "zh", 3)
+	if tt.HasText("刷新") || tt.HasText("重试") || !tt.HasText("后台守护") || !tt.HasText("未注册") {
+		t.Fatal(tt.Texts())
+	}
+	click(t, tt, "启用…")
+	tt.Advance(time.Second)
+	if !tt.Focused("取消") || !tt.HasText("启用后台守护？") {
+		t.Fatal(tt.Texts())
+	}
+	click(t, tt, "取消")
+	s := m.Control.State()
+	s.Status.WatchService = "loaded"
+	m.Update(s)
+	if !tt.HasText("已加载") || !tt.HasText("停用…") || tt.HasText("启用…") {
+		t.Fatal(tt.Texts())
+	}
+	s.Status.WatchService = "external"
+	m.Update(s)
+	if !tt.HasText("由外部管理") || tt.HasText("停用…") || tt.HasText("启用…") {
+		t.Fatal(tt.Texts())
+	}
+	s.Status = client.Status{}
+	s.Problem = client.ErrReaderUnavailable
+	m.Update(s)
+	if !tt.HasText("重试") || tt.HasText("防护正常") || tt.HasText("启用…") {
+		t.Fatal(tt.Texts())
+	}
+	for _, view := range []string{"whitelist", "windows"} {
+		_, other := setup(t, view, "zh", 3)
+		if !other.HasText("刷新") || other.HasText("后台守护") {
+			t.Fatalf("%s: %q", view, other.Texts())
+		}
 	}
 }

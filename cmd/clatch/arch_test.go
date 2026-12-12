@@ -21,11 +21,14 @@ func TestPackageLayeringAndBoundaries(t *testing.T) {
 	repoRoot := filepath.Join("..", "..")
 	allowedInternalImports := map[string][]string{
 		"cmd/clatch":                    {"internal/bootstrap", "internal/cli"},
+		"cmd/clatch-reader":             {"internal/client/maccli", "internal/macreader"},
+		"internal/macreader":            {"internal/bootstrap", "internal/policy"},
+		"internal/identity":             {},
 		"internal/system":               {},
 		"internal/winguard":             {},
 		"internal/client":               {"internal/winguard"},
 		"internal/client/winhost":       {"internal/client", "internal/system", "internal/winguard"},
-		"internal/client/maccli":        {"internal/client", "internal/system"},
+		"internal/client/maccli":        {"internal/identity", "internal/client", "internal/system"},
 		"apps/desktop":                  {"internal/client", "internal/client/winhost", "internal/client/maccli", "apps/desktop/internal/shell"},
 		"apps/desktop/internal/ui":      {"internal/client", "apps/desktop/assets", "apps/desktop/internal/i18n"},
 		"apps/desktop/internal/shell":   {"internal/client", "apps/desktop/assets", "apps/desktop/internal/ui", "apps/desktop/internal/i18n", "apps/desktop/internal/wintray"},
@@ -33,20 +36,20 @@ func TestPackageLayeringAndBoundaries(t *testing.T) {
 		"apps/desktop/internal/i18n":    {"internal/client"},
 		"apps/desktop/assets":           {},
 		"internal/device":               {"internal/system"},
-		"internal/policy":               {"internal/system"},
+		"internal/policy":               {"internal/identity", "internal/system"},
 		"internal/guard":                {"internal/policy", "internal/system"},
-		"internal/firewall":             {"internal/policy", "internal/system"},
+		"internal/firewall":             {"internal/identity", "internal/policy", "internal/system"},
 		"internal/proxy":                {"internal/policy", "internal/system"},
 		"internal/pause":                {"internal/policy", "internal/system"},
 		"internal/engine":               {"internal/pause", "internal/policy", "internal/system"},
 		"internal/health":               {"internal/policy", "internal/system"},
 		"internal/diagnostic":           {"internal/policy", "internal/system"},
-		"internal/macos":                {"internal/engine", "internal/firewall", "internal/pause", "internal/policy", "internal/system"},
+		"internal/macos":                {"internal/identity", "internal/engine", "internal/firewall", "internal/pause", "internal/policy", "internal/system"},
 		"internal/gateway":              {"internal/device", "internal/engine", "internal/firewall", "internal/guard", "internal/health", "internal/pause", "internal/policy", "internal/proxy", "internal/system"},
 		"internal/capture":              {"internal/device", "internal/firewall", "internal/gateway", "internal/pause", "internal/policy", "internal/proxy", "internal/system"},
 		"internal/deploy":               {"internal/firewall", "internal/gateway", "internal/guard", "internal/macos", "internal/pause", "internal/policy", "internal/proxy", "internal/system"},
 		"internal/bootstrap":            {"internal/capture", "internal/deploy", "internal/engine", "internal/gateway", "internal/macos", "internal/policy"},
-		"internal/cli":                  {"internal/capture", "internal/deploy", "internal/diagnostic", "internal/engine", "internal/firewall", "internal/gateway", "internal/guard", "internal/health", "internal/macos", "internal/pause", "internal/policy", "internal/proxy", "internal/system", "internal/winguard"},
+		"internal/cli":                  {"internal/identity", "internal/capture", "internal/deploy", "internal/diagnostic", "internal/engine", "internal/firewall", "internal/gateway", "internal/guard", "internal/health", "internal/macos", "internal/pause", "internal/policy", "internal/proxy", "internal/system", "internal/winguard"},
 	}
 
 	fset := token.NewFileSet()
@@ -107,7 +110,8 @@ func TestCanonicalExitAndAtomicWriteHygiene(t *testing.T) {
 	allowWriteFile := map[string]bool{
 		"internal/macos/stage.go": true, // writes ephemeral staging files inside os.MkdirTemp
 	}
-	osExitCount := 0
+	// Each command owns its exit status at a single entry point.
+	exits := map[string]int{"cmd/clatch/main.go": 0, "cmd/clatch-reader/main_darwin.go": 0}
 	fset := token.NewFileSet()
 
 	for _, dir := range []string{"cmd", "internal", "apps/desktop"} {
@@ -140,8 +144,9 @@ func TestCanonicalExitAndAtomicWriteHygiene(t *testing.T) {
 				}
 				switch sel.Sel.Name {
 				case "Exit":
-					osExitCount++
-					if relSlash != "cmd/clatch/main.go" {
+					if _, ok := exits[relSlash]; ok {
+						exits[relSlash]++
+					} else {
 						t.Errorf("%s calls os.Exit directly; return an error through execute()/emitResult instead", relSlash)
 					}
 				case "WriteFile":
@@ -157,8 +162,10 @@ func TestCanonicalExitAndAtomicWriteHygiene(t *testing.T) {
 			t.Fatalf("walk %s: %v", dir, err)
 		}
 	}
-	if osExitCount != 1 {
-		t.Fatalf("expected exactly 1 os.Exit call in cmd/clatch/main.go, found %d", osExitCount)
+	for name, count := range exits {
+		if count != 1 {
+			t.Errorf("expected exactly 1 os.Exit call in %s, found %d", name, count)
+		}
 	}
 }
 

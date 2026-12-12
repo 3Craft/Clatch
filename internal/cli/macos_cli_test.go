@@ -3,12 +3,67 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/xml"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 )
+
+func TestLaunchDaemonWatchArguments(t *testing.T) {
+	// Force watch to stop at config resolution, before any live PF access.
+	missing := filepath.Join(t.TempDir(), "missing & test.json")
+	for _, secs := range []string{"", "65"} {
+		args := []string{"pf", "launchd", "--config", missing}
+		if secs != "" {
+			args = append(args, "--interval", secs)
+		} else {
+			secs = "3"
+		}
+		var out, diag bytes.Buffer
+		if code := execute(args, &out, &diag); code != 0 {
+			t.Fatal(diag.String())
+		}
+		var job struct {
+			Args []string `xml:"dict>array>string"`
+		}
+		if err := xml.Unmarshal(out.Bytes(), &job); err != nil || len(job.Args) != 6 ||
+			job.Args[1] != "watch" || job.Args[3] != missing || job.Args[4] != "--interval" || job.Args[5] != secs {
+			t.Fatalf("watch arguments %q (err=%v)", job.Args, err)
+		}
+		out.Reset()
+		if code := execute(append(job.Args[1:], "--once"), &out, &diag); code == 2 || code == 0 {
+			t.Fatalf("watch should accept the flags and fail at setup: exit %d, %s", code, diag.String())
+		}
+	}
+}
+
+func TestLegacyWatchInterval(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.json")
+	for value, valid := range map[string]bool{"3s": true, "1m5s": true, "0.5s": false, "1.5": false, "invalid": false} {
+		var out, diag bytes.Buffer
+		code := execute([]string{"watch", "--config", missing, "--interval", value, "--once"}, &out, &diag)
+		if (code != 2) != valid || code == 0 {
+			t.Fatalf("watch interval %q: exit %d, %s", value, code, diag.String())
+		}
+	}
+}
+
+func TestWatchInstallUsesOnlyDefaultConfig(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS install flags")
+	}
+	for _, sub := range []string{"enable-watch", "disable-watch", "migrate-identity"} {
+		for _, options := range [][]string{{"--config", "/tmp/other.json"}, {"other.json"}, {"--trial", "30"}} {
+			var out, diag bytes.Buffer
+			args := append([]string{"install", sub, "--json"}, options...)
+			if code := execute(args, &out, &diag); code != 2 || !strings.Contains(out.String(), "INVALID_ARGUMENTS") {
+				t.Fatalf("%q: exit %d, %s %s", args, code, out.String(), diag.String())
+			}
+		}
+	}
+}
 
 func TestMacOSCLIWorkflow(t *testing.T) {
 	dir := t.TempDir()
@@ -48,6 +103,10 @@ proxies:
 		t.Fatalf("init macos: code=%d stderr=%q", code, stderr.String())
 	}
 
+	if data, err := os.ReadFile(cfgPath); err != nil || !bytes.Contains(data, []byte(`"anchor": "work.ontology.clatch.guard"`)) {
+		t.Fatalf("new config must explicitly declare its anchor: %s (%v)", data, err)
+	}
+
 	// 3. config check
 	stdout.Reset()
 	stderr.Reset()
@@ -67,7 +126,7 @@ proxies:
 	stdout.Reset()
 	stderr.Reset()
 	if code := execute([]string{"pf", "render", cfgPath, "--main"}, &stdout, &stderr); code != 0 ||
-		!strings.Contains(stdout.String(), `anchor "com.clatch.guard"`) {
+		!strings.Contains(stdout.String(), `anchor "work.ontology.clatch.guard"`) {
 		t.Fatalf("pf render --main: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 	stdout.Reset()
@@ -128,6 +187,37 @@ proxies:
 		if code := execute([]string{"doctor", "--config", cfgPath}, &stdout, &stderr); code != 0 ||
 			!strings.Contains(stdout.String(), "Clatch doctor: PASSED") {
 			t.Fatalf("macos doctor: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+		}
+	}
+}
+
+func TestMacOSIdentityDefaults(t *testing.T) {
+	for _, tc := range []struct{ cmd, flag, want string }{
+		{"init", "--anchor", "work.ontology.clatch.guard"},
+		{"pf", "--label", "work.ontology.clatch.watch"},
+	} {
+		var got string
+		for _, flag := range commandIndex[tc.cmd].Flags {
+			if flag.Name == tc.flag {
+				got = flag.Default
+			}
+		}
+		if got != tc.want {
+			t.Errorf("%s %s default = %q, want %q", tc.cmd, tc.flag, got, tc.want)
+		}
+	}
+	for _, label := range []string{"", "lab.custom"} {
+		var out, diag bytes.Buffer
+		args := []string{"pf", "launchd", "--json"}
+		if label != "" {
+			args = append(args, "--label", label)
+		} else {
+			label = "work.ontology.clatch.watch"
+		}
+		code := execute(args, &out, &diag)
+		var r struct{ Label, Plist string }
+		if code != 0 || json.Unmarshal(out.Bytes(), &r) != nil || r.Label != label || !strings.Contains(r.Plist, "<string>"+label+"</string>") {
+			t.Fatalf("%v: got %s %s", args, &out, &diag)
 		}
 	}
 }

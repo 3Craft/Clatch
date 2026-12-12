@@ -56,6 +56,7 @@ func (m *Model) Panel() {
 			})
 			m.feedback(l, false)
 			ui.Spacer()
+			m.watchService(l)
 			m.pause(l)
 			ui.Divider()
 			ui.Row().Style(s.Gap(10)).Children(func() {
@@ -65,6 +66,39 @@ func (m *Model) Panel() {
 			})
 		})
 		m.confirm(l, false)
+	})
+}
+
+func (m *Model) watchService(l i18n.Locale) {
+	t := l.Text
+	state := func() string { return m.state.Get().Status.WatchService }
+	ui.Row().Style(s.Gap(6)).Children(func() {
+		ui.Text(t("Watch service", "后台守护")).Style(caption)
+		ui.Text(func() string {
+			switch state() {
+			case "loaded":
+				return t("Loaded", "已加载")
+			case "absent":
+				return t("Off", "未注册")
+			case "unloaded":
+				return t("Stopped", "未加载")
+			case "external":
+				return t("Managed externally", "由外部管理")
+			case "unknown":
+				return t("Unknown", "状态未知")
+			}
+			if st := m.state.Get().Status.State; st != "" && st != "unconfigured" {
+				return t("Update the reader", "请更新只读服务")
+			}
+			return "—"
+		}).Style(s.FontWeight(s.Semibold))
+		ui.Spacer()
+		ui.Show(func() bool { return state() == "absent" || state() == "unloaded" }, func() {
+			ui.Button(t("Enable…", "启用…")).Disabled(m.blocked(client.EnableWatch)).OnClick(m.action(client.EnableWatch))
+		})
+		ui.Show(func() bool { return state() == "loaded" || state() == "unloaded" }, func() {
+			ui.Button(t("Disable…", "停用…")).Disabled(m.blocked(client.DisableWatch)).OnClick(m.action(client.DisableWatch))
+		})
 	})
 }
 
@@ -87,6 +121,12 @@ func (m *Model) Whitelist() {
 		t := l.Text
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Gap(12)).Children(func() {
 			m.header(l, l.Whitelist())
+			ui.Show(func() bool { return len(m.state.Get().GeoIPCodes) > 0 }, func() {
+				ui.Row().Style(s.Background(tint), s.Padding(10, 12), s.Radius(8), s.Gap(10)).Children(func() {
+					ui.Text(func() string { return "GeoIP " + strings.Join(m.state.Get().GeoIPCodes, ", ") }).Style(s.FontWeight(s.Semibold), s.TextColor(accent), s.Grow(1), s.MaxLines(2))
+					ui.Text(t("Read only", "只读")).Style(caption)
+				})
+			})
 			ui.Row().Style(s.Gap(10)).Children(func() {
 				ui.TextInput(search).Placeholder(t("Search addresses or networks", "搜索地址或网段")).Label(t("Search", "搜索")).Style(grow)
 				ui.Button(t("Refresh", "刷新")).Disabled(m.blocked(client.List)).OnClick(m.action(client.List))
@@ -97,12 +137,19 @@ func (m *Model) Whitelist() {
 				}).Select(selected).RowLabel(func(item string) string { return item }).Label(l.Whitelist()).Style(grow)
 			})
 			ui.Row().Style(s.Gap(8)).Children(func() {
-				ui.Text(func() string { return countLabel(l, len(filtered.Get()), len(m.state.Get().Networks)) }).Style(caption)
+				ui.Text(func() string {
+					st := m.state.Get()
+					count := countLabel(l, len(filtered.Get()), len(st.Networks))
+					if len(st.GeoIPCodes) > 0 {
+						return t("Custom · ", "自定义 · ") + count
+					}
+					return count
+				}).Style(caption)
 				ui.Spacer()
 				ui.Button(t("Remove selected…", "移除所选条目…")).Disabled(func() bool {
 					st := m.state.Get()
 					_, err := client.CanonicalIPv4(selected.Get())
-					return !st.Can(client.Delete) || len(st.Networks) <= 1 || err != nil || !slices.Contains(filtered.Get(), selected.Get())
+					return !st.Can(client.Delete) || st.LastNetwork() || err != nil || !slices.Contains(filtered.Get(), selected.Get())
 				}).OnClick(func() { m.Control.Request(client.Delete, selected.Peek()) })
 			})
 			ui.Divider()

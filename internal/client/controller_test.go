@@ -70,6 +70,14 @@ func (h *testHost) Status(context.Context) (client.Status, error) {
 	h.record(client.Refresh, "")
 	return h.status, h.err
 }
+func (h *testHost) SetWatchService(_ context.Context, enable bool) (client.Status, error) {
+	if enable {
+		h.record(client.EnableWatch, "")
+	} else {
+		h.record(client.DisableWatch, "")
+	}
+	return h.status, h.err
+}
 func (h *testHost) Pause(_ context.Context, d time.Duration) (client.Status, error) {
 	h.record(client.Pause, "")
 	h.duration = d
@@ -421,7 +429,7 @@ func TestMacLeaseAndCancellation(t *testing.T) {
 	}
 	c.Close()
 	if !slices.Equal(h.calls, []client.Action{client.Refresh, client.List, client.Pause, client.Refresh, client.Resume, client.Resume}) {
-		t.Fatalf("unexpected authorizations: %v", h.calls)
+		t.Fatalf("unexpected actions: %v", h.calls)
 	}
 }
 
@@ -472,6 +480,32 @@ func TestMacImmediateWhitelist(t *testing.T) {
 	}
 }
 
+func TestMacGeoIPIsNotEditable(t *testing.T) {
+	h := &testHost{list: client.Whitelist{GeoIPCodes: []string{"CN"}, Networks: []string{"192.0.2.9/32"}}}
+	q := make(queue, 2)
+	c := client.NewMac(h, q.post)
+	defer c.Close()
+	c.Request(client.List, "")
+	q.next(t)
+	c.Request(client.Delete, "198.51.100.0/24")
+	if !errors.Is(c.State().Problem, client.ErrNotFound) || c.State().Prompt != nil {
+		t.Fatal("accepted non-custom entry")
+	}
+	c.Request(client.Delete, "192.0.2.9")
+	h.list.Networks, h.list.Applied = []string{}, true
+	c.Confirm(prompt(t, c, client.Delete))
+	q.next(t)
+	if s := c.State(); !s.Can(client.Add) || len(s.Networks) != 0 || len(s.GeoIPCodes) != 1 {
+		t.Fatalf("GeoIP only: %+v", s)
+	}
+	h.err = client.ErrReaderUnavailable
+	c.Request(client.List, "")
+	q.next(t)
+	if s := c.State(); s.Can(client.Add) || s.GeoIPCodes != nil {
+		t.Fatal("stale list after reader failure")
+	}
+}
+
 func TestDesktopPreferences(t *testing.T) {
 	h := &testHost{prefs: client.Preferences{Language: "bad", Minutes: -1, Chinese: true}}
 	c := client.NewMac(h, make(queue, 1).post)
@@ -498,5 +532,100 @@ func TestDesktopPreferences(t *testing.T) {
 	c.SetLanguage("zh")
 	if s := c.State(); s.Problem != nil || !s.IsChinese() {
 		t.Fatalf("failed to recover after preference retry: %+v", s)
+	}
+}
+
+func TestMacReaderUnavailable(t *testing.T) {
+	for _, initial := range []client.Status{{State: "healthy"}, {State: "paused", CanResume: true}} {
+		h := &testHost{status: initial}
+		q := make(queue, 2)
+		c := client.NewMac(h, q.post)
+		c.Request(client.Refresh, "")
+		q.next(t)
+		h.err = client.ErrReaderUnavailable
+		c.Request(client.Refresh, "")
+		q.next(t)
+		s := c.State()
+		if !errors.Is(s.Problem, h.err) || !s.Updated.IsZero() || s.Status.State != "" || s.Can(client.Pause) || s.Can(client.Resume) != initial.CanResume {
+			t.Fatalf("failed refresh after %s: %+v", initial.State, s)
+		}
+		c.Close()
+	}
+}
+
+func TestMacWatchServiceConfirmation(t *testing.T) {
+	h := &testHost{status: client.Status{State: "healthy", WatchService: "absent"}}
+	q := make(queue, 2)
+	c := client.NewMac(h, q.post)
+	defer c.Close()
+	c.Request(client.Refresh, "")
+	q.next(t)
+	c.Request(client.EnableWatch, "")
+	stale := prompt(t, c, client.EnableWatch)
+	c.Cancel()
+	c.Request(client.EnableWatch, "")
+	active := prompt(t, c, client.EnableWatch)
+	c.Confirm(stale)
+	if !slices.Equal(h.calls, []client.Action{client.Refresh}) {
+		t.Fatal("unconfirmed action reached the host")
+	}
+	h.err = client.ErrCancelled
+	c.Confirm(active)
+	q.next(t)
+	if s := c.State(); !s.Can(client.EnableWatch) || s.Status.State != "healthy" || !errors.Is(s.Problem, client.ErrCancelled) {
+		t.Fatalf("cancellation discarded the last check: %+v", s)
+	}
+	h.err = nil
+	h.status.WatchService = "loaded"
+	c.Request(client.EnableWatch, "")
+	c.Confirm(prompt(t, c, client.EnableWatch))
+	q.next(t)
+	if s := c.State(); s.Can(client.EnableWatch) || !s.Can(client.DisableWatch) || s.Problem != nil {
+		t.Fatalf("did not update registration: %+v", s)
+	}
+	h.status = client.Status{State: "paused", CanResume: true}
+	c.Request(client.Pause, "")
+	c.Confirm(prompt(t, c, client.Pause))
+	q.next(t)
+	if s := c.State(); !s.Can(client.DisableWatch) || !s.Can(client.Resume) {
+		t.Fatalf("lost service during pause: %+v", s)
+	}
+	h.status.WatchService = "absent"
+	c.Request(client.DisableWatch, "")
+	c.Confirm(prompt(t, c, client.DisableWatch))
+	q.next(t)
+	if s := c.State(); s.Can(client.DisableWatch) || s.Can(client.EnableWatch) || !s.Can(client.Resume) || s.Status.WatchService != "absent" {
+		t.Fatalf("disable changed pause: %+v", s)
+	}
+	h.status = client.Status{State: "healthy", WatchService: "absent"}
+	c.Request(client.Refresh, "")
+	q.next(t)
+	h.err = context.DeadlineExceeded
+	c.Request(client.EnableWatch, "")
+	c.Confirm(prompt(t, c, client.EnableWatch))
+	q.next(t)
+	if s := c.State(); !s.Updated.IsZero() || s.Can(client.EnableWatch) || !s.Can(client.Refresh) || !errors.Is(s.Problem, h.err) {
+		t.Fatalf("uncertain service change left stale evidence: %+v", s)
+	}
+}
+
+func TestWatchServiceActionGates(t *testing.T) {
+	for _, tc := range []struct {
+		state, service  string
+		enable, disable bool
+	}{
+		{"healthy", "", false, false}, {"healthy", "unknown", false, false}, {"healthy", "external", false, false},
+		{"healthy", "absent", true, false}, {"healthy", "loaded", false, true}, {"healthy", "unloaded", true, true},
+		{"pending", "absent", false, false}, {"paused", "absent", false, false}, {"inactive", "absent", false, false},
+		{"degraded", "loaded", false, true},
+	} {
+		s := client.State{Mac: true, Status: client.Status{State: tc.state, WatchService: tc.service}}
+		if s.Can(client.EnableWatch) != tc.enable || s.Can(client.DisableWatch) != tc.disable {
+			t.Errorf("unexpected gates: %+v", tc)
+		}
+		s.Mac = false
+		if s.Can(client.EnableWatch) || s.Can(client.DisableWatch) {
+			t.Fatal("macOS action on Windows")
+		}
 	}
 }

@@ -2,7 +2,7 @@
   "schema": 1,
   "platform": "macos",
   "policy": "/etc/clatch/policy.json",
-  "anchor": "com.clatch.guard",
+  "anchor": "work.ontology.clatch.guard",
   "tun": {
     "match_cidrs": [
       "198.18.0.0/15"

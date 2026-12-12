@@ -61,7 +61,7 @@ func Run(c *client.Controller) error {
 				app.Quit()
 			}
 		})
-		if !c.State().Mac && c.State().Problem == nil {
+		if c.State().Problem == nil && (!c.State().Mac || shell.main.IsVisible()) {
 			c.Request(client.Refresh, "")
 		}
 	})
