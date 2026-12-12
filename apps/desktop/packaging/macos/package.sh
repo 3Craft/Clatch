@@ -24,7 +24,7 @@ case "${binary##*-}" in
     amd64) arch=x86_64 ;;
     *) echo "Unexpected macOS architecture: $binary" >&2; exit 2 ;;
 esac
-xcrun lipo -verify_arch "$arch" "$binary"
+xcrun lipo "$binary" -verify_arch "$arch"
 
 # CFBundleShortVersionString accepts a dotted numeric version even for CI or prerelease builds.
 version=${version%%[-+]*}
