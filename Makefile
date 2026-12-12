@@ -370,7 +370,7 @@ desktop-verify: ## Check desktop formatting, native tests, vet and all desktop t
 desktop-preview: ## Render desktop fixtures without touching live protection
 	@mkdir -p "$(CLATCH_PREVIEW_DIR)"
 	cd $(DESKTOP_DIR) && CLATCH_PREVIEW_DIR="$(abspath $(CLATCH_PREVIEW_DIR))" $(GO) test -count=1 -run '^TestRenderPreviews$$' ./internal/ui
-	@set -e; for view in windows menu whitelist blocks; do for lang in en zh; do \
+	@set -e; for view in windows windows-list menu whitelist blocks; do for lang in en zh; do \
 		png="$(CLATCH_PREVIEW_DIR)/$$view-$$lang.png"; \
 		test -s "$$png" || { echo "Missing desktop preview: $$png" >&2; exit 1; }; \
 	done; done

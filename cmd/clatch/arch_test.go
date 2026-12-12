@@ -27,7 +27,7 @@ func TestPackageLayeringAndBoundaries(t *testing.T) {
 		"internal/system":               {},
 		"internal/winguard":             {},
 		"internal/client":               {"internal/winguard"},
-		"internal/client/winhost":       {"internal/client", "internal/system", "internal/winguard"},
+		"internal/client/winhost":       {"internal/client", "internal/policy", "internal/system", "internal/winguard"},
 		"internal/client/maccli":        {"internal/geoip", "internal/identity", "internal/client", "internal/system"},
 		"apps/desktop":                  {"internal/client", "internal/client/winhost", "internal/client/maccli", "apps/desktop/internal/shell"},
 		"apps/desktop/internal/ui":      {"internal/client", "apps/desktop/assets", "apps/desktop/internal/i18n"},

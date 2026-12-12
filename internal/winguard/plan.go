@@ -12,6 +12,8 @@ import (
 
 type Config struct {
 	DirectCIDRs []string `json:"direct_cidrs"`
+	// Keep the managed set separate even when an explicit entry overlaps it.
+	GeoIPCN []string `json:"geoip_cn,omitempty"`
 }
 
 type Report struct {
@@ -33,12 +35,21 @@ func plan(cfg Config) (Report, []interval, error) {
 	if len(cfg.DirectCIDRs) > maxEntries {
 		return Report{}, nil, fmt.Errorf("at most %d direct IPv4 prefixes are supported", maxEntries)
 	}
+	// The normalized CN feed alone exceeds the custom entry limit. Bound it
+	// independently and reject oversized snapshots rather than truncating them.
+	const maxCN = 16384
+	if len(cfg.GeoIPCN) > maxCN {
+		return Report{}, nil, fmt.Errorf("at most %d GeoIP CN IPv4 prefixes are supported", maxCN)
+	}
 	// Loopback is always reachable so clients can talk to a local HTTP/SOCKS proxy.
 	prefixes := []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}
-	for _, raw := range cfg.DirectCIDRs {
+	for i, raw := range slices.Concat(cfg.DirectCIDRs, cfg.GeoIPCN) {
 		p, err := netip.ParsePrefix(raw)
 		if err != nil || !p.Addr().Is4() || p != p.Masked() || p.Bits() == 0 {
 			return Report{}, nil, fmt.Errorf("invalid direct IPv4 CIDR %q (expected a canonical /1 through /32)", raw)
+		}
+		if i >= len(cfg.DirectCIDRs) && p.Bits() < 7 {
+			return Report{}, nil, fmt.Errorf("suspiciously broad GeoIP CN prefix %s", p)
 		}
 		prefixes = append(prefixes, p)
 	}

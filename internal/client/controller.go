@@ -16,7 +16,6 @@ type Action uint8
 const (
 	Idle Action = iota
 	Refresh
-	Preview
 	Apply
 	Disable
 	Elevate
@@ -30,6 +29,7 @@ const (
 	DisableWatch
 	UpdateGeoIP
 	ApplyGeoIP // authorization phase of UpdateGeoIP, never requested directly
+	RemoveGeoIP
 )
 
 type Confirmation struct {
@@ -54,6 +54,7 @@ type State struct {
 
 	// Windows keeps a draft independent of the last saved and verified versions.
 	Draft, Saved, Source string
+	WindowsCN, savedCN   []string
 	Plan                 *winguard.Report
 	Retrying, Exit       bool
 
@@ -67,11 +68,11 @@ type State struct {
 
 func (s State) LastNetwork() bool { return len(s.Networks) <= 1 && len(s.GeoIPCodes) == 0 }
 func (s State) HasGeoIPUpdate() bool {
-	return len(s.GeoIPCodes) == 1 && s.GeoIPCodes[0] == "CN" && s.GeoIP.StateSHA256 != ""
+	return len(s.GeoIPCodes) == 1 && s.GeoIPCodes[0] == "CN" && (!s.Mac || s.GeoIP.StateSHA256 != "")
 }
 
 func (s State) IsChinese() bool { return s.Language == "zh" || s.Language == "system" && s.Chinese }
-func (s State) Edited() bool    { return s.Draft != s.Saved }
+func (s State) Edited() bool    { return s.Draft != s.Saved || !slices.Equal(s.WindowsCN, s.savedCN) }
 func (s State) Locked() bool    { return s.Busy != Idle || s.Prompt != nil || s.Exit }
 func (s State) CanEdit() bool   { return !s.Locked() && (s.Mac || !s.Status.CanResume) }
 
@@ -89,9 +90,12 @@ func (s State) Can(a Action) bool {
 	case Refresh:
 		return true
 	case List:
-		return s.Mac
+		// Reloading the Windows file must never replace an unsaved edit.
+		return s.Mac || !s.Edited()
 	case UpdateGeoIP:
-		return s.Mac && s.Networks != nil && s.HasGeoIPUpdate() && !s.Status.CanResume
+		return (!s.Mac || s.Networks != nil) && s.HasGeoIPUpdate() && !s.Status.CanResume
+	case RemoveGeoIP:
+		return !s.Mac && len(s.WindowsCN) > 0
 	case EnableWatch:
 		return s.Mac && s.Status.State == "healthy" && !s.Status.CanResume &&
 			(s.Status.WatchService == "absent" || s.Status.WatchService == "unloaded")
@@ -99,7 +103,7 @@ func (s State) Can(a Action) bool {
 		return s.Mac && (s.Status.WatchService == "loaded" || s.Status.WatchService == "unloaded")
 	case Add, Delete:
 		return !s.Mac || s.Networks != nil && !s.Status.CanResume
-	case Apply, Preview, Disable:
+	case Apply, Disable:
 		return !s.Mac
 	case Elevate:
 		return !s.Mac && !s.Admin
@@ -140,12 +144,24 @@ func NewWindows(h Windows, dispatch func(func())) *Controller {
 	c := newController(h, dispatch)
 	c.win = h
 	c.state.Admin = h.IsElevated()
-	text, path, err := h.LoadEntries()
-	c.state.Source = path
+	draft, path, err := h.LoadEntries()
+	c.state.loadWindows(draft, path)
 	c.state.Problem = err
-	c.state.Draft = strings.ReplaceAll(text, "\r\n", "\n")
-	c.state.Saved = c.state.Draft
 	return c
+}
+
+func (s *State) loadWindows(draft WindowsDraft, path string) {
+	s.Source = path
+	s.Draft = strings.ReplaceAll(draft.Text, "\r\n", "\n")
+	s.Saved = s.Draft
+	s.WindowsCN, s.savedCN = draft.GeoIPCN, draft.GeoIPCN
+	// CN is available on first launch. An empty snapshot allows nothing extra.
+	s.GeoIPCodes = []string{"CN"}
+	s.GeoIP = GeoIPSelection{Preset: "v2fly"}
+}
+
+func (s State) windowsDraft() WindowsDraft {
+	return WindowsDraft{Text: s.Draft, GeoIPCN: s.WindowsCN}
 }
 
 func newController(settings Settings, dispatch func(func())) *Controller {
@@ -221,10 +237,14 @@ func (c *Controller) Edit(text string) {
 		return
 	}
 	s.Draft = text
+	s.draftChanged()
+	c.publish()
+}
+
+func (s *State) draftChanged() {
 	s.Plan = nil
 	s.clearFeedback()
 	s.invalidate()
-	c.publish()
 }
 
 func (s *State) setWhitelist(w Whitelist) {
@@ -253,8 +273,8 @@ func (c *Controller) Request(a Action, value string) {
 	switch a {
 	case UpdateGeoIP:
 		p.GeoIP = s.GeoIP
-	case Preview, Apply:
-		report, err := c.win.PreviewEntries(s.Draft)
+	case Apply:
+		report, err := c.win.PreviewEntries(s.windowsDraft())
 		if err != nil {
 			s.Plan = nil
 			s.Problem = err
@@ -262,10 +282,6 @@ func (c *Controller) Request(a Action, value string) {
 			return
 		}
 		s.Plan = &report
-		if a == Preview {
-			c.publish()
-			return
-		}
 	case Add, Delete:
 		cidr, err := CanonicalIPv4(value)
 		if err != nil {
@@ -289,7 +305,7 @@ func (c *Controller) Request(a Action, value string) {
 		if !s.Mac {
 			next, cover, err := editDraft(s.Draft, cidr, a == Delete)
 			if err == nil && cover == "" {
-				_, err = c.win.PreviewEntries(next)
+				_, err = c.win.PreviewEntries(WindowsDraft{Text: next, GeoIPCN: s.WindowsCN})
 			}
 			if err != nil || cover != "" {
 				s.Problem = err
@@ -353,6 +369,12 @@ func (c *Controller) Confirm(p *Confirmation) {
 		c.Edit(next)
 		return
 	}
+	if p.Action == RemoveGeoIP {
+		c.state.WindowsCN = nil
+		c.state.draftChanged()
+		c.publish()
+		return
+	}
 	c.execute(*p)
 }
 
@@ -364,6 +386,8 @@ type response struct {
 	report       winguard.Report
 	saved        bool
 	path         string
+	reloaded     *WindowsDraft
+	windowsCN    []string
 	err          error
 }
 
@@ -376,7 +400,7 @@ func (c *Controller) execute(p Confirmation) {
 		return
 	}
 	c.generation++
-	id, draft := c.generation, s.Draft
+	id, draft := c.generation, s.windowsDraft()
 	if c.win != nil && p.Action == Pause {
 		c.startSession(id, draft, p.Minutes)
 		return
@@ -506,9 +530,15 @@ func (c *Controller) finishMac(p Confirmation, r response) {
 	}
 }
 
-func (c *Controller) winRequest(p Confirmation, draft string) (r response) {
+func (c *Controller) winRequest(p Confirmation, draft WindowsDraft) (r response) {
 	ctx := context.Background()
 	switch p.Action {
+	case UpdateGeoIP:
+		r.windowsCN, r.err = c.win.DownloadGeoIPCN(ctx, draft.GeoIPCN)
+		if r.err == nil {
+			draft.GeoIPCN = r.windowsCN
+			_, r.err = c.win.PreviewEntries(draft)
+		}
 	case Elevate:
 		if p.Save {
 			if r.err = c.win.SaveEntries(draft); r.err != nil {
@@ -517,6 +547,16 @@ func (c *Controller) winRequest(p Confirmation, draft string) (r response) {
 			r.saved = true
 		}
 		r.err = c.win.RestartElevated()
+	case List:
+		loaded, path, err := c.win.LoadEntries()
+		if err != nil {
+			r.err = err
+			return r
+		}
+		draft = loaded
+		draft.Text = strings.ReplaceAll(draft.Text, "\r\n", "\n")
+		r.path, r.reloaded = path, &draft
+		fallthrough
 	case Refresh:
 		r.report, r.err = c.win.VerifyEntries(ctx, draft)
 	case Apply:
@@ -533,11 +573,29 @@ func (c *Controller) winRequest(p Confirmation, draft string) (r response) {
 
 func (c *Controller) finishWindows(p Confirmation, r response) {
 	s := &c.state
+	s.Problem = r.err
+	if p.Action == UpdateGeoIP {
+		// A failed download or unchanged set does not affect verified rules.
+		if r.err == nil {
+			if slices.Equal(r.windowsCN, s.WindowsCN) {
+				s.GeoIPResult = &GeoIPResult{}
+			} else {
+				s.WindowsCN = r.windowsCN
+				s.draftChanged()
+			}
+		}
+		return
+	}
+	// Reading the file and verifying WFP have separate permissions. A
+	// verification error must not hide a successfully reloaded whitelist.
+	if r.reloaded != nil {
+		s.loadWindows(*r.reloaded, r.path)
+	}
 	if r.saved {
 		s.Saved = s.Draft
+		s.savedCN = s.WindowsCN
 		s.Source = r.path
 	}
-	s.Problem = r.err
 	if p.Action == Elevate {
 		s.Exit = r.err == nil
 		return
@@ -550,14 +608,14 @@ func (c *Controller) finishWindows(p Confirmation, r response) {
 	if p.Action == Disable || !r.report.Active {
 		s.setStatus(Status{State: "inactive"})
 	} else {
-		s.setStatus(Status{State: "healthy"})
+		s.setStatus(Status{State: "healthy", Verify: &Verification{ExpectedNetworks: len(r.report.DirectCIDRs)}})
 		s.Plan = &r.report
 	}
 }
 
 // One dynamic WFP session belongs to the process. The callback for a failing
 // close reports a retry, not completion. Only the final return permits a read.
-func (c *Controller) startSession(id uint64, draft string, minutes int) {
+func (c *Controller) startSession(id uint64, draft WindowsDraft, minutes int) {
 	ctx, cancel := context.WithCancel(context.Background())
 	c.cancelPause = cancel
 	go func() {

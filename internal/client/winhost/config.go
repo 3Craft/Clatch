@@ -15,21 +15,21 @@ import (
 
 // The portable configuration is an import source only. A broken saved file
 // must be reported to the user, never silently replaced by the import.
-func loadFrom(saved, adjacent string) (string, string, error) {
+func loadFrom(saved, adjacent string) (client.WindowsDraft, string, error) {
 	for _, path := range []string{saved, adjacent} {
 		cfg, err := winguard.ReadConfig(path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return "", path, err
+			return client.WindowsDraft{}, path, err
 		}
 		if _, err := winguard.Plan(cfg); err != nil {
-			return "", path, err
+			return client.WindowsDraft{}, path, err
 		}
-		return strings.Join(cfg.DirectCIDRs, "\r\n"), path, nil
+		return client.WindowsDraft{Text: strings.Join(cfg.DirectCIDRs, "\r\n"), GeoIPCN: cfg.GeoIPCN}, path, nil
 	}
-	return "", saved, nil
+	return client.WindowsDraft{}, saved, nil
 }
 
 // ParseEntries accepts one IPv4 host or prefix per line. Preserve explicit
@@ -51,8 +51,14 @@ func ParseEntries(text string) winguard.Config {
 	return winguard.Config{DirectCIDRs: cidrs}
 }
 
-func PreviewEntries(text string) (winguard.Report, error) {
-	return winguard.Plan(ParseEntries(text))
+func draftConfig(d client.WindowsDraft) winguard.Config {
+	cfg := ParseEntries(d.Text)
+	cfg.GeoIPCN = d.GeoIPCN
+	return cfg
+}
+
+func PreviewEntries(d client.WindowsDraft) (winguard.Report, error) {
+	return winguard.Plan(draftConfig(d))
 }
 
 func saveConfig(path string, cfg winguard.Config) error {

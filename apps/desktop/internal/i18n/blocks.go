@@ -6,8 +6,22 @@ import (
 	"clatch-gateway/internal/client"
 )
 
-func (l Locale) BlockError(err error) string {
+func (l Locale) BlockError(err error, mac bool) string {
 	t := l.Text
+	if !mac {
+		switch {
+		case errors.Is(err, client.ErrVerifyPermission):
+			return t("Open Clatch as administrator to read WFP events.", "请在防护面板进入管理员模式，再打开拦截日志。")
+		case errors.Is(err, client.ErrLogDisabled):
+			return t("Windows network event collection is off. Clatch leaves this setting unchanged.", "Windows 未开启网络事件收集。Clatch 不会更改此系统设置。")
+		case errors.Is(err, client.ErrLogChanged):
+			return t("WFP rules changed. Check protection and retry.", "WFP 规则已变更，请核验防护后重试。")
+		case errors.Is(err, client.ErrLogInactive):
+			return t("No Clatch rules installed. Enable protection and retry.", "未安装 Clatch 规则，请启用防护后重试。")
+		default:
+			return t("Cannot read WFP events. Check protection and retry.", "无法读取 WFP 事件，请核验防护后重试。")
+		}
+	}
 	switch {
 	case errors.Is(err, client.ErrLogInterface):
 		return t("The PF log interface pflog0 is unavailable.", "PF 日志接口 pflog0 未启用。")

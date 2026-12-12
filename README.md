@@ -41,17 +41,17 @@ Choose the guide for the machine that will run Clatch. Each guide covers the ava
 
 ## Desktop previews
 
-On [Windows](./docs/guide.md#windows-desktop), preview the draft before enabling protection. On [macOS](./docs/guide.md#macos-menu), refresh the menu bar panel to check the tunnel. Changes in the [Mac whitelist editor](./docs/assets/desktop/whitelist-en.png) take effect as soon as you confirm and authorize them.
+The [Windows app](./docs/guide.md#windows-desktop) and [Mac menu bar](./docs/guide.md#macos-menu) both let you check status, pause or resume protection, manage the whitelist, update GeoIP CN and view the block log. In the [Windows editor](./docs/assets/desktop/windows-list-en.png), choose **Apply changes…** to review the allowed networks and confirm. In the [Mac editor](./docs/assets/desktop/whitelist-en.png), changes take effect after confirmation and authorization.
 
 | Windows desktop | macOS menu bar |
 | :---: | :---: |
-| [<img src="./docs/assets/desktop/windows-en.png" width="540" alt="Windows direct whitelist and rule details">](./docs/assets/desktop/windows-en.png) | [<img src="./docs/assets/desktop/menu-en.png" width="260" alt="Mac packet filter status, proxy interface and pause controls">](./docs/assets/desktop/menu-en.png) |
+| [<img src="./docs/assets/desktop/windows-en.png" width="280" alt="Windows protection panel with WFP status, whitelist and block log controls">](./docs/assets/desktop/windows-en.png) | [<img src="./docs/assets/desktop/menu-en.png" width="260" alt="Mac packet filter status, proxy interface and pause controls">](./docs/assets/desktop/menu-en.png) |
 
 These previews use sample data. See the [desktop build guide](./apps/desktop/README.md) and [upgrade or roll back the app](./docs/guide.md#desktop-rollback).
 
 ## Check a connection
 
-On Windows, refresh the status in the desktop app or run `clatch windows verify --config windows.json` to check the installed rules. On Linux, OpenWrt or macOS, use the following commands.
+On Windows, check the protection panel or run `clatch windows verify --config windows.json` to check the installed rules. On Linux, OpenWrt or macOS, use the following commands.
 
 | Question | Command |
 | --- | --- |

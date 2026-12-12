@@ -31,12 +31,13 @@ func (q queue) next(t *testing.T) {
 }
 
 type testHost struct {
-	prefs            client.Preferences
-	prefErr          error
-	admin            bool
-	text             string
-	loadErr, saveErr error
-	saved            string
+	prefs                      client.Preferences
+	prefErr                    error
+	admin                      bool
+	text                       string
+	loadErr, saveErr           error
+	saved                      string
+	cn, downloaded, receivedCN []string
 
 	calls  []client.Action
 	value  string
@@ -105,28 +106,41 @@ func (h *testHost) UpdateGeoIP(_ context.Context, selection client.GeoIPSelectio
 	h.record(client.UpdateGeoIP, selection.Preset)
 	return h.update(onApply)
 }
-func (h *testHost) IsElevated() bool                     { return h.admin }
-func (h *testHost) LoadEntries() (string, string, error) { return h.text, "portable", h.loadErr }
-func (h *testHost) ConfigPath() (string, error)          { return "local", nil }
-func (h *testHost) PreviewEntries(s string) (winguard.Report, error) {
+func (h *testHost) IsElevated() bool { return h.admin }
+func (h *testHost) LoadEntries() (client.WindowsDraft, string, error) {
+	return client.WindowsDraft{Text: h.text, GeoIPCN: h.cn}, "portable", h.loadErr
+}
+func (h *testHost) DownloadGeoIPCN(_ context.Context, old []string) ([]string, error) {
+	h.record(client.UpdateGeoIP, "")
+	h.receivedCN = old
+	return h.downloaded, h.err
+}
+func (h *testHost) ConfigPath() (string, error) { return "local", nil }
+func (h *testHost) PreviewEntries(s client.WindowsDraft) (winguard.Report, error) {
 	return winhost.PreviewEntries(s)
 }
-func (h *testHost) SaveEntries(s string) error { h.saved = s; return h.saveErr }
-func (h *testHost) RestartElevated() error     { h.record(client.Elevate, ""); return h.err }
-func (h *testHost) VerifyEntries(_ context.Context, s string) (winguard.Report, error) {
-	h.record(client.Refresh, s)
+func (h *testHost) SaveEntries(s client.WindowsDraft) error {
+	h.saved, h.receivedCN = s.Text, s.GeoIPCN
+	return h.saveErr
+}
+func (h *testHost) RestartElevated() error { h.record(client.Elevate, ""); return h.err }
+func (h *testHost) VerifyEntries(_ context.Context, s client.WindowsDraft) (winguard.Report, error) {
+	h.receivedCN = s.GeoIPCN
+	h.record(client.Refresh, s.Text)
 	return h.report, h.err
 }
-func (h *testHost) ApplyEntries(_ context.Context, s string) (winguard.Report, error) {
-	h.record(client.Apply, s)
+func (h *testHost) ApplyEntries(_ context.Context, s client.WindowsDraft) (winguard.Report, error) {
+	h.receivedCN = s.GeoIPCN
+	h.record(client.Apply, s.Text)
 	return h.report, h.err
 }
 func (h *testHost) RemoveGuard(context.Context) (winguard.Report, error) {
 	h.record(client.Disable, "")
 	return h.report, h.err
 }
-func (h *testHost) TimedPause(ctx context.Context, s string, d time.Duration, started func(time.Time), retry func(error)) error {
-	h.record(client.Pause, s)
+func (h *testHost) TimedPause(ctx context.Context, s client.WindowsDraft, d time.Duration, started func(time.Time), retry func(error)) error {
+	h.receivedCN = s.GeoIPCN
+	h.record(client.Pause, s.Text)
 	if h.err != nil {
 		return h.err
 	}
@@ -216,10 +230,12 @@ func TestWindowsDraftAndConfirmationIdentity(t *testing.T) {
 	if s := c.State(); s.Draft != "198.51.100.10/32" || len(h.calls) != 0 {
 		t.Fatalf("delete escaped draft: %+v", s)
 	}
-	c.Request(client.Preview, "")
+	c.Request(client.Apply, "")
+	prompt(t, c, client.Apply)
 	if s := c.State(); s.Plan == nil || s.Plan.Active || s.Status.State != "" {
-		t.Fatalf("preview: %+v", s)
+		t.Fatalf("confirmation: %+v", s)
 	}
+	c.Cancel()
 	c.Edit(draft)
 	if c.State().Plan != nil {
 		t.Fatal("stale plan after edit")
@@ -515,7 +531,7 @@ func TestMacGeoIPIsNotEditable(t *testing.T) {
 func TestMacGeoIPUpdate(t *testing.T) {
 	selection := client.GeoIPSelection{Preset: "v2fly", StateSHA256: strings.Repeat("a", 64)}
 	for _, s := range []client.State{
-		{Networks: []string{}, GeoIPCodes: []string{"CN"}, GeoIP: selection},
+		{GeoIPCodes: []string{"CN"}, Status: client.Status{CanResume: true}},
 		{Mac: true, GeoIPCodes: []string{"CN"}, GeoIP: selection},
 		{Mac: true, Networks: []string{}, GeoIP: selection},
 		{Mac: true, Networks: []string{}, GeoIPCodes: []string{"CN"}},
@@ -717,5 +733,126 @@ func TestWatchServiceActionGates(t *testing.T) {
 		if s.Can(client.EnableWatch) || s.Can(client.DisableWatch) {
 			t.Fatal("macOS action on Windows")
 		}
+	}
+}
+
+func TestWindowsWhitelistReload(t *testing.T) {
+	q := make(queue, 4)
+	h := &testHost{text: "192.0.2.1", report: winguard.Report{Active: true}}
+	c := client.NewWindows(h, q.post)
+	defer c.Close()
+	h.text = "192.0.2.2\r\n198.51.100.0/24"
+	c.Request(client.List, "")
+	q.next(t)
+	const want = "192.0.2.2\n198.51.100.0/24"
+	if s := c.State(); s.Draft != want || s.Saved != want || s.Status.State != "healthy" || h.value != want {
+		t.Fatalf("did not verify the newly loaded list: %+v", s)
+	}
+	h.text, h.err = "192.0.2.3", client.ErrVerifyPermission
+	c.Request(client.List, "")
+	q.next(t)
+	if s := c.State(); s.Draft != h.text || s.Edited() || !errors.Is(s.Problem, client.ErrVerifyPermission) || s.Status.State != "" {
+		t.Fatalf("verification error hid list or kept stale health: %+v", s)
+	}
+	h.loadErr = errors.New("cannot load")
+	h.text = ""
+	c.Request(client.List, "")
+	q.next(t)
+	if s := c.State(); s.Draft != "192.0.2.3" || !errors.Is(s.Problem, h.loadErr) || len(h.calls) != 2 {
+		t.Fatalf("read failure replaced whitelist or verified stale data: %+v", s)
+	}
+	c.Edit("192.0.2.5")
+	c.Request(client.List, "")
+	if s := c.State(); s.Can(client.List) || s.Locked() || s.Draft != "192.0.2.5" || !s.Edited() {
+		t.Fatalf("reload could overwrite edits: %+v", s)
+	}
+}
+
+func TestWindowsGeoIPDraft(t *testing.T) {
+	h := &testHost{admin: true, text: "192.0.2.1/32", cn: []string{"192.0.2.0/24"}, report: winguard.Report{Active: true}}
+	q := make(queue, 4)
+	c := client.NewWindows(h, q.post)
+	defer c.Close()
+	c.Request(client.Refresh, "")
+	q.next(t)
+	if !slices.Equal(h.receivedCN, h.cn) || !c.State().Can(client.UpdateGeoIP) {
+		t.Fatal(c.State())
+	}
+	c.Request(client.UpdateGeoIP, "")
+	stale := prompt(t, c, client.UpdateGeoIP)
+	c.Cancel()
+	c.Confirm(stale)
+	if len(h.calls) != 1 || c.State().Edited() {
+		t.Fatal("cancelled update had a side effect")
+	}
+	update := func() client.State {
+		t.Helper()
+		c.Request(client.UpdateGeoIP, "")
+		c.Confirm(prompt(t, c, client.UpdateGeoIP))
+		if !c.State().Locked() || c.State().Can(client.Apply) {
+			t.Fatal("unlocked during download")
+		}
+		c.Edit("ignored")
+		q.next(t)
+		return c.State()
+	}
+	h.err = errors.New("checksum mismatch")
+	if s := update(); !errors.Is(s.Problem, h.err) || s.Edited() || s.Status.State != "healthy" || !slices.Equal(s.WindowsCN, h.cn) {
+		t.Fatal(s)
+	}
+	h.err = nil
+	h.downloaded = slices.Clone(h.cn)
+	if s := update(); s.Edited() || s.Status.State != "healthy" || s.GeoIPResult == nil {
+		t.Fatal(s)
+	}
+	h.downloaded = []string{"0.0.0.0/0"}
+	if s := update(); s.Problem == nil || s.Edited() || !slices.Equal(s.WindowsCN, h.cn) {
+		t.Fatal(s)
+	}
+	c.Request(client.Add, "203.0.113.7")
+	want := c.State().Draft
+	h.downloaded = []string{"198.51.100.0/24"}
+	if s := update(); s.Draft != want || !s.Edited() || s.Can(client.List) || s.Can(client.Pause) ||
+		!slices.Equal(s.WindowsCN, h.downloaded) || !slices.Equal(h.receivedCN, h.cn) || slices.Contains(h.calls, client.Apply) || h.saved != "" {
+		t.Fatal(s)
+	}
+	c.Request(client.Apply, "")
+	p := prompt(t, c, client.Apply)
+	if got := c.State().Plan.DirectCIDRs; !slices.Equal(got, []string{"127.0.0.0/8", "192.0.2.1/32", "198.51.100.0/24", "203.0.113.7/32"}) {
+		t.Fatal(got)
+	}
+	c.Confirm(p)
+	q.next(t)
+	if s := c.State(); s.Edited() || s.Status.State != "healthy" || h.value != want || !slices.Equal(h.receivedCN, h.downloaded) {
+		t.Fatal(s)
+	}
+	c.Request(client.RemoveGeoIP, "")
+	c.Confirm(prompt(t, c, client.RemoveGeoIP))
+	if s := c.State(); s.Draft != want || !s.Edited() || len(s.WindowsCN) != 0 || s.Can(client.RemoveGeoIP) {
+		t.Fatal(s)
+	}
+	c.Request(client.Apply, "")
+	if slices.Contains(c.State().Plan.DirectCIDRs, h.downloaded[0]) {
+		t.Fatal("removed group in plan")
+	}
+	c.Cancel()
+}
+
+func TestWindowsGeoIPElevation(t *testing.T) {
+	h := &testHost{text: "192.0.2.3", downloaded: []string{"203.0.113.0/24"}}
+	q := make(queue, 1)
+	c := client.NewWindows(h, q.post)
+	defer c.Close()
+	c.Request(client.UpdateGeoIP, "")
+	c.Confirm(prompt(t, c, client.UpdateGeoIP))
+	q.next(t)
+	if s := c.State(); !s.Edited() || !s.Can(client.ConfirmQuit) || h.saved != "" {
+		t.Fatal(s)
+	}
+	c.Request(client.Apply, "")
+	c.Confirm(prompt(t, c, client.Elevate))
+	q.next(t)
+	if !slices.Equal(h.calls, []client.Action{client.UpdateGeoIP, client.Elevate}) || h.saved != h.text || !slices.Equal(h.receivedCN, h.downloaded) || !c.State().Exit {
+		t.Fatal(h.calls, c.State())
 	}
 }

@@ -17,6 +17,7 @@ var (
 	ErrLogInterface = errors.New("pflog0 unavailable")
 	ErrLogInactive  = errors.New("no active Clatch logging rules")
 	ErrLogReader    = errors.New("update Clatch reader for block log")
+	ErrLogChanged   = errors.New("logging filters changed")
 	ErrLogCapture   = errors.New("could not read Clatch block log")
 )
 
@@ -27,6 +28,7 @@ type Block struct {
 	Source, Target            netip.AddrPort
 	Protocol, Interface, Rule string
 	RuleNumber, Bytes         uint32
+	FilterID                  uint64 `json:",omitempty"`
 	Process                   string
 	PID                       int
 }
@@ -40,6 +42,9 @@ type BlockBatch struct {
 
 type BlockSource interface {
 	StreamBlocks(context.Context, func(BlockBatch) error) error
+}
+
+type logInterfaceEnabler interface {
 	EnableLogInterface(context.Context) error
 }
 
@@ -68,7 +73,7 @@ type BlockLog struct {
 }
 
 func (c *Controller) NewBlockLog(changed func(BlockState)) *BlockLog {
-	source, _ := c.mac.(BlockSource)
+	source, _ := c.settings.(BlockSource)
 	return &BlockLog{owner: c, source: source, changed: changed}
 }
 
@@ -111,7 +116,11 @@ func (l *BlockLog) start(enable bool) {
 		}
 		var err error
 		if enable {
-			err = l.source.EnableLogInterface(ctx)
+			if h, ok := l.source.(logInterfaceEnabler); ok {
+				err = h.EnableLogInterface(ctx)
+			} else {
+				err = ErrLogInterface
+			}
 		}
 		if err == nil && ctx.Err() == nil {
 			err = l.source.StreamBlocks(ctx, emit)

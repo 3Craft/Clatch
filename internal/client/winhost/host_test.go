@@ -28,10 +28,10 @@ func TestApplyValidatesThenSavesBeforeWFP(t *testing.T) {
 	// No WFP function is wired yet. Any attempt to apply would fail the test.
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := h.ApplyEntries(ctx, "192.0.2.7"); !errors.Is(err, context.Canceled) || errors.Is(err, client.ErrSaved) {
+	if _, err := h.ApplyEntries(ctx, client.WindowsDraft{Text: "192.0.2.7"}); !errors.Is(err, context.Canceled) || errors.Is(err, client.ErrSaved) {
 		t.Fatalf("cancelled before save: %v", err)
 	}
-	if _, err := h.ApplyEntries(t.Context(), "invalid"); err == nil || errors.Is(err, client.ErrSaved) {
+	if _, err := h.ApplyEntries(t.Context(), client.WindowsDraft{Text: "invalid"}); err == nil || errors.Is(err, client.ErrSaved) {
 		t.Fatalf("invalid draft: %v", err)
 	}
 	if _, err := os.Stat(saved); !errors.Is(err, os.ErrNotExist) {
@@ -46,7 +46,7 @@ func TestApplyValidatesThenSavesBeforeWFP(t *testing.T) {
 		}
 		return winguard.Report{Action: "apply", Active: wfpError == nil}, wfpError
 	}
-	report, err := h.ApplyEntries(t.Context(), "192.0.2.7")
+	report, err := h.ApplyEntries(t.Context(), client.WindowsDraft{Text: "192.0.2.7"})
 	if !errors.Is(err, client.ErrSaved) || !errors.Is(err, wfpError) || report.Active {
 		t.Fatalf("failed WFP apply: %+v, %v", report, err)
 	}
@@ -54,7 +54,7 @@ func TestApplyValidatesThenSavesBeforeWFP(t *testing.T) {
 		t.Fatalf("failed apply lost saved draft: %v, %v", cfg, err)
 	}
 	wfpError = nil
-	if report, err := h.ApplyEntries(t.Context(), "192.0.2.7"); err != nil || !report.Active {
+	if report, err := h.ApplyEntries(t.Context(), client.WindowsDraft{Text: "192.0.2.7"}); err != nil || !report.Active {
 		t.Fatalf("retry after failed apply: %+v, %v", report, err)
 	}
 }
@@ -82,7 +82,7 @@ func TestSaveFailureBlocksApplyButNotRecovery(t *testing.T) {
 			return winguard.Report{Action: "remove"}, nil
 		},
 	}
-	if _, err := h.ApplyEntries(t.Context(), "192.0.2.7"); !errors.Is(err, os.ErrPermission) || errors.Is(err, client.ErrSaved) {
+	if _, err := h.ApplyEntries(t.Context(), client.WindowsDraft{Text: "192.0.2.7"}); !errors.Is(err, os.ErrPermission) || errors.Is(err, client.ErrSaved) {
 		t.Fatalf("config error: %v", err)
 	}
 	if got, err := h.RemoveGuard(t.Context()); err != nil || got.Action != "remove" {
@@ -99,7 +99,7 @@ func TestVerifyDistinguishesOffFromUnverified(t *testing.T) {
 			}
 			return winguard.Report{Action: "verify", Active: cause == nil}, cause
 		}}
-		got, err := h.VerifyEntries(t.Context(), "192.0.2.8")
+		got, err := h.VerifyEntries(t.Context(), client.WindowsDraft{Text: "192.0.2.8"})
 		want := cause
 		if errors.Is(cause, winguard.ErrNotInstalled) {
 			want = nil
@@ -131,7 +131,7 @@ func TestTimedPauseOwnsSessionUntilCloseCompletes(t *testing.T) {
 		events = append(events, "closed")
 		return nil
 	}}
-	err := h.TimedPause(ctx, "192.0.2.7", time.Hour, func(until time.Time) {
+	err := h.TimedPause(ctx, client.WindowsDraft{Text: "192.0.2.7"}, time.Hour, func(until time.Time) {
 		if !until.Equal(deadline) {
 			t.Fatalf("deadline: %v", until)
 		}
@@ -146,7 +146,7 @@ func TestTimedPauseOwnsSessionUntilCloseCompletes(t *testing.T) {
 	if err != nil || !slices.Equal(events, []string{"started", "retrying", "closed"}) {
 		t.Fatalf("pause notifications: %v, %v", events, err)
 	}
-	if err := h.TimedPause(ctx, "192.0.2.7", time.Hour, nil, nil); !errors.Is(err, context.Canceled) {
+	if err := h.TimedPause(ctx, client.WindowsDraft{Text: "192.0.2.7"}, time.Hour, nil, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled context must not open a new session: %v", err)
 	}
 }

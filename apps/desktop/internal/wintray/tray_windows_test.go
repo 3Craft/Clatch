@@ -35,7 +35,7 @@ func TestOwnerThread(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tray.Close()
-	tray.SetMenu(Menu{Show: "Show", Whitelist: "Whitelist", Pause: "Pause", Quit: "Quit"})
+	tray.SetMenu(Menu{Show: "Show", Whitelist: "Whitelist", Log: "Block log", Pause: "Pause", Quit: "Quit"})
 	if !tray.Available() {
 		t.Fatal("notification icon unavailable")
 	}

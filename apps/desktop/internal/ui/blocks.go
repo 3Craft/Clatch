@@ -37,6 +37,9 @@ func (v *BlockView) Close() {
 }
 
 func endpoint(a netip.AddrPort) string {
+	if !a.IsValid() {
+		return "—"
+	}
 	if a.Port() == 0 {
 		return a.Addr().String()
 	}
@@ -71,6 +74,10 @@ func blockDescription(l i18n.Locale, b client.Block) string {
 	if b.Process != "" && b.PID > 0 {
 		app += " · PID " + strconv.Itoa(b.PID)
 	}
+	if b.FilterID != 0 {
+		return fmt.Sprintf("%s  %s  %s  %s → %s  %s  %s  WFP #%d", b.At.Local().Format("2006-01-02 15:04:05.000"), app, b.Protocol,
+			endpoint(b.Source), endpoint(b.Target), reason(l, b.Rule), b.Rule, b.FilterID)
+	}
 	return fmt.Sprintf("%s  %s  %s  %s → %s  %s  %s  %s #%d  %d B",
 		b.At.Local().Format("2006-01-02 15:04:05.000"), app, b.Protocol, endpoint(b.Source),
 		endpoint(b.Target), b.Interface, reason(l, b.Rule), b.Rule, b.RuleNumber, b.Bytes)
@@ -81,6 +88,11 @@ func (v *BlockView) View() {
 	ui.Shortcut(ui.Cmd, ui.KeyF, func() { input.Focus() })
 	v.model.localize(func(l i18n.Locale) {
 		t := l.Text
+		mac := v.model.state.Peek().Mac
+		last := t("Interface", "接口")
+		if !mac {
+			last = t("Filter ID", "筛选器 ID")
+		}
 		filtered := ui.NewMemoFunc(func() []client.BlockRow {
 			rows, q := v.state.Get().Rows, strings.ToLower(strings.TrimSpace(v.search.Get()))
 			if q == "" {
@@ -124,7 +136,7 @@ func (v *BlockView) View() {
 			})
 			v.notice(l)
 			ui.Column().Style(grow, s.Background(faint), s.Radius(10), s.Padding(6), s.Gap(4)).Children(func() {
-				logColumns([5]string{t("Time", "时间"), t("Application", "应用"), t("Protocol", "协议"), t("Destination", "目标 IP 与端口"), t("Interface", "接口")}, true)
+				logColumns([5]string{t("Time", "时间"), t("Application", "应用"), t("Protocol", "协议"), t("Destination", "目标 IP 与端口"), last}, true)
 				ui.Divider()
 				ui.Show(func() bool { return len(filtered.Get()) == 0 }, func() {
 					ui.Spacer()
@@ -138,6 +150,9 @@ func (v *BlockView) View() {
 							case st.Live:
 								return t("Waiting for Clatch to block an outbound packet.", "正在监听，尚未发现新的出站拦截。")
 							case st.Connecting:
+								if !mac {
+									return t("Subscribing to WFP events…", "正在订阅 WFP 事件…")
+								}
 								return t("Connecting to the local reader…", "正在连接本机只读服务…")
 							default:
 								return t("No records in this window.", "当前窗口没有记录。")
@@ -149,7 +164,11 @@ func (v *BlockView) View() {
 				}, func() {
 					ui.List(filtered, func(row client.BlockRow) uint64 { return row.ID }, func(row client.BlockRow, _ ui.ListRow) {
 						b := row.Block
-						logColumns([5]string{b.At.Local().Format("15:04:05"), application(l, b), b.Protocol, endpoint(b.Target), b.Interface}, false)
+						value := b.Interface
+						if !mac {
+							value = strconv.FormatUint(b.FilterID, 10)
+						}
+						logColumns([5]string{b.At.Local().Format("15:04:05"), application(l, b), b.Protocol, endpoint(b.Target), value}, false)
 					}).Select(v.selected).RowLabel(func(row client.BlockRow) string { return blockDescription(l, row.Block) }).Label(l.BlockLog()).Style(grow)
 				})
 			})
@@ -175,7 +194,9 @@ func (v *BlockView) View() {
 				ui.Text(fmt.Sprintf(t("Last %d packets in memory. Closing clears the log.", "仅在内存中保留最近 %d 条，关闭窗口后清空。"), client.BlockLimit)).Style(caption)
 			})
 		})
-		v.confirmInterface(l)
+		if mac {
+			v.confirmInterface(l)
+		}
 	})
 }
 
@@ -211,6 +232,9 @@ func (v *BlockView) details(l i18n.Locale, current func() client.Block) {
 		}).Selectable().Style(s.FontSize(14))
 		ui.Text(func() string {
 			b := current()
+			if b.FilterID != 0 {
+				return fmt.Sprintf("%s    WFP #%d    %s", application(l, b), b.FilterID, b.Rule)
+			}
 			app := t("No unique socket match", "未匹配到唯一进程")
 			if b.PID > 0 && b.Process == "" {
 				app = application(l, b)
@@ -243,14 +267,19 @@ func (v *BlockView) notice(l i18n.Locale) {
 			case st.Connecting:
 				return t("Opening the block log…", "正在打开拦截日志…")
 			case st.Problem != nil:
-				return l.BlockError(st.Problem)
+				return l.BlockError(st.Problem, v.model.state.Get().Mac)
 			case st.Live:
+				if !v.model.state.Get().Mac {
+					return t("Live · WFP drops from Clatch filters", "实时记录中 · 仅显示 Clatch 规则拦截的 WFP 事件")
+				}
 				return t("Live · Outbound packets blocked by Clatch", "实时记录中 · 仅显示 Clatch 拦截的出站数据包")
 			default:
 				return t("Logging stopped. Protection is unchanged.", "已停止记录，防护状态不变。")
 			}
 		}).Style(grow, s.FontSize(13))
-		ui.Show(func() bool { return errors.Is(v.state.Get().Problem, client.ErrLogInterface) }, func() {
+		ui.Show(func() bool {
+			return v.model.state.Get().Mac && errors.Is(v.state.Get().Problem, client.ErrLogInterface)
+		}, func() {
 			ui.Button(t("Enable interface…", "启用日志接口…")).Disabled(v.model.locked).OnClick(func() { v.prompt.Set(true) })
 		})
 		ui.Show(func() bool { return v.state.Get().Dropped > 0 }, func() {

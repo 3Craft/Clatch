@@ -88,18 +88,26 @@ type Mac interface {
 	UpdateGeoIP(ctx context.Context, selection GeoIPSelection, onApply func()) (GeoIPResult, error)
 }
 
+// WindowsDraft keeps editable rows apart from the immutable managed snapshot.
+// Text may be invalid during bulk edits. Only a validated plan may be saved.
+type WindowsDraft struct {
+	Text    string
+	GeoIPCN []string
+}
+
 // Windows keeps the local settings draft separate from the persistent filters.
 // TimedPause must run until the session is closed, including retries.
 type Windows interface {
 	Settings
-	LoadEntries() (text, source string, err error)
-	PreviewEntries(text string) (winguard.Report, error)
-	SaveEntries(text string) error
+	LoadEntries() (draft WindowsDraft, source string, err error)
+	DownloadGeoIPCN(context.Context, []string) ([]string, error)
+	PreviewEntries(WindowsDraft) (winguard.Report, error)
+	SaveEntries(WindowsDraft) error
 	ConfigPath() (string, error)
-	ApplyEntries(context.Context, string) (winguard.Report, error)
-	VerifyEntries(context.Context, string) (winguard.Report, error)
+	ApplyEntries(context.Context, WindowsDraft) (winguard.Report, error)
+	VerifyEntries(context.Context, WindowsDraft) (winguard.Report, error)
 	RemoveGuard(context.Context) (winguard.Report, error)
 	IsElevated() bool
 	RestartElevated() error
-	TimedPause(context.Context, string, time.Duration, func(time.Time), func(error)) error
+	TimedPause(context.Context, WindowsDraft, time.Duration, func(time.Time), func(error)) error
 }

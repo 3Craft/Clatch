@@ -49,7 +49,7 @@ eBPF packet classifier. The optional macOS and Windows apps share a MyGo interfa
   validator/renderer for Linux and OpenWrt configs (`config check`, `nft render`,
   `explain`, `schema`, `doctor`). Linux-only TCX/nftables commands display a clear
   platform hint.
-- **Windows x64 or ARM64** needs a local HTTP or SOCKS proxy and administrator access to change WFP filters. You can preview a policy without elevation.
+- **Windows x64 or ARM64** needs a local HTTP or SOCKS proxy and administrator access to change WFP filters. You can edit the whitelist without elevation.
 - **IPv4-only egress**: public IPv6 egress is intentionally disabled.
 
 Run `clatch doctor` on Linux, OpenWrt or macOS to check prerequisites. For Windows, see [preview and verify](#windows-cli).
@@ -438,22 +438,31 @@ Use this mode when applications connect to an HTTP or SOCKS proxy on the same PC
 
 Choose `clatch-desktop-windows-amd64.exe` for Intel/AMD or `clatch-desktop-windows-arm64.exe` for Windows on Arm. Compare the file's `Get-FileHash -Algorithm SHA256` result with the same [release](https://github.com/3Craft/Clatch/releases)'s `SHA256SUMS` before opening it. The desktop app runs independently of the CLI. You can also [build it from source](#build).
 
-![Windows sample whitelist and rule details](./assets/desktop/windows-en.png)
+| Protection panel | Direct whitelist |
+| :---: | :---: |
+| [<img src="./assets/desktop/windows-en.png" width="280" alt="Windows protection status and pause controls">](./assets/desktop/windows-en.png) | [<img src="./assets/desktop/windows-list-en.png" width="360" alt="Windows whitelist search, add and remove controls">](./assets/desktop/windows-list-en.png) |
 
 > [!WARNING]
 > Apply from the local PC. Windows has no trial rollback timer. A missing exception can cut off remote access immediately. An empty list permits loopback only.
 
 1. Confirm that your browser can use the local HTTP or SOCKS proxy. In a TUN-only setup, Clatch may block the destination or Fake-IP before the proxy sees it.
-2. Enter the **remote proxy server's IPv4 address**, then any direct DNS, DHCP or LAN services you need, one IPv4 address or aligned CIDR per line. The app reads `%LOCALAPPDATA%\Clatch\windows.json`. It imports an adjacent `windows.json` only when the saved file is absent. A broken saved file is reported.
-3. Use **Find**, **Add** or **Delete…** to edit the draft. Deletion requires an exact entry and confirmation. Choose **Preview rules** to inspect the resulting policy offline. Edits invalidate the previous verification.
-4. Choose **Enable protection…** and review the exceptions. If Windows asks for elevation, the app saves the draft before reopening. Check the list again in the administrator window, choose **Enable protection…** and confirm. The new window receives no automatic request to change protection.
-5. Choose **Refresh** to compare the installed rules with your list. If necessary, use **Administrator…**. **Unverified** means the app could not establish the current state. A draft can be saved even if applying the filters fails. Resolve any error, verify again and test a proxied connection.
+2. Choose **Manage whitelist…** or press Ctrl+F. Add the **remote proxy server's IPv4 address**, then any direct DNS, DHCP or LAN services you need. The app reads `%LOCALAPPDATA%\Clatch\windows.json`. It imports an adjacent `windows.json` only when the saved file is absent. A broken saved file is reported.
+3. Search for an address or network, select a row and choose **Remove selected…** to remove all exact matches after confirmation. Press Ctrl+E for bulk editing, with one IPv4 address or aligned CIDR per line. Closing the editor keeps your edits for this session.
+4. To allow direct connections to mainland Chinese IPv4 networks, choose **Update…** next to **GeoIP CN**. The initial state is **Not imported**. After confirmation, Clatch downloads the data from V2Fly and verifies its SHA-256 checksum. Updating replaces only the CN group. **Remove…** removes just that group. Both keep your custom entries. If protection is active, make sure Clatch can reach GitHub through your local proxy. You can set `HTTPS_PROXY` before launching Clatch.
+5. Choose **Apply changes…** to review the allowed networks and confirm. If Windows asks for elevation, the app saves the list before reopening. Check it again in the administrator window, choose **Enable protection…** and confirm. Elevation alone does not apply any rules.
+6. Check the protection panel for verification results. Choose **Retry** if verification fails, or **Administrator…** if access is denied. **Refresh** in the whitelist window reloads the saved list and verifies protection. It is disabled while you have unsaved edits. The panel counts loopback and skips entries already covered by other networks. The list may be saved even if applying the filters fails. Resolve any error, verify again and test a proxied connection.
 
-When the tray icon is available, closing or minimizing hides the window. Click the icon near the clock to reopen it or right-click for **Manage whitelist**, **Pause protection** and **Quit Clatch**. If the whitelist has unsaved edits or a pause is in progress, Clatch asks for confirmation before quitting. The app remembers your language and pause duration (15 minutes by default).
+When the tray icon is available, closing or minimizing the protection panel hides it. Click the icon near the clock to reopen the panel or right-click for **Manage whitelist**, **Block log**, **Pause protection** and **Quit Clatch**. If the whitelist has unsaved edits or a pause is in progress, Clatch asks for confirmation before quitting. The app remembers your language and pause duration (15 minutes by default).
 
 Pause is available for a verified policy with no unsaved edits. Confirming a pause temporarily permits direct connections, subject to other firewall rules. Hiding the window keeps the timer running. **Resume now**, expiry or exiting the process ends the temporary WFP session. If recovery is retrying, check the final status before relying on protection.
 
 Installed filters persist when the client exits and across Windows restarts. If a change breaks connectivity, **Remove protection…** removes Clatch's filters after confirmation and allows direct connections subject to other firewall rules. This also works with a damaged configuration. The [Windows CLI](#windows-cli) offers the same recovery action.
+
+#### Inspect Windows blocks
+
+Choose **Block log…** on the panel before reproducing the problem. If access is denied, use **Administrator…** on the panel and reopen the log. Only WFP drops attributed to Clatch filters during this session appear. Use Ctrl+F to search by application, address, port or filter ID. Select a row to inspect the event. An application or port may be missing from a Windows event.
+
+The window keeps the latest 500 events in memory. **Stop logging** keeps the list. **Clear** or closing the window discards it. If the rules have changed, verify protection and choose **Retry**. Clatch leaves system event collection settings unchanged. Windows uses persistent WFP rules. The watch service controls are specific to the Mac app.
 
 <a id="windows-cli"></a>
 
@@ -478,6 +487,8 @@ Copy the [example configuration](../deploy/windows/windows.example.json) to `win
 <a id="desktop-rollback"></a>
 
 ## Upgrade or roll back the desktop app
+
+The Windows app stores imported CN networks in an optional `geoip_cn` array alongside `direct_cidrs`. Older versions reject that field. Before downgrading, remove the group and apply the change, or restore a compatible backup and verify the installed rules.
 
 Keep one writer at a time. Finish or cancel pending operations, resume any paused policy and quit the running client before opening another version. Avoid concurrent CLI writes. Back up the current configuration and policy. On Windows include `%LOCALAPPDATA%\Clatch\windows.json` if present. Keep the Mac CLI and installed protection in place.
 

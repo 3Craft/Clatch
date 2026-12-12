@@ -104,3 +104,32 @@ func TestBlockLogInterfaceConfirmation(t *testing.T) {
 		t.Fatal(tt.Texts())
 	}
 }
+
+func TestWindowsBlockLog(t *testing.T) {
+	m, _ := setup(t, "windows", "zh", 3)
+	v := NewBlockView(m)
+	tt := ui.NewTester(v.View, 620, 492)
+	for err, want := range map[error]string{
+		client.ErrLogInactive:      "未安装 Clatch 规则",
+		client.ErrLogDisabled:      "Windows 未开启",
+		client.ErrVerifyPermission: "管理员模式",
+		client.ErrLogChanged:       "WFP 规则已变更",
+		client.ErrLogCapture:       "无法读取 WFP",
+	} {
+		v.state.Set(&client.BlockState{Problem: err})
+		if !tt.HasText(want) || tt.HasText("pflog0") || tt.HasText("只读服务") {
+			t.Fatal(tt.Texts())
+		}
+	}
+	b := client.Block{At: time.Now(), FilterID: 1 << 36, Target: netip.MustParseAddrPort("203.0.113.12:443"), Rule: "deny_destination", Process: "browser.exe", Protocol: "TCP"}
+	v.state.Set(&client.BlockState{Live: true, Rows: []client.BlockRow{{ID: 1, Block: b}}})
+	if !tt.HasText("WFP #68719476736") || !tt.HasText("筛选器 ID") || tt.HasText("0 B") || tt.HasText("invalid") ||
+		tt.HasText("连接匹配") || !tt.HasText("browser.exe") {
+		t.Fatal(tt.Texts())
+	}
+	click(t, tt, "搜索拦截日志")
+	tt.Type("68719476736")
+	if !tt.HasText("1 / 1") {
+		t.Fatal(tt.Texts())
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -373,5 +374,56 @@ func TestSymmetricChurnPercentAndDiffPrefixFormatting(t *testing.T) {
 	want := Strings([]netip.Prefix{mapped})
 	if len(added) != 1 || len(removed) != 0 || added[0] != want[0] {
 		t.Fatalf("diffPrefixes formatting drifted from Strings(): got added=%v want=%v", added, want)
+	}
+}
+
+type cnTransport func(*http.Request) (*http.Response, error)
+
+func (f cnTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestDownloadGeoIPCN(t *testing.T) {
+	base := makeSyntheticCNPrefixes(0, 1100)
+	for _, tc := range []struct {
+		name     string
+		cn       []netip.Prefix
+		previous []string
+		wantErr  string
+	}{
+		{"first import", base, nil, ""},
+		{"replace stale", base, Strings(makeSyntheticCNPrefixes(1, 1100)), ""},
+		{"corruption", base, nil, "SHA-256 mismatch"},
+		{"truncated", base[:500], nil, "minimum"},
+		{"too broad", append(slices.Clone(base), netip.MustParsePrefix("4.0.0.0/6")), nil, "broad"},
+		{"churn", base, Strings(makeSyntheticCNPrefixes(1200, 1100)), "churn"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dat := buildTestGeoIPDat(map[string][]netip.Prefix{
+				"CN": append(slices.Clone(tc.cn), netip.MustParsePrefix("2001:db8::/32")),
+				"US": {netip.MustParsePrefix("192.0.2.0/24")},
+			})
+			h := &http.Client{Transport: cnTransport(func(r *http.Request) (*http.Response, error) {
+				const url = "https://github.com/v2fly/geoip/releases/latest/download/geoip.dat"
+				body := string(dat)
+				switch r.URL.String() {
+				case url + ".sha256sum":
+					body = fmt.Sprintf("%x  geoip.dat", sha256.Sum256(dat))
+				case url:
+					if tc.name == "corruption" {
+						body += "x"
+					}
+				default:
+					t.Fatalf("unexpected URL %v", r.URL)
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})}
+			got, err := DownloadGeoIPCN(t.Context(), tc.previous, h)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) || got != nil {
+					t.Fatalf("expected %q, got %d entries and %v", tc.wantErr, len(got), err)
+				}
+			} else if err != nil || !slices.Equal(got, Strings(base)) {
+				t.Fatalf("CN import: %d entries, %v", len(got), err)
+			}
+		})
 	}
 }
