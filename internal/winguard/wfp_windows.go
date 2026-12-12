@@ -117,8 +117,14 @@ func keyAt(i uint32) guid { key := filterNamespace; key.Data1 = i; return key }
 //go:uintptrescapes
 func call(p *windows.LazyProc, args ...uintptr) error {
 	status, _, _ := p.Call(args...)
-	if status != 0 {
-		return fmt.Errorf("%s: %w", p.Name, syscall.Errno(status))
+	return wfpError(p.Name, status)
+}
+
+// Fwpm* returns DWORD. Windows on ARM64 can sign-extend HRESULT-style
+// failure codes in the upper half of the return register.
+func wfpError(name string, result uintptr) error {
+	if status := uint32(result); status != 0 {
+		return fmt.Errorf("%s: %w", name, syscall.Errno(status))
 	}
 	return nil
 }
