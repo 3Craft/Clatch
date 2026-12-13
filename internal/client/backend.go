@@ -91,8 +91,9 @@ type Mac interface {
 // WindowsDraft keeps editable rows apart from the immutable managed snapshot.
 // Text may be invalid during bulk edits. Only a validated plan may be saved.
 type WindowsDraft struct {
-	Text    string
-	GeoIPCN []string
+	Text              string
+	GeoIPCN           []string
+	ExcludedInterface *winguard.InterfaceIdentity
 }
 
 // Windows keeps the local settings draft separate from the persistent filters.

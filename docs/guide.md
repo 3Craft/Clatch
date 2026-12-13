@@ -430,7 +430,18 @@ Clatch never reads passwords or fingerprints or changes system authentication se
 
 ## Protect a Windows host
 
-Use this mode when applications connect to an HTTP or SOCKS proxy on the same PC. Windows Filtering Platform (WFP) filters outbound IP packets across all interfaces. IPv4 loopback (`127.0.0.0/8`), IPv6 loopback (`::1`), and the IPv4 destinations you list are exempt from Clatch's blocks. Other firewall policies still apply. Proxy TUN or VPN interfaces have no automatic exemption.
+Use this mode when applications connect to an HTTP or SOCKS proxy on the same PC. Windows Filtering Platform (WFP) filters outbound IP packets across all interfaces. IPv4 loopback (`127.0.0.0/8`), IPv6 loopback (`::1`), and the IPv4 destinations you list are exempt from Clatch's blocks. Other firewall policies still apply.
+
+When the proxy uses a TUN or VPN adapter, add an optional `excluded_interface` object to `windows.json` so destination blocks apply to other adapters while traffic leaving that adapter is handled by the proxy:
+
+```json
+{
+  "direct_cidrs": ["203.0.113.10/32"],
+  "excluded_interface": {"index": 37, "luid": 123456789}
+}
+```
+
+Both values identify the same current Windows adapter. Obtain the interface index and LUID from your TUN/VPN tool or an adapter inspection command, and record them together. Clatch checks both values before `apply` and `verify`. If the adapter is removed, recreated, or either value changes, the operation stops and leaves the existing policy untouched. Leaving out `excluded_interface` preserves the legacy all-interface behavior. Fake-IP ranges are not added to the global direct whitelist.
 
 <a id="windows-desktop"></a>
 
@@ -470,7 +481,7 @@ The window keeps the latest 500 events in memory. **Stop logging** keeps the lis
 
 Choose `clatch-windows-amd64.exe` (x64) or `clatch-windows-arm64.exe` from a release containing Windows assets. Compare `Get-FileHash -Algorithm SHA256` for your download with the matching entry in `SHA256SUMS`, then rename it to `clatch.exe`. To build from this checkout before a release, run `go build -o clatch.exe ./cmd/clatch` with Go 1.26 or later.
 
-Copy the [example configuration](../deploy/windows/windows.example.json) to `windows.json`. Replace the documentation address with the IPv4 address of your proxy server using a `/32` prefix. Add any other direct destinations you rely on, including DNS, DHCP and local network services. You can inspect the format with `clatch.exe schema windows`.
+Copy the [example configuration](../deploy/windows/windows.example.json) to `windows.json`. Replace the documentation address with the IPv4 address of your proxy server using a `/32` prefix. Add any other direct destinations you rely on, including DNS, DHCP and local network services. For a TUN or VPN proxy, add the optional `excluded_interface` object with the adapter's current `index` and `luid` as shown above. You can inspect the format with `clatch.exe schema windows`.
 
 > [!WARNING]
 > Apply the guard from a local console. An incomplete whitelist can interrupt remote access immediately. Windows has no trial timer. Keep an elevated console and the executable available for removal.

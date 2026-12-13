@@ -20,7 +20,7 @@ func TestWindowsPlanContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	if text.Text != "192.0.2.8/32\r\n198.51.100.0/24\r\n198.51.100.9/32" {
-		t.Fatalf("loaded draft must retain redundant rows: %q", text)
+		t.Fatalf("loaded draft must retain redundant rows: %+v", text)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "plan.json"))
 	if err != nil {
@@ -62,7 +62,7 @@ func TestDesktopConfigImportAndPersistence(t *testing.T) {
 		t.Helper()
 		got, path, err := h.LoadEntries()
 		if err != nil || got.Text != wantText || len(got.GeoIPCN) != 0 || path != wantPath {
-			t.Fatalf("load: text=%q path=%q err=%v", got, path, err)
+			t.Fatalf("load: text=%+v path=%q err=%v", got, path, err)
 		}
 	}
 	if label, err := h.ConfigPath(); err != nil || label != settingsLabel {
@@ -152,5 +152,27 @@ func TestManagedGroupRoundTrip(t *testing.T) {
 	b, err := os.ReadFile(saved)
 	if err != nil || strings.Contains(string(b), "geoip_cn") {
 		t.Fatal(string(b), err)
+	}
+}
+
+func TestExcludedInterfaceRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	saved := filepath.Join(dir, "windows.json")
+	h := &Host{
+		configPath: func() (string, error) { return saved, nil },
+		executable: func() (string, error) { return filepath.Join(dir, "test.exe"), nil },
+	}
+	want := &winguard.InterfaceIdentity{Index: 37, LUID: 123456789}
+	draft := client.WindowsDraft{Text: "192.0.2.42", ExcludedInterface: want}
+	if err := h.SaveEntries(draft); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := h.LoadEntries()
+	if err != nil || got.ExcludedInterface == nil || *got.ExcludedInterface != *want {
+		t.Fatalf("excluded interface round trip: %+v, %v", got, err)
+	}
+	cfg := draftConfig(got)
+	if cfg.ExcludedInterface == nil || *cfg.ExcludedInterface != *want {
+		t.Fatalf("draft config lost excluded interface: %+v", cfg)
 	}
 }

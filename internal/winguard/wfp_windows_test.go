@@ -76,7 +76,7 @@ func TestFilterInspection(t *testing.T) {
 		if i > 0 {
 			region = &expected[i-1]
 		}
-		err := withFilter(i, region, func(f *filter) error {
+		err := withFilter(i, region, nil, func(f *filter) error {
 			if !matches(f, expected) {
 				t.Fatal("fresh filter differs from plan")
 			}
@@ -103,6 +103,30 @@ func TestFilterInspection(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestInterfaceScopedFilterInspection(t *testing.T) {
+	identity := &InterfaceIdentity{Index: 37, LUID: 123456789}
+	want := []interval{{4, 17}}
+	if err := withFilter(1, &want[0], identity, func(f *filter) error {
+		if !matches(f, want, identity) {
+			t.Fatal("fresh interface-scoped filter differs from plan")
+		}
+		if matches(f, want, &InterfaceIdentity{Index: 38, LUID: identity.LUID}) {
+			t.Fatal("accepted changed interface index")
+		}
+		if matches(f, want, &InterfaceIdentity{Index: identity.Index, LUID: identity.LUID + 1}) {
+			t.Fatal("accepted changed interface LUID")
+		}
+		copy := *f
+		copy.count = 1
+		if matches(&copy, want, identity) {
+			t.Fatal("accepted missing interface conditions")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"syscall"
 	"unsafe"
 
@@ -36,12 +37,17 @@ type value struct {
 type addressRange struct{ low, high value }
 type ipv4AddressMask struct{ address, mask uint32 }
 
-// Every condition Clatch uses takes the pointer arm of FWP_CONDITION_VALUE0.
-// Keeping it typed as a pointer lets the GC track the backing range or address.
 type conditionValue struct {
 	kind uint32
-	ptr  unsafe.Pointer
+	_    uint32
+	bits uintptr
 }
+
+const (
+	interfaceIndexType = 3 // FWP_UINT32
+	interfaceLUIDType  = 4 // FWP_UINT64
+)
+
 type condition struct {
 	field guid
 	match uint32
@@ -95,6 +101,8 @@ var (
 	layer4         = guid{Data1: 0x1e5c9fae, Data2: 0x8a84, Data3: 0x4135, Data4: [8]byte{0xa3, 0x31, 0x95, 0x0b, 0x54, 0x22, 0x9e, 0xcd}}
 	layer6         = guid{Data1: 0xa3b3ab6b, Data2: 0x3564, Data3: 0x488c, Data4: [8]byte{0x91, 0x17, 0xf3, 0x4e, 0x82, 0x14, 0x27, 0x63}}
 	remoteAddress  = guid{Data1: 0xb235ae9a, Data2: 0x1d64, Data3: 0x49b8, Data4: [8]byte{0xa4, 0x4c, 0x5f, 0xf3, 0xd9, 0x09, 0x50, 0x45}}
+	interfaceIndex = guid{Data1: 0x667fd755, Data2: 0xd695, Data3: 0x434a, Data4: [8]byte{0x8a, 0xf5, 0xd3, 0x83, 0x5a, 0x12, 0x59, 0xbc}}
+	localInterface = guid{Data1: 0x4cd62a49, Data2: 0x59c3, Data3: 0x4969, Data4: [8]byte{0xb7, 0xf3, 0xbd, 0xa5, 0xd3, 0x28, 0x90, 0xa4}}
 	dll            = windows.NewLazySystemDLL("fwpuclnt.dll")
 	engineOpen     = dll.NewProc("FwpmEngineOpen0")
 	engineClose    = dll.NewProc("FwpmEngineClose0")
@@ -195,39 +203,77 @@ func validateSublayer(found *sublayer) error {
 
 // Each IPv4 filter blocks one closed interval. WFP's address integers use host
 // order. The separate IPv6 filter matches every destination except ::1.
-func withFilter(index uint32, region *interval, fn func(*filter) error) error {
+// withFilter creates a block filter. When identity is supplied, the remote
+// address condition is combined with two negative interface conditions so the
+// selected TUN adapter is left available for Fake-IP traffic.
+func withFilter(index uint32, region *interval, identity *InterfaceIdentity, fn func(*filter) error) error {
 	name, _ := windows.UTF16PtrFromString(filterName)
-	f := filter{key: keyAt(index), display: displayData{name: name}, flags: persistent, sublayer: guardKey, count: 1, action: action{kind: block}}
-	c := condition{field: remoteAddress}
-	f.conditions = &c
+	conditions := make([]condition, 1, 3)
+	conditions[0] = condition{field: remoteAddress}
+	if identity != nil {
+		conditions = append(conditions,
+			condition{field: interfaceIndex, match: matchNotEqual, value: conditionValue{kind: interfaceIndexType, bits: uintptr(identity.Index)}},
+			condition{field: localInterface, match: matchNotEqual, value: conditionValue{kind: interfaceLUIDType, bits: uintptr(identity.LUID)}},
+		)
+	}
+	f := filter{key: keyAt(index), display: displayData{name: name}, flags: persistent, sublayer: guardKey, count: uint32(len(conditions)), action: action{kind: block}, conditions: &conditions[0]}
+	var keep any
 	if region == nil {
 		f.layer = layer6
 		loopback := [16]byte{15: 1}
-		c.match = matchNotEqual
-		c.value = conditionValue{kind: bytes16Type, ptr: unsafe.Pointer(&loopback)}
-		return fn(&f)
+		conditions[0].match = matchNotEqual
+		conditions[0].value = conditionValue{kind: bytes16Type, bits: uintptr(unsafe.Pointer(&loopback))}
+		keep = &loopback
+	} else {
+		f.layer = layer4
+		// WFP ranges require a lower and an upper endpoint. Represent a
+		// one-address gap between allowed prefixes as an exact /32 match.
+		if region.first == region.last {
+			mask := ipv4AddressMask{region.first, 0xffffffff}
+			conditions[0].match = matchEqual
+			conditions[0].value = conditionValue{kind: v4MaskType, bits: uintptr(unsafe.Pointer(&mask))}
+			keep = &mask
+		} else {
+			conditions[0].match = matchRange
+			ipRange := addressRange{value{uint32Type, uintptr(region.first)}, value{uint32Type, uintptr(region.last)}}
+			conditions[0].value = conditionValue{kind: rangeType, bits: uintptr(unsafe.Pointer(&ipRange))}
+			keep = &ipRange
+		}
 	}
-	f.layer = layer4
-	// WFP ranges require a lower and an upper endpoint. Represent a
-	// one-address gap between allowed prefixes as an exact /32 match.
-	if region.first == region.last {
-		c.match = matchEqual
-		c.value = conditionValue{kind: v4MaskType, ptr: unsafe.Pointer(&ipv4AddressMask{region.first, 0xffffffff})}
-		return fn(&f)
-	}
-	c.match = matchRange
-	ipRange := addressRange{value{uint32Type, uintptr(region.first)}, value{uint32Type, uintptr(region.last)}}
-	c.value = conditionValue{kind: rangeType, ptr: unsafe.Pointer(&ipRange)}
-	return fn(&f)
+	err := fn(&f)
+	runtime.KeepAlive(conditions)
+	runtime.KeepAlive(keep)
+	runtime.KeepAlive(identity)
+	return err
 }
 
-func matches(f *filter, expected []interval) bool {
+func matches(f *filter, expected []interval, identities ...*InterfaceIdentity) bool {
+	var identity *InterfaceIdentity
+	if len(identities) > 0 {
+		identity = identities[0]
+	}
 	i := f.key.Data1
-	if f.key != keyAt(i) || f.sublayer != guardKey || f.action.kind != block || f.flags&(persistent|disabled) != persistent || f.count != 1 || f.conditions == nil || f.conditions.field != remoteAddress {
+	wantCount := uint32(1)
+	if identity != nil {
+		wantCount = 3
+	}
+	if f.key != keyAt(i) || f.sublayer != guardKey || f.action.kind != block || f.flags&(persistent|disabled) != persistent || f.count != wantCount || f.conditions == nil {
 		return false
 	}
-	c := f.conditions
-	ptr := c.value.ptr
+	conditions := unsafe.Slice(f.conditions, int(f.count))
+	c := &conditions[0]
+	if c.field != remoteAddress {
+		return false
+	}
+	if identity != nil {
+		if conditions[1].field != interfaceIndex || conditions[1].match != matchNotEqual || conditions[1].value.kind != interfaceIndexType || conditions[1].value.bits == 0 || uint32(conditions[1].value.bits) != identity.Index {
+			return false
+		}
+		if conditions[2].field != localInterface || conditions[2].match != matchNotEqual || conditions[2].value.kind != interfaceLUIDType || conditions[2].value.bits == 0 || uint64(conditions[2].value.bits) != identity.LUID {
+			return false
+		}
+	}
+	ptr := unsafe.Pointer(c.value.bits)
 	if ptr == nil {
 		return false
 	}
@@ -305,11 +351,16 @@ func Apply(ctx context.Context, cfg Config) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
+	if cfg.ExcludedInterface != nil {
+		if err := CurrentInterface(*cfg.ExcludedInterface); err != nil {
+			return Report{}, err
+		}
+	}
 	err = transaction(ctx, false, func(engine uintptr) error {
-		if err := stageFilters(ctx, engine, blocked); err != nil {
+		if err := stageFilters(ctx, engine, blocked, cfg.ExcludedInterface); err != nil {
 			return err
 		}
-		return verifyFilters(ctx, engine, blocked)
+		return verifyFilters(ctx, engine, blocked, cfg.ExcludedInterface)
 	})
 	report.Action = "apply"
 	report.Active = err == nil
@@ -321,7 +372,12 @@ func Verify(ctx context.Context, cfg Config) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	err = transaction(ctx, true, func(engine uintptr) error { return verifyFilters(ctx, engine, blocked) })
+	if cfg.ExcludedInterface != nil {
+		if err := CurrentInterface(*cfg.ExcludedInterface); err != nil {
+			return Report{}, err
+		}
+	}
+	err = transaction(ctx, true, func(engine uintptr) error { return verifyFilters(ctx, engine, blocked, cfg.ExcludedInterface) })
 	report.Action = "verify"
 	report.Active = err == nil
 	return report, err
@@ -341,7 +397,11 @@ func Remove(ctx context.Context) (Report, error) {
 	return Report{Action: "remove"}, err
 }
 
-func stageFilters(ctx context.Context, engine uintptr, blocked []interval) error {
+func stageFilters(ctx context.Context, engine uintptr, blocked []interval, identities ...*InterfaceIdentity) error {
+	var identity *InterfaceIdentity
+	if len(identities) > 0 {
+		identity = identities[0]
+	}
 	found, err := existingSublayer(engine)
 	if err != nil {
 		return err
@@ -358,21 +418,25 @@ func stageFilters(ctx context.Context, engine uintptr, blocked []interval) error
 		}
 	}
 	add := func(f *filter) error { return call(addFilter, engine, uintptr(unsafe.Pointer(f)), 0, 0) }
-	if err := withFilter(0, nil, add); err != nil {
+	if err := withFilter(0, nil, identity, add); err != nil {
 		return err
 	}
 	for i := range blocked {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := withFilter(uint32(i+1), &blocked[i], add); err != nil {
+		if err := withFilter(uint32(i+1), &blocked[i], identity, add); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func verifyFilters(ctx context.Context, engine uintptr, blocked []interval) error {
+func verifyFilters(ctx context.Context, engine uintptr, blocked []interval, identities ...*InterfaceIdentity) error {
+	var identity *InterfaceIdentity
+	if len(identities) > 0 {
+		identity = identities[0]
+	}
 	found, err := existingSublayer(engine)
 	if err != nil {
 		return err
@@ -382,7 +446,7 @@ func verifyFilters(ctx context.Context, engine uintptr, blocked []interval) erro
 	}
 	count := 0
 	err = visitFilters(ctx, engine, func(f *filter) error {
-		if !matches(f, blocked) {
+		if !matches(f, blocked, identity) {
 			return fmt.Errorf("unexpected or modified Clatch WFP filter %s", f.key.String())
 		}
 		count++

@@ -25,7 +25,7 @@ func TestEventLayout(t *testing.T) {
 
 func TestDropSubscriptionFiltersAndProjection(t *testing.T) {
 	s := &dropStream{filters: make(map[uint64]guid), pending: make(chan Drop, 1)}
-	if err := withFilter(1, &interval{5, 16}, func(f *filter) error {
+	if err := withFilter(1, &interval{5, 16}, nil, func(f *filter) error {
 		f.id = 1<<38 + 1
 		for _, change := range []func(*filter){
 			func(f *filter) { f.sublayer = guid{} },

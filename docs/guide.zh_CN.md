@@ -360,7 +360,18 @@ Clatch 不读取密码或指纹，也不会修改系统认证配置。授权被�
 
 ## 保护 Windows 主机
 
-如果应用通过本机的 HTTP 或 SOCKS 代理联网，可以用 Windows 筛选平台（WFP）检查这台电脑所有接口的出站 IP 流量。Clatch 放行 IPv4 回环网段 `127.0.0.0/8`、IPv6 回环地址 `::1` 和你列出的 IPv4 地址，其余目的地址一律阻断。系统原有的防火墙规则仍然生效。TUN 或 VPN 接口也会受到这些规则约束。
+如果应用通过本机的 HTTP 或 SOCKS 代理联网，可以用 Windows 筛选平台（WFP）检查这台电脑所有接口的出站 IP 流量。Clatch 放行 IPv4 回环网段 `127.0.0.0/8`、IPv6 回环地址 `::1` 和你列出的 IPv4 地址，其余目的地址一律阻断。系统原有的防火墙规则仍然生效。
+
+如果代理使用 TUN 或 VPN 网卡，可以在 `windows.json` 增加可选的 `excluded_interface`，让目的地址规则继续约束其他网卡，同时把该网卡上的流量交给代理处理：
+
+```json
+{
+  "direct_cidrs": ["203.0.113.10/32"],
+  "excluded_interface": {"index": 37, "luid": 123456789}
+}
+```
+
+两个数值必须同时对应当前的 Windows 网卡。可以从 TUN/VPN 工具或网卡查询命令获取接口索引和 LUID，并一起记录。Clatch 会在 `apply` 和 `verify` 前核对这两个值。如果网卡被删除、重新创建或任一数值发生变化，命令会报错，也不会修改已经安装的规则。省略 `excluded_interface` 会保留旧版的全网卡行为。Fake-IP 网段不会被加入全局直连白名单。
 
 <a id="windows-desktop"></a>
 
@@ -400,7 +411,7 @@ Intel 或 AMD 电脑选择 `clatch-desktop-windows-amd64.exe`，Windows on Arm �
 
 在包含 Windows 程序的发行版中，x64 电脑选择 `clatch-windows-amd64.exe`，ARM64 电脑选择 `clatch-windows-arm64.exe`。用 `Get-FileHash -Algorithm SHA256` 计算下载文件的校验值，与 `SHA256SUMS` 中的对应条目比对，再把程序重命名为 `clatch.exe`。发行前可在本仓库用 Go 1.26 或更高版本运行 `go build -o clatch.exe ./cmd/clatch`。
 
-把[示例配置](../deploy/windows/windows.example.json)复制为 `windows.json`，将示例 IP 换成实际代理服务器的 IPv4 地址，并保留表示单个地址的 `/32`。DNS、DHCP 和局域网服务如果需要直连，也要添加相应地址。运行 `clatch.exe schema windows` 可以查看配置格式。
+把[示例配置](../deploy/windows/windows.example.json)复制为 `windows.json`，将示例 IP 换成实际代理服务器的 IPv4 地址，并保留表示单个地址的 `/32`。DNS、DHCP 和局域网服务如果需要直连，也要添加相应地址。如果代理使用 TUN 或 VPN 网卡，按上面的格式增加可选的 `excluded_interface`，填写当前网卡的 `index` 和 `luid`。运行 `clatch.exe schema windows` 可以查看配置格式。
 
 > [!WARNING]
 > 请在本机控制台应用规则。白名单如果漏了远程管理地址，远程连接可能立即中断。Windows 版没有试用回滚计时器，请保留管理员终端和可执行文件，以便移除规则。
