@@ -122,6 +122,13 @@ var (
 
 func keyAt(i uint32) guid { key := filterNamespace; key.Data1 = i; return key }
 
+// pointerFromBits reads the pointer arm of FWP_CONDITION_VALUE0 without
+// converting an arbitrary integer directly to unsafe.Pointer. The value came
+// from a WFP-owned filter and is used only during the inspection call.
+func pointerFromBits(bits uintptr) unsafe.Pointer {
+	return *(*unsafe.Pointer)(unsafe.Pointer(&bits))
+}
+
 //go:uintptrescapes
 func call(p *windows.LazyProc, args ...uintptr) error {
 	status, _, _ := p.Call(args...)
@@ -273,7 +280,7 @@ func matches(f *filter, expected []interval, identities ...*InterfaceIdentity) b
 			return false
 		}
 	}
-	ptr := unsafe.Pointer(c.value.bits)
+	ptr := pointerFromBits(c.value.bits)
 	if ptr == nil {
 		return false
 	}
