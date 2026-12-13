@@ -27,7 +27,7 @@ func loadFrom(saved, adjacent string) (client.WindowsDraft, string, error) {
 		if _, err := winguard.Plan(cfg); err != nil {
 			return client.WindowsDraft{}, path, err
 		}
-		return client.WindowsDraft{Text: strings.Join(cfg.DirectCIDRs, "\r\n"), GeoIPCN: cfg.GeoIPCN}, path, nil
+		return client.WindowsDraft{Text: strings.Join(cfg.DirectCIDRs, "\r\n"), GeoIPCN: cfg.GeoIPCN, ExcludedInterface: cfg.ExcludedInterface}, path, nil
 	}
 	return client.WindowsDraft{}, saved, nil
 }
@@ -54,6 +54,7 @@ func ParseEntries(text string) winguard.Config {
 func draftConfig(d client.WindowsDraft) winguard.Config {
 	cfg := ParseEntries(d.Text)
 	cfg.GeoIPCN = d.GeoIPCN
+	cfg.ExcludedInterface = d.ExcludedInterface
 	return cfg
 }
 

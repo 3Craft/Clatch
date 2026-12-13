@@ -31,5 +31,8 @@ func ReadConfig(path string) (Config, error) {
 	if cfg.DirectCIDRs == nil {
 		return cfg, errors.New("Windows guard config requires a direct_cidrs array")
 	}
+	if err := validateInterfaceIdentity(cfg.ExcludedInterface); err != nil {
+		return cfg, err
+	}
 	return cfg, nil
 }

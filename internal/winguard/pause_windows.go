@@ -31,6 +31,11 @@ func TimedPause(ctx context.Context, cfg Config, duration time.Duration, started
 	if err != nil {
 		return err
 	}
+	if cfg.ExcludedInterface != nil {
+		if err := CurrentInterface(*cfg.ExcludedInterface); err != nil {
+			return err
+		}
+	}
 	session := dynamicSession{flags: 1, timeout: 5000}
 	var engine uintptr
 	if err := call(engineOpen, 0, 10, 0, uintptr(unsafe.Pointer(&session)), uintptr(unsafe.Pointer(&engine))); err != nil {
@@ -44,7 +49,7 @@ func TimedPause(ctx context.Context, cfg Config, duration time.Duration, started
 	if err := call(begin, engine, 0); err != nil {
 		return err
 	}
-	if err := verifyFilters(ctx, engine, blocks); err != nil {
+	if err := verifyFilters(ctx, engine, blocks, cfg.ExcludedInterface); err != nil {
 		return err
 	}
 	if err := stagePauseFilters(engine); err != nil {

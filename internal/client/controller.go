@@ -55,6 +55,7 @@ type State struct {
 	// Windows keeps a draft independent of the last saved and verified versions.
 	Draft, Saved, Source string
 	WindowsCN, savedCN   []string
+	WindowsInterface     *winguard.InterfaceIdentity
 	Plan                 *winguard.Report
 	Retrying, Exit       bool
 
@@ -155,13 +156,14 @@ func (s *State) loadWindows(draft WindowsDraft, path string) {
 	s.Draft = strings.ReplaceAll(draft.Text, "\r\n", "\n")
 	s.Saved = s.Draft
 	s.WindowsCN, s.savedCN = draft.GeoIPCN, draft.GeoIPCN
+	s.WindowsInterface = draft.ExcludedInterface
 	// CN is available on first launch. An empty snapshot allows nothing extra.
 	s.GeoIPCodes = []string{"CN"}
 	s.GeoIP = GeoIPSelection{Preset: "v2fly"}
 }
 
 func (s State) windowsDraft() WindowsDraft {
-	return WindowsDraft{Text: s.Draft, GeoIPCN: s.WindowsCN}
+	return WindowsDraft{Text: s.Draft, GeoIPCN: s.WindowsCN, ExcludedInterface: s.WindowsInterface}
 }
 
 func newController(settings Settings, dispatch func(func())) *Controller {
@@ -305,7 +307,7 @@ func (c *Controller) Request(a Action, value string) {
 		if !s.Mac {
 			next, cover, err := editDraft(s.Draft, cidr, a == Delete)
 			if err == nil && cover == "" {
-				_, err = c.win.PreviewEntries(WindowsDraft{Text: next, GeoIPCN: s.WindowsCN})
+				_, err = c.win.PreviewEntries(WindowsDraft{Text: next, GeoIPCN: s.WindowsCN, ExcludedInterface: s.WindowsInterface})
 			}
 			if err != nil || cover != "" {
 				s.Problem = err

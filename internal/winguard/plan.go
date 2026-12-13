@@ -14,6 +14,21 @@ type Config struct {
 	DirectCIDRs []string `json:"direct_cidrs"`
 	// Keep the managed set separate even when an explicit entry overlaps it.
 	GeoIPCN []string `json:"geoip_cn,omitempty"`
+	// Exclude one verified TUN adapter from destination blocks. The identity is
+	// explicit so an index cannot be silently reused after adapter recreation.
+	ExcludedInterface *InterfaceIdentity `json:"excluded_interface,omitempty"`
+}
+
+type InterfaceIdentity struct {
+	Index uint32 `json:"index"`
+	LUID  uint64 `json:"luid"`
+}
+
+func validateInterfaceIdentity(identity *InterfaceIdentity) error {
+	if identity != nil && (identity.Index == 0 || identity.LUID == 0) {
+		return fmt.Errorf("Windows guard excluded_interface requires non-zero index and luid")
+	}
+	return nil
 }
 
 type Report struct {
@@ -32,6 +47,9 @@ func Plan(cfg Config) (Report, error) {
 
 func plan(cfg Config) (Report, []interval, error) {
 	const maxEntries = 4096
+	if err := validateInterfaceIdentity(cfg.ExcludedInterface); err != nil {
+		return Report{}, nil, err
+	}
 	if len(cfg.DirectCIDRs) > maxEntries {
 		return Report{}, nil, fmt.Errorf("at most %d direct IPv4 prefixes are supported", maxEntries)
 	}

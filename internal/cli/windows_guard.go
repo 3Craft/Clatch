@@ -72,7 +72,11 @@ func runWindowsGuard(args []string) (inspection, error) {
 	rep.value = report
 	switch sub {
 	case "plan":
-		rep.text = fmt.Sprintf("Windows host guard plan (all interfaces)\nDirect IPv4 exceptions: %s\nIPv4 ranges to block: %d\nIPv6: block all destinations except ::1\nApply from a local console. Filters persist until updated or removed.\n", strings.Join(report.DirectCIDRs, ", "), report.IPv4Blocks)
+		interfaceText := "all interfaces"
+		if cfg.ExcludedInterface != nil {
+			interfaceText = fmt.Sprintf("excluding interface index %d (LUID %d)", cfg.ExcludedInterface.Index, cfg.ExcludedInterface.LUID)
+		}
+		rep.text = fmt.Sprintf("Windows host guard plan (%s)\nDirect IPv4 exceptions: %s\nIPv4 ranges to block: %d\nIPv6: block all destinations except ::1\nApply from a local console. Filters persist until updated or removed.\n", interfaceText, strings.Join(report.DirectCIDRs, ", "), report.IPv4Blocks)
 	case "remove":
 		rep.text = "Clatch Windows guard removed.\n"
 	default:

@@ -86,9 +86,17 @@ func (s *dropStream) addFilter(f *filter) error {
 	if f.sublayer != guardKey || f.key != keyAt(f.key.Data1) || f.id == 0 ||
 		f.action.kind != block || f.flags&(persistent|disabled) != persistent ||
 		(f.layer != layer4 && f.layer != layer6) || (f.key.Data1 == 0) != (f.layer == layer6) ||
-		f.count != 1 || f.conditions == nil || f.conditions.field != remoteAddress ||
+		(f.count != 1 && f.count != 3) || f.conditions == nil || f.conditions.field != remoteAddress ||
 		windows.UTF16PtrToString(f.display.name) != filterName {
 		return ErrFiltersChanged
+	}
+	if f.count == 3 {
+		conditions := unsafe.Slice(f.conditions, 3)
+		if conditions[1].field != interfaceIndex || conditions[1].match != matchNotEqual ||
+			conditions[1].value.kind != interfaceIndexType || conditions[2].field != localInterface ||
+			conditions[2].match != matchNotEqual || conditions[2].value.kind != interfaceLUIDType {
+			return ErrFiltersChanged
+		}
 	}
 	s.filters[f.id] = f.layer
 	return nil
