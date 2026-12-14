@@ -62,9 +62,9 @@ Offline checks do not prove that the OS enforces rules. Test live changes on an 
 
 ## Refresh the contributor list / 更新贡献者名单
 
-The repository workflow refreshes both README files after a merged PR, weekly, or when manually dispatched. It opens or updates a small maintenance PR only when the counts or authors changed. Review that PR like any other documentation change.
+After a push to `3Craft/Clatch`'s `main` branch, including a PR merge, [Update contributor credits](https://github.com/3Craft/Clatch/actions/workflows/update-contributors.yml) counts merged PRs and commits both README files directly to `main` if the credits changed. It also runs weekly. Maintainers can run it manually on `main` to catch up after a missed update.
 
-仓库工作流会在 PR 合并后、每周定时或手动触发时更新两份 README。只有贡献者数量或名单发生变化时，工作流才会创建或更新维护 PR。请像审核其他文档改动一样审核它。
+每次向 `3Craft/Clatch` 的 `main` 分支推送代码（包括合并 PR）后，[Update contributor credits](https://github.com/3Craft/Clatch/actions/workflows/update-contributors.yml) 会统计已合并的 PR。贡献者信息有变化时，工作流会将两份 README 一起提交到 `main`。工作流每周还会检查一次。若有遗漏，维护者可以在 `main` 上手动运行。
 
 To reproduce the calculation locally, use the GitHub CLI in a Unix shell to count merged PRs by author, highest count first, breaking ties by username (case-insensitive).
 
