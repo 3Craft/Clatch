@@ -18,6 +18,7 @@ const (
 	Settings
 	Setup
 	ScoreSettings
+	Recovery
 	BarHeight = 60
 )
 
@@ -80,6 +81,10 @@ func (m *Model) Panel() {
 						m.diagnostics(l)
 					case Settings:
 						m.settings(l)
+					case Recovery:
+						if m.state.Peek().Mac {
+							m.recoveryPage(l)
+						}
 					case ScoreSettings:
 						m.scoreSettings(l)
 					case Setup:
@@ -157,7 +162,7 @@ func (m *Model) titleBar(l i18n.Locale) {
 		title := t("Settings", "设置")
 		ui.Button("").Label(title).Tooltip(title).Style(plain, s.Padding(9), s.TextColor(accent),
 			s.Background(func() s.Color {
-				if m.page.Get() == Settings || m.page.Get() == ScoreSettings {
+				if m.page.Get() == Settings || m.page.Get() == ScoreSettings || m.page.Get() == Recovery {
 					return tint
 				}
 				return s.Transparent

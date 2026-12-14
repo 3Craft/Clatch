@@ -169,6 +169,12 @@ func (l Locale) Confirm(s client.State) Prompt {
 	t := l.Text
 	p := s.Prompt
 	switch p.Action {
+	case client.FollowNode:
+		return Prompt{t("Follow this node domain?", "持续同步此节点域名？"), t("The system resolver will be trusted for future IPv4 changes. All apps can reach those addresses on all ports, even after quitting. Only approve a domain you control and a trusted resolver.", "将信任系统 DNS 后续解析出的公网 IPv4。所有应用均可直连这些地址的任意端口，退出桌面端后仍生效。请仅授权可控域名，并确保 DNS 可信。"), p.Summary, t("Authorize sync", "授权同步")}
+	case client.UnfollowNode:
+		return Prompt{t("Stop following this domain?", "停止同步此域名？"), t("Remove only its dynamic addresses. This may disconnect the proxy.", "仅撤销该域名的动态地址，可能导致代理断开。"), p.Summary, t("Stop sync", "停止同步")}
+	case client.RepairRules:
+		return Prompt{t("Reload saved PF rules?", "重新加载已保存的 PF 规则？"), t("Recheck trusted TUN interfaces and reapply the saved policy. Existing connections may be interrupted.", "重新识别可信 TUN 并应用已保存的规则，可能短暂影响现有连接。"), "", t("Reload rules", "重新加载")}
 	case client.StartTrial:
 		scope := t("This changes system filtering and may interrupt network access.", "将更改系统过滤规则，可能导致网络中断。")
 		if s.Linux {

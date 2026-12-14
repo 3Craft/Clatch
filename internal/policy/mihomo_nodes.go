@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"os"
@@ -69,7 +70,45 @@ func filterMihomoSections(data []byte) []byte {
 // ExtractMihomoNodes parses a Mihomo / Clash Verge YAML file (and any local proxy-provider YAML files)
 // and extracts proxy server IPv4s, proxy server domains, and TUN IPv4 ranges without inspecting or exposing credentials.
 func ExtractMihomoNodes(path string) (MihomoExtractResult, error) {
-	data, err := os.ReadFile(path)
+	return extractNodes(path, os.ReadFile)
+}
+
+// ExtractLocalNodes keeps desktop discovery inside the selected directory.
+// Provider URLs are never downloaded. Limit cumulative work for a manual read.
+func ExtractLocalNodes(path string) (MihomoExtractResult, error) {
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return MihomoExtractResult{}, err
+	}
+	defer root.Close()
+	budget := int64(16 << 20)
+	files := 64
+	return extractNodes(path, func(file string) ([]byte, error) {
+		files--
+		name, err := filepath.Rel(filepath.Dir(path), file)
+		if err != nil || !filepath.IsLocal(name) || files < 0 || budget <= 0 {
+			return nil, os.ErrInvalid
+		}
+		info, err := root.Stat(name)
+		if err != nil || !info.Mode().IsRegular() || info.Size() > budget {
+			return nil, os.ErrInvalid
+		}
+		f, err := root.Open(name)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		data, err := io.ReadAll(io.LimitReader(f, budget+1))
+		budget -= int64(len(data))
+		if budget < 0 {
+			return nil, os.ErrInvalid
+		}
+		return data, err
+	})
+}
+
+func extractNodes(path string, read func(string) ([]byte, error)) (MihomoExtractResult, error) {
+	data, err := read(path)
 	if err != nil {
 		return MihomoExtractResult{}, err
 	}
@@ -140,7 +179,7 @@ func ExtractMihomoNodes(path string) (MihomoExtractResult, error) {
 		if !filepath.IsAbs(fullPath) {
 			fullPath = filepath.Join(baseDir, fullPath)
 		}
-		provData, err := os.ReadFile(fullPath)
+		provData, err := read(fullPath)
 		if err != nil {
 			continue
 		}

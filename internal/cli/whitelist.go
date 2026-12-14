@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"strings"
 
@@ -252,6 +253,21 @@ func (c Command) runWhitelist(args []string) (inspection, error) {
 		}
 	}
 
+	if o.action == "follow" || o.action == "unfollow" {
+		if cfg.Mode != policy.ModeMacOS || len(o.inputs) != 1 || !policy.ValidNodeDomain(o.inputs[0]) || o.replace || o.file != "" || o.fromProxy != "" || o.fromMihomo != "" || o.resolve || o.dns != "" || o.geoip != "" {
+			return inspection{jsonMode: o.json}, usageError("macOS node sync requires one lowercase domain")
+		}
+		host := o.inputs[0]
+		answers := policy.NodeBindings{}
+		if o.action == "follow" {
+			answers[host] = policy.ResolveNode(context.Background(), host, net.DefaultResolver.LookupNetIP)
+		}
+		res, err := policy.ChangeNodes(cfg, o.action, host, answers, o.apply, reloadFn)
+		if err != nil {
+			return inspection{jsonMode: o.json}, err
+		}
+		return inspection{jsonMode: o.json, value: res, text: fmt.Sprintf("%s %s (applied=%t, unchanged=%t)\n", o.action, host, res.Applied, res.Unchanged)}, nil
+	}
 	if o.action == "refresh" {
 		if len(o.inputs) > 0 {
 			return inspection{jsonMode: o.json}, usageError("whitelist refresh takes no positional CIDR arguments (use --geoip, --source, or --url)")
@@ -319,6 +335,9 @@ func (c Command) runWhitelist(args []string) (inspection, error) {
 		return inspection{jsonMode: o.json}, err
 	}
 
+	if o.action == "show" && cfg.MacOS != nil {
+		res.FollowedNodes = cfg.MacOS.FollowedNodes
+	}
 	var b strings.Builder
 	modeLabel := "applied"
 	if !res.Applied {
@@ -349,6 +368,9 @@ func (c Command) runWhitelist(args []string) (inspection, error) {
 		}
 	}
 
+	for name, ips := range res.FollowedNodes {
+		fmt.Fprintf(&b, "  %s → %s\n", name, strings.Join(ips, ", "))
+	}
 	var jsonVal any = res
 	if meta.Mihomo != nil || meta.ProxyExtract != nil || meta.GeoIPPrefixes > 0 {
 		jsonVal = map[string]any{

@@ -45,6 +45,7 @@ type ReloadResult struct {
 
 // DirectWhitelistResult reports the outcome of a direct whitelist inspection or edit.
 type DirectWhitelistResult struct {
+	FollowedNodes  NodeBindings      `json:"followed_nodes,omitempty"`
 	Action         string            `json:"action"`
 	Config         string            `json:"config"`
 	Policy         string            `json:"policy"`
@@ -172,7 +173,11 @@ func ManageMacOSDirectWhitelist(req DirectWhitelistRequest, reloadFn LiveReloadF
 	if err != nil {
 		return DirectWhitelistResult{}, err
 	}
-	return ManagePolicyFileWhitelist(req, cfg.Policy, reloadFn)
+	res, err := ManagePolicyFileWhitelist(req, cfg.Policy, reloadFn)
+	if req.Action == "show" {
+		res.FollowedNodes = cfg.FollowedNodes
+	}
+	return res, err
 }
 
 // ManagePolicyFileWhitelist previews or atomically applies changes to any schema-1 policy.json.
