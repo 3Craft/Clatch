@@ -57,9 +57,10 @@ type MacOSConfig struct {
 	LogDenied    *bool              `json:"log_denied,omitempty"`
 	ProxyConfig  string             `json:"proxy_config,omitempty"`
 
-	direct   []netip.Prefix
-	lan      []netip.Prefix
-	tunMatch []netip.Prefix
+	FollowedNodes NodeBindings `json:"-"`
+	direct        []netip.Prefix
+	lan           []netip.Prefix
+	tunMatch      []netip.Prefix
 }
 
 // DefaultMacOSLAN returns the standard RFC1918 IPv4 LAN ranges used by default on macOS hosts.
@@ -184,7 +185,14 @@ func (c *MacOSConfig) Validate() error {
 	if err != nil {
 		return err
 	}
-	c.direct = source.Prefixes
+	c.FollowedNodes, err = readNodes(source)
+	if err != nil {
+		return err
+	}
+	c.direct, err = c.FollowedNodes.effective(source.Prefixes)
+	if err != nil {
+		return err
+	}
 	if !HasIPv4(c.direct) {
 		return fmt.Errorf("macOS host guard requires at least one approved IPv4 direct destination")
 	}

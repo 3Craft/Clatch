@@ -38,6 +38,9 @@ const (
 	StartTrial
 	KeepTrial
 	RollbackTrial
+	FollowNode
+	UnfollowNode
+	RepairRules
 )
 
 type Confirmation struct {
@@ -55,6 +58,8 @@ type State struct {
 	Mac, Linux, Admin      bool
 	Diagnostics, Installer bool
 	Health                 Health
+	Recovery               *RecoveryReport
+	Inspecting             bool
 	Score                  ScoreResult
 	Scoring                bool
 	CheckedAt              time.Time
@@ -105,6 +110,8 @@ func (s State) Can(a Action) bool {
 		return a == Resume && !s.Retrying
 	}
 	switch a {
+	case FollowNode, UnfollowNode, RepairRules:
+		return s.Mac && !s.Inspecting && !s.Status.CanResume && !s.Status.ExternalTrial && (s.Status.State == "healthy" || s.Status.State == "degraded")
 	case Refresh:
 		return true
 	case AuthorizeStatus:
@@ -156,6 +163,7 @@ type Controller struct {
 	unix         Unix
 	cancelCheck  context.CancelFunc
 	scoreSession scoreSession
+	recovery     recoverySession
 	win          Windows
 	dispatch     func(func())
 	changed      func(State)
@@ -233,6 +241,7 @@ func (c *Controller) publish() {
 }
 func (c *Controller) Close() {
 	c.closed = true
+	c.stopRecovery()
 	c.stopScore()
 	if c.cancelCheck != nil {
 		c.cancelCheck()
@@ -336,6 +345,24 @@ func (c *Controller) Request(a Action, value string) {
 	}
 	p := &Confirmation{Action: a}
 	switch a {
+	case FollowNode, UnfollowNode, RepairRules:
+		if _, ok := c.unix.(RecoveryHost); !ok {
+			return
+		}
+		if a != RepairRules {
+			report := s.Recovery
+			if report == nil || !report.ReaderOK || value == "" {
+				return
+			}
+			_, followed := report.Followed[value]
+			if a == FollowNode && (report.InvalidNode || report.ResolutionFailed || followed || value != report.Host || len(report.Results) == 0 || !report.RulesOK || s.Status.WatchService != "loaded") {
+				return
+			}
+			if a == UnfollowNode && !followed {
+				return
+			}
+			p.Summary = value
+		}
 	case UpdateGeoIP:
 		p.GeoIP = s.GeoIP
 	case Apply:
@@ -482,8 +509,11 @@ type response struct {
 func (c *Controller) execute(p Confirmation) {
 	s := &c.state
 	s.Busy = p.Action
+	c.stopRecovery()
+	c.armRecovery()
 	switch p.Action {
-	case Apply, Disable, Elevate, Pause, Resume, Add, Delete, ApplyGeoIP, StartTrial, KeepTrial, RollbackTrial:
+	case Apply, Disable, Elevate, Pause, Resume, Add, Delete, ApplyGeoIP, StartTrial, KeepTrial, RollbackTrial, FollowNode, UnfollowNode, RepairRules:
+		s.Recovery = nil
 		c.stopScore()
 	}
 	c.publish()
@@ -519,6 +549,9 @@ func (c *Controller) execute(p Confirmation) {
 			c.state.Busy = Idle
 			if c.unix != nil {
 				c.finishUnix(p, r)
+				if r.err == nil && (p.Action == FollowNode || p.Action == UnfollowNode || p.Action == RepairRules || (p.Action == Add && (c.recovery.opts.Node != "" || c.recovery.opts.ObserveNodes))) {
+					c.DiagnoseNode(false)
+				}
 			} else {
 				c.finishWindows(p, r)
 			}
@@ -540,6 +573,10 @@ func (c *Controller) unixRequest(id uint64, p Confirmation) (r response) {
 	switch p.Action {
 	case Refresh:
 		r.status, r.err = c.unix.Status(ctx)
+	case FollowNode, UnfollowNode:
+		r.list, r.err = c.unix.(RecoveryHost).SetFollow(ctx, p.Summary, p.Action == FollowNode)
+	case RepairRules:
+		r.status, r.err = c.unix.(RecoveryHost).RepairRules(ctx)
 	case AuthorizeStatus:
 		r.status, r.err = c.unix.(Linux).AuthorizedStatus(ctx)
 	case EnableWatch, DisableWatch:
@@ -636,7 +673,7 @@ func (c *Controller) finishUnix(p Confirmation, r response) {
 		// A pause receipt contains only the lease. It leaves launchd alone.
 		r.status.WatchService = s.Status.WatchService
 		s.setStatus(r.status)
-	case List, Add, Delete:
+	case List, Add, Delete, FollowNode, UnfollowNode:
 		s.setWhitelist(r.list)
 		if r.list.Applied {
 			s.invalidate()

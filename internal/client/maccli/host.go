@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"clatch-gateway/internal/client"
+	"clatch-gateway/internal/policy"
 )
 
 type Host struct {
@@ -78,6 +79,13 @@ exec /sbin/ifconfig pflog0 up`, nil
 			return "", client.ErrMinutes
 		}
 		return fmt.Sprintf(`exec "$cli" pause --for %dm --json`, r.duration/time.Minute), nil
+	case "follow", "unfollow":
+		if !policy.ValidNodeDomain(r.cidr) {
+			return "", client.ErrInput
+		}
+		return fmt.Sprintf(`exec "$cli" whitelist %s %s --apply --json`, r.action, r.cidr), nil
+	case "repair-rules":
+		return `"$cli" reload >/dev/null` + "\n" + status, nil
 	case "refresh-geoip":
 		return geoIPCommand(r.geoIPPath, r.sha256, r.stateSHA256)
 	case "add", "remove":

@@ -95,8 +95,8 @@ var commandCatalog = []commandSpec{
 	{Name: "config check", Usage: "clatch config check [CONFIG] [--config CONFIG] [--json]", Summary: "Validate configuration and approved policy capacity", Category: "Inspect", Platforms: allPlat, Flags: cfgFlags},
 	{Name: "guard", Usage: "clatch guard verify|ensure|prepare [CONFIG] [--config CONFIG] [--json]", Summary: "Verify or enforce live egress guard", Category: "Operate", Platforms: hostPlat, Subcommands: []string{"verify", "ensure", "prepare"}, Flags: cfgFlags},
 	{Name: "guard verify", Usage: "clatch guard verify [CONFIG] [--config CONFIG] [--json]", Summary: "Verify live nftables+TCX or macOS PF enforcement", Category: "Operate", Platforms: hostPlat, Flags: cfgFlags},
-	{Name: "whitelist", Usage: "clatch whitelist show|add|remove|import|refresh [CIDR...] [--apply] [--json]", Summary: "Inspect or update direct egress whitelist across all platforms", Category: "Operate", Mutating: true, Platforms: hostPlat,
-		Subcommands: []string{"show", "add", "remove", "import", "refresh"},
+	{Name: "whitelist", Usage: "clatch whitelist show|add|remove|import|refresh|follow|unfollow [CIDR...|DOMAIN] [--apply] [--json]", Summary: "Inspect or update direct egress rules. On macOS, follow or unfollow a node domain using system DNS.", Category: "Operate", Mutating: true, Platforms: hostPlat,
+		Subcommands: []string{"show", "add", "remove", "import", "refresh", "follow", "unfollow"},
 		Flags: fls(cfgFlags,
 			"--apply|bool||Persist changes and live-reload guard", "--replace|bool||Replace existing entries on import",
 			"--all|bool||Display all direct CIDRs", "--file|path||Read CIDRs from file",
@@ -422,7 +422,13 @@ func runDynamicComplete(args []string) string {
 			if mode == policy.ModeRouted || mode == policy.ModeMacOS {
 				subs = []string{"show", "add", "remove", "import"}
 			}
+			if mode == policy.ModeMacOS {
+				subs = append(subs, "follow", "unfollow")
+			}
 			for _, s := range subs {
+				if mode != policy.ModeMacOS && (s == "follow" || s == "unfollow") {
+					continue
+				}
 				add(s, "whitelist "+s)
 			}
 			return formatComp(out, 4)

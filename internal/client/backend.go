@@ -53,7 +53,8 @@ type Verification struct {
 }
 
 type Whitelist struct {
-	Verified         *Status `json:",omitempty"`
+	FollowedNodes    map[string][]string `json:",omitempty"`
+	Verified         *Status             `json:",omitempty"`
 	Networks         []string
 	GeoIPCodes       []string
 	GeoIPPreset      string

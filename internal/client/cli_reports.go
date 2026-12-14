@@ -128,10 +128,11 @@ func DecodeExplain(data []byte, ip netip.Addr, mode string) (Explanation, error)
 // must come from a separate status command, never from the whitelist payload.
 func DecodeWhitelist(data []byte, action string) (Whitelist, error) {
 	var result struct {
-		Action         string   `json:"action"`
-		Networks       []string `json:"networks"`
-		Applied        *bool    `json:"applied"`
-		AlreadyCovered []string `json:"already_covered"`
+		FollowedNodes  map[string][]string `json:"followed_nodes"`
+		Action         string              `json:"action"`
+		Networks       []string            `json:"networks"`
+		Applied        *bool               `json:"applied"`
+		AlreadyCovered []string            `json:"already_covered"`
 		Sources        *struct {
 			GeoIPCodes       []string `json:"geoip_codes"`
 			GeoIPPreset      string   `json:"geoip_preset"`
@@ -157,7 +158,7 @@ func DecodeWhitelist(data []byte, action string) (Whitelist, error) {
 			return Whitelist{}, fmt.Errorf("invalid whitelist prefix %q", entry)
 		}
 	}
-	out := Whitelist{Networks: result.Networks, Applied: *result.Applied, AlreadyCovered: result.AlreadyCovered}
+	out := Whitelist{FollowedNodes: result.FollowedNodes, Networks: result.Networks, Applied: *result.Applied, AlreadyCovered: result.AlreadyCovered}
 	if sources := result.Sources; sources != nil {
 		if len(sources.GeoIPCodes) == 0 || sources.CustomNetworks == nil || len(sources.CustomNetworks) >= len(result.Networks) {
 			return Whitelist{}, errors.New("invalid whitelist sources")

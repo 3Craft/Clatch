@@ -77,6 +77,7 @@ func (e *Engine) Watch(ctx context.Context, opts WatchOptions, explicit bool, ou
 		return cfg, true, nil
 	}
 
+	nodes := nodeRefresh{resolve: policy.ResolveFollowed}
 	reconcile := func() error {
 		cfg, changed, err := loadCached()
 		if err != nil {
@@ -105,6 +106,7 @@ func (e *Engine) Watch(ctx context.Context, opts WatchOptions, explicit bool, ou
 				anchor = cfg.MacOS.Anchor
 			}
 			if insp.Active {
+				nodes.reset()
 				detail := "guard is paused until manual resume"
 				if insp.State.ExpiresAt != "" {
 					detail = fmt.Sprintf("guard is paused (remaining %s, until %s)", pause.FormatRemaining(insp.Remaining), insp.State.ExpiresAt)
@@ -151,6 +153,30 @@ func (e *Engine) Watch(ctx context.Context, opts WatchOptions, explicit bool, ou
 					emitWatchEvent(out, ev, opts.JSON)
 					lastKey = ""
 					return nil
+				}
+			}
+		}
+
+		if changed {
+			nodes.reset()
+		}
+		if cfg.MacOS != nil && !opts.Once {
+			if answers := nodes.poll(ctx, time.Now(), cfg.MacOS.FollowedNodes); answers != nil {
+				update, syncErr := policy.ChangeNodes(cfg, "sync", "", answers, true, func(path string) (policy.ReloadResult, error) {
+					return e.Reload(ctx, path, true)
+				})
+				if update.Applied || syncErr != nil {
+					ev := WatchEvent{Mode: string(cfg.Mode), Timestamp: time.Now().UTC().Format(time.RFC3339), Action: "nodes_synced", Detail: fmt.Sprintf("updated %d approved nodes", len(answers))}
+					if syncErr != nil {
+						ev.Action = "error"
+						ev.Detail = "node refresh failed; verifying installed rules"
+					}
+					emitWatchEvent(out, ev, opts.JSON)
+					haveCached = false
+					cfg, changed, err = loadCached()
+					if err != nil {
+						return err
+					}
 				}
 			}
 		}
@@ -254,4 +280,41 @@ func emitWatchEvent(out io.Writer, ev WatchEvent, asJSON bool) {
 	}
 	fmt.Fprintf(out, "[%s] %-14s anchor=%s tun=%s networks=%d %s\n",
 		ev.Timestamp, ev.Action, ev.Anchor, strings.Join(ev.TUNDevices, ","), ev.DirectNetworks, ev.Detail)
+}
+
+// DNS work cannot block PF or TUN reconciliation. A buffered response belongs
+// to exactly one snapshot and is abandoned on a pause or policy edit.
+type nodeRefresh struct {
+	resolve func(context.Context, policy.NodeBindings) policy.NodeBindings
+	started time.Time
+	pending chan policy.NodeBindings
+}
+
+func (n *nodeRefresh) reset() {
+	n.pending = nil
+	n.started = time.Time{}
+}
+
+func (n *nodeRefresh) poll(ctx context.Context, now time.Time, approved policy.NodeBindings) policy.NodeBindings {
+	if len(approved) == 0 || ctx.Err() != nil {
+		n.reset()
+		return nil
+	}
+	if now.Unix()-n.started.Unix()-int64(now.Sub(n.started)/time.Second) > 12 {
+		n.reset()
+	}
+	select {
+	case result := <-n.pending:
+		n.pending = nil
+		if !approved.Equal(result) {
+			return result
+		}
+	default:
+	}
+	if n.pending == nil && (n.started.IsZero() || now.Sub(n.started) >= 30*time.Second) {
+		n.started = now
+		n.pending = make(chan policy.NodeBindings, 1)
+		go func(ch chan policy.NodeBindings) { ch <- n.resolve(ctx, approved) }(n.pending)
+	}
+	return nil
 }

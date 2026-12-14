@@ -48,6 +48,9 @@ func (m *Model) diagnostics(l i18n.Locale) {
 		if !st.Linux {
 			m.scoreCard(l, true)
 		}
+		if st.Mac {
+			m.recoveryLink(l)
+		}
 		ui.Divider()
 		ui.Text(t("Can this IP connect directly?", "这个 IP 能直连吗？")).Style(heading)
 		submit := func() { m.Control.Request(client.ExplainAddress, m.address.Peek()) }

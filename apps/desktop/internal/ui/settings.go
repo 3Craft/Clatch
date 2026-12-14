@@ -9,6 +9,7 @@ import (
 
 // Login is owned by the OS. Only UI preferences use appearance.json.
 type Options struct {
+	Recovery      client.RecoveryOptions
 	ScoreSettings client.ScoreSettings
 	Theme         string
 	HideDockIcon  bool
@@ -109,6 +110,7 @@ func (m *Model) settings(l i18n.Locale) {
 		m.pause(l)
 		if st.Mac {
 			m.watchService(l)
+			m.recoveryLink(l)
 		}
 		if st.Windows() {
 			m.windowsControls(l)
