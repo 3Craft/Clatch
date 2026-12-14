@@ -5,12 +5,14 @@ package client
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"time"
 
 	"clatch-gateway/internal/winguard"
 )
 
 var (
+	ErrAppliedUnverified = errors.New("whitelist applied but verification failed")
 	ErrReaderUnavailable = errors.New("Clatch read-only service unavailable")
 	ErrReaderQuery       = errors.New("Clatch read-only query failed")
 	ErrVerifyPermission  = errors.New("administrator access required to verify protection")
@@ -33,12 +35,15 @@ type Settings interface {
 }
 
 type Status struct {
-	State, Summary   string
-	WatchService     string
-	Issues, Warnings []string
-	Verify           *Verification
-	CanResume        bool
-	ExpiresAt        string
+	State, Summary     string
+	WatchService       string
+	Issues, Warnings   []string
+	Verify             *Verification
+	CanResume          bool
+	ExternalTrial      bool
+	ExpiresAt          string
+	Interface, Backend string
+	Denied             *uint64
 }
 
 type Verification struct {
@@ -48,6 +53,7 @@ type Verification struct {
 }
 
 type Whitelist struct {
+	Verified         *Status `json:",omitempty"`
 	Networks         []string
 	GeoIPCodes       []string
 	GeoIPPreset      string
@@ -71,21 +77,53 @@ type GeoIPSelection struct {
 }
 
 type GeoIPResult struct {
+	Verified       *Status
+	List           *Whitelist
 	Applied        bool
 	Added, Removed int
 }
 
-// Mac performs authorized, immediate changes through the CLI.
-type Mac interface {
+// Unix hosts use the installed policy as the source of truth.
+type Unix interface {
 	Settings
 	Status(context.Context) (Status, error)
-	SetWatchService(context.Context, bool) (Status, error)
 	Pause(context.Context, time.Duration) (Status, error)
 	Resume(context.Context) (Status, error)
 	List(context.Context) (Whitelist, error)
 	Add(context.Context, string) (Whitelist, error)
 	Remove(context.Context, string) (Whitelist, error)
 	UpdateGeoIP(ctx context.Context, selection GeoIPSelection, onApply func()) (GeoIPResult, error)
+}
+
+type Mac interface {
+	Unix
+	SetWatchService(context.Context, bool) (Status, error)
+}
+
+type Linux interface {
+	Unix
+	AuthorizedStatus(context.Context) (Status, error)
+}
+
+// Empty probe fields mean no evidence. A failed connectivity test does not
+// change the independently verified guard state.
+type Health struct {
+	DNS, Direct, Proxy string
+}
+
+type Explanation struct {
+	Address, Decision, Prefix string
+	Live, Mismatch            bool
+}
+
+type Diagnoser interface {
+	Check(context.Context) (Health, error)
+	Explain(context.Context, netip.Addr) (Explanation, error)
+}
+
+type DraftDiagnoser interface {
+	Check(context.Context) (Health, error)
+	ExplainDraft(context.Context, WindowsDraft, netip.Addr) (Explanation, error)
 }
 
 // WindowsDraft keeps editable rows apart from the immutable managed snapshot.
@@ -111,4 +149,17 @@ type Windows interface {
 	IsElevated() bool
 	RestartElevated() error
 	TimedPause(context.Context, WindowsDraft, time.Duration, func(time.Time), func(error)) error
+}
+
+// Installer exposes a fixed, platform-specific install flow. A plan has no
+// effect on protection. Other operations return a fresh read of the guard.
+type Installer interface {
+	// The argument is a proxy IPv4 on plan/start or the exact deadline
+	// shown to the operator on confirmation/rollback.
+	Setup(ctx context.Context, step Action, argument string) (InstallResult, error)
+}
+
+type InstallResult struct {
+	Summary string
+	Status  *Status
 }

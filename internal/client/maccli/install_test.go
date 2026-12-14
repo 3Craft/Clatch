@@ -1,0 +1,158 @@
+package maccli
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"clatch-gateway/internal/client"
+	"clatch-gateway/internal/macos"
+)
+
+const (
+	planDigest    = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+	noConfig      = `{"state":"unconfigured","mode":"macos","summary":"missing"}`
+	inactiveGuard = `{"state":"inactive","mode":"macos","summary":"inactive"}`
+	trialGuard    = `{"state":"pending","mode":"macos","summary":"trial","details":{
+		"verify":{"pf_enabled":true,"expected_networks":1},
+		"pending":{"rollback_at":"2099-01-02T03:04:05Z","nonce":"private","config_path":"/private/path"}}}`
+)
+
+func TestSetupPreviewUsesOnlyReader(t *testing.T) {
+	h := readerStub(t, []byte(noConfig), "status")
+	got, err := h.Setup(t.Context(), client.PlanInstall, "192.0.2.9")
+	if err != nil || got.Status != nil || !strings.Contains(got.Summary, "192.0.2.9/32") {
+		t.Fatalf("new configuration preview: %+v, %v", got, err)
+	}
+	if _, err := h.Setup(t.Context(), client.StartTrial, "192.0.2.99"); !errors.Is(err, client.ErrInput) {
+		t.Fatalf("accepted a different remote address: %v", err)
+	}
+	plan := macos.PlanReport{PlanSHA256: planDigest, Mode: "macos", GuardMode: "pf-single-layer", Anchor: "custom.guard", DirectNetworks: 123, TUNDevices: []string{"utun1"}, SyntaxValid: true,
+		Config: "/private/file", Actions: []string{"private action"}, Warnings: []string{"private warning"}}
+	h.query = func(_ context.Context, action string) (reply, error) {
+		switch action {
+		case "status":
+			return statusReply([]byte(inactiveGuard))
+		case "plan":
+			return planReply(encode(t, plan))
+		default:
+			t.Fatal(action)
+			return reply{}, nil
+		}
+	}
+	got, err = h.Setup(t.Context(), client.PlanInstall, "")
+	if err != nil || got.Status != nil || strings.Contains(got.Summary, "private") || !strings.Contains(got.Summary, "123") || !strings.Contains(got.Summary, "utun1") {
+		t.Fatalf("existing configuration preview: %+v, %v", got, err)
+	}
+	plan.SyntaxValid = false
+	if _, err = h.Setup(t.Context(), client.PlanInstall, ""); !errors.Is(err, client.ErrReaderQuery) {
+		t.Fatal(err)
+	}
+}
+
+func TestSetupGuardsBeforeAuthorization(t *testing.T) {
+	h := &Host{}
+	for _, input := range []string{"127.0.0.1", "::1", "198.18.0.1", "192.0.2.1/24", "192.0.2.1; id", "192.0.2.1\n--force"} {
+		if _, err := h.Setup(t.Context(), client.StartTrial, input); !errors.Is(err, client.ErrInput) {
+			t.Errorf("accepted %q: %v", input, err)
+		}
+		if _, err := (request{action: "start-trial", proxyIP: input}).command(); err == nil {
+			t.Fatalf("unsafe command for %q", input)
+		}
+	}
+	for _, input := range []string{"", "now", "2099-01-02T03:04:05Z; id", "2099-01-02T03:04:05Z\n--force"} {
+		if _, err := (request{action: "rollback-trial", deadline: input}).command(); err == nil {
+			t.Fatalf("unsafe deadline %q", input)
+		}
+	}
+	for _, tc := range []struct {
+		step          client.Action
+		status, proxy string
+	}{
+		{client.StartTrial, noConfig, ""},
+		{client.StartTrial, inactiveGuard, "192.0.2.9"},
+		{client.StartTrial, string(fixture(t, "status")), ""},
+		{client.StartTrial, trialGuard, ""},
+		{client.KeepTrial, inactiveGuard, ""},
+		{client.KeepTrial, strings.Replace(trialGuard, "2099", "2000", 1), ""},
+		{client.RollbackTrial, string(fixture(t, "status")), ""},
+		{client.RollbackTrial, noConfig, ""},
+		{client.RollbackTrial, trialGuard, "192.0.2.9"},
+		{client.KeepTrial, trialGuard, "2099-01-02T03:04:06Z"},
+		{client.Pause, inactiveGuard, ""},
+	} {
+		h = readerStub(t, []byte(tc.status), "status")
+		h.preview = &installPreview{proxyIP: tc.proxy, Digest: planDigest}
+		if _, err := h.Setup(t.Context(), tc.step, tc.proxy); err == nil {
+			t.Fatalf("unexpected setup %+v", tc)
+		}
+	}
+}
+
+func TestSetupMutationsReturnVerifiedStatus(t *testing.T) {
+	const status = `exec "$cli" status --json`
+	const plan = `plan=$("$cli" install plan --json)
+digest=$(printf '%s' "$plan" | /usr/bin/plutil -extract plan_sha256 raw -expect string -o - -)
+`
+	const trial = `"$cli" install apply --trial 600 --require-inactive --expect-plan "$digest" --json >/dev/null
+` + status
+	const init = `"$cli" init policy --networks 192.0.2.9/32 --output /etc/clatch/policy.json >/dev/null
+"$cli" init macos --policy /etc/clatch/policy.json --output /etc/clatch/config.json >/dev/null
+`
+	for _, tc := range []struct {
+		step                                client.Action
+		before, after, proxy, script, state string
+	}{
+		{client.StartTrial, noConfig, trialGuard, "192.0.2.9", trialSupport + checkNewConfig + init + plan + trial, "pending"},
+		{client.StartTrial, inactiveGuard, trialGuard, "", trialSupport + plan + `[ "$digest" = ` + planDigest + " ] || exit 1\n" + trial, "pending"},
+		{client.KeepTrial, trialGuard, string(fixture(t, "status")), "2099-01-02T03:04:05Z", `"$cli" install confirm --pending-until 2099-01-02T03:04:05Z --json >/dev/null` + "\n" + status, "healthy"},
+		{client.RollbackTrial, trialGuard, inactiveGuard, "2099-01-02T03:04:05Z", `"$cli" install rollback --pending-until 2099-01-02T03:04:05Z --json >/dev/null` + "\n" + status, "inactive"},
+	} {
+		h := stub(t, []byte(tc.after), tc.script)
+		h.query = func(_ context.Context, action string) (reply, error) {
+			if action == "plan" {
+				return reply{Plan: &installPreview{Summary: "PF", Digest: planDigest}}, nil
+			}
+			return statusReply([]byte(tc.before))
+		}
+		preview := func() {
+			t.Helper()
+			if tc.step == client.StartTrial {
+				if _, err := h.Setup(t.Context(), tc.step, tc.proxy); !errors.Is(err, client.ErrInput) {
+					t.Fatalf("started without a fresh preview: %v", err)
+				}
+				if _, err := h.Setup(t.Context(), client.PlanInstall, tc.proxy); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		preview()
+		got, err := h.Setup(t.Context(), tc.step, tc.proxy)
+		if err != nil || got.Status == nil || got.Status.State != tc.state || got.Status.CanResume {
+			t.Fatalf("step %v: %+v, %v", tc.step, got, err)
+		}
+		if tc.step == client.StartTrial && (got.Status.ExpiresAt != "2099-01-02T03:04:05Z" || strings.Contains(string(encode(t, got.Status)), "private")) {
+			t.Fatalf("pending trial projection: %+v", got.Status)
+		}
+		h.run = stub(t, []byte(tc.before), tc.script).run
+		preview()
+		if _, err := h.Setup(t.Context(), tc.step, tc.proxy); !errors.Is(err, client.ErrReaderQuery) {
+			t.Fatalf("accepted unchanged status after %v: %v", tc.step, err)
+		}
+	}
+}
+
+func TestFailedPFTrialAllowsOnlyRecovery(t *testing.T) {
+	for _, state := range []string{"inactive", "degraded"} {
+		report := strings.Replace(trialGuard, `"state":"pending"`, `"state":"`+state+`"`, 1)
+		got, err := decodeStatus([]byte(report))
+		if err != nil || got.State != "pending" || got.Verify != nil || got.ExpiresAt == "" {
+			t.Fatal(got, err)
+		}
+		st := client.State{Mac: true, Installer: true, Status: got}
+		if st.Can(client.KeepTrial) || st.Can(client.PlanInstall) || st.Can(client.Pause) || !st.Can(client.RollbackTrial) {
+			t.Fatal(st)
+		}
+	}
+}

@@ -11,10 +11,43 @@ import (
 	"testing"
 
 	"clatch-gateway/internal/engine"
+	"clatch-gateway/internal/firewall"
 	"clatch-gateway/internal/identity"
 	"clatch-gateway/internal/pause"
 	"clatch-gateway/internal/policy"
 )
+
+func TestPlanDigestIncludesEffectiveRules(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "policy.json")
+	plan := func(prefix, device, anchor string) string {
+		t.Helper()
+		raw := `{"schema":1,"networks":["` + prefix + `"]}`
+		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cfg := policy.MacOSConfig{Schema: 1, Platform: "macos", Policy: path, Anchor: anchor}
+		if err := cfg.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		rules, err := firewall.RenderMacOSPF(cfg, []string{device}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := planSHA256(cfg, rules)
+		if err != nil || len(got) != 64 {
+			t.Fatalf("invalid plan digest %q, %v", got, err)
+		}
+		return got
+	}
+	before := plan("192.0.2.1/32", "utun1", identity.Guard)
+	if before != plan("192.0.2.1/32", "utun1", identity.Guard) ||
+		before == plan("192.0.2.2/32", "utun1", identity.Guard) ||
+		before == plan("192.0.2.1/32", "utun2", identity.Guard) ||
+		before == plan("192.0.2.1/32", "utun1", identity.LegacyGuard) {
+		t.Fatal("digest must change if the configuration or effective rules change")
+	}
+}
 
 func TestStageAndWritePFFilesPreservesLiveFilesOnSyntaxFailure(t *testing.T) {
 	dir := t.TempDir()
@@ -137,13 +170,13 @@ func TestMacOSRootErrorsWrapPermission(t *testing.T) {
 	if _, err := SetWatchService(true); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("SetWatchService expected os.ErrPermission, got: %v", err)
 	}
-	if _, err := InstallApply("/nonexistent.json", 60); !errors.Is(err, os.ErrPermission) {
+	if _, err := InstallApply("/nonexistent.json", 60, false, ""); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("InstallApply expected os.ErrPermission, got: %v", err)
 	}
-	if _, err := InstallConfirm("/nonexistent.json"); !errors.Is(err, os.ErrPermission) {
+	if _, err := InstallConfirm("/nonexistent.json", ""); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("InstallConfirm expected os.ErrPermission, got: %v", err)
 	}
-	if _, err := InstallRollback("/nonexistent.json"); !errors.Is(err, os.ErrPermission) {
+	if _, err := InstallRollback("/nonexistent.json", ""); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("InstallRollback expected os.ErrPermission, got: %v", err)
 	}
 	if _, err := Reload("/nonexistent.json"); !errors.Is(err, os.ErrPermission) {
@@ -285,5 +318,63 @@ func TestUninstallPreviewIncludesLaunchDaemonWhenPresent(t *testing.T) {
 	}
 	if len(rep.Actions) == 0 || !strings.Contains(rep.Actions[0], plistPath) || !strings.HasPrefix(rep.Actions[0], "Preserve ") {
 		t.Fatalf("expected preservation of unmanaged plist, got: %v", rep.Actions)
+	}
+}
+
+func TestInstallTrialChecks(t *testing.T) {
+	const until = "2099-01-02T03:04:05Z"
+	for _, tc := range []struct {
+		deadline, expected        string
+		pending, confirm, allowed bool
+	}{
+		{"", "", false, false, true}, // Ordinary CLI rollback remains available.
+		{"", until, false, false, false},
+		{until, until, false, true, false},
+		{"2099-02-02T03:04:05Z", until, true, false, false},
+		{until, until, true, true, true},
+		{until, until, true, false, true},
+		{"2000-01-01T00:00:00Z", "2000-01-01T00:00:00Z", true, true, false},
+		{"2000-01-01T00:00:00Z", "2000-01-01T00:00:00Z", true, false, true},
+	} {
+		err := checkTrial(PendingInstall{RollbackAt: tc.deadline}, tc.pending, tc.expected, tc.confirm)
+		if (err == nil) != tc.allowed {
+			t.Fatalf("trial %+v: %v", tc, err)
+		}
+	}
+}
+
+func TestRequireInactiveGuard(t *testing.T) {
+	for _, scenario := range []string{"inactive", "attached", "unreadable", "token", "paused", "pending"} {
+		t.Run(scenario, func(t *testing.T) {
+			defer pause.SetRuntimeDirForTest(t.TempDir())()
+			cfg := policy.MacOSConfig{StateDir: t.TempDir(), Anchor: identity.Guard}
+			path := filepath.Join(cfg.StateDir, "config.json")
+			switch scenario {
+			case "paused":
+				if _, err := pause.Write(pause.LocationsFor(policy.ModeMacOS, path, cfg.StateDir), pause.State{ConfigPath: path}); err != nil {
+					t.Fatal(err)
+				}
+			case "token":
+				if err := os.WriteFile(filepath.Join(cfg.StateDir, tokenFileName), []byte("test"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "pending":
+				if err := os.WriteFile(filepath.Join(cfg.StateDir, pendingFileName), []byte(`{"nonce":"n","config_path":"/a","anchor":"custom.anchor"}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := requireInactiveGuard(path, cfg, func(anchor string) (bool, error) {
+				if anchor != cfg.Anchor {
+					t.Fatal(anchor)
+				}
+				if scenario == "unreadable" {
+					return false, os.ErrPermission
+				}
+				return scenario == "attached", nil
+			})
+			if (err == nil) != (scenario == "inactive") {
+				t.Fatalf("unexpected guard check: %v", err)
+			}
+		})
 	}
 }

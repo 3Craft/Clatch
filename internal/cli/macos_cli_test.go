@@ -221,3 +221,34 @@ func TestMacOSIdentityDefaults(t *testing.T) {
 		}
 	}
 }
+
+// Resolve a missing config inside a temporary directory after flag parsing.
+// None of these invocations may access a live PF installation.
+func TestMacOSTrialGuardFlags(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS install flags")
+	}
+	missing := filepath.Join(t.TempDir(), "missing.json")
+	for _, tc := range []struct {
+		args string
+		exit int
+	}{
+		{"apply --trial 600 --require-inactive", 1},
+		{"apply --expect-plan " + strings.Repeat("a", 64), 1},
+		{"apply --expect-plan=", 2},
+		{"apply --expect-plan not-a-digest", 2},
+		{"confirm --pending-until 2099-01-02T03:04:05Z", 1},
+		{"rollback --pending-until 2099-01-02T03:04:05Z", 1},
+		{"rollback --pending-until=", 2},
+		{"confirm --pending-until now", 2},
+		{"apply --pending-until 2099-01-02T03:04:05Z", 2},
+		{"rollback --require-inactive", 2},
+	} {
+		args := append([]string{"install"}, strings.Fields(tc.args)...)
+		args = append(args, "--config", missing, "--json")
+		var out, diag bytes.Buffer
+		if code := execute(args, &out, &diag); code != tc.exit {
+			t.Fatalf("%q: exit=%d out=%s err=%s", args, code, out.String(), diag.String())
+		}
+	}
+}

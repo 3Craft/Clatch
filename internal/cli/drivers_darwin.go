@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"clatch-gateway/internal/deploy"
 	"clatch-gateway/internal/health"
@@ -100,7 +102,28 @@ func runInstall(args []string) (inspection, error) {
 	}
 	fs.StringVar(&cfgFlag, "config", "", "macOS config path")
 	fs.IntVar(&trial, "trial", 600, "rollback trial window in seconds")
-	fArgs, pos := splitMixedFlags(rest, map[string]bool{"--format": true, "--config": true, "--trial": true})
+	var requireInactive bool
+	var pendingUntil, expectedPlan string
+	switch sub {
+	case "apply":
+		fs.BoolVar(&requireInactive, "require-inactive", false, "require an inactive guard")
+		fs.Func("expect-plan", "require a matching installation plan SHA-256", func(raw string) error {
+			if _, err := hex.DecodeString(raw); len(raw) != 64 || err != nil {
+				return fmt.Errorf("invalid plan SHA-256")
+			}
+			expectedPlan = strings.ToLower(raw)
+			return nil
+		})
+	case "confirm", "rollback":
+		fs.Func("pending-until", "require a pending trial with this rollback deadline", func(raw string) error {
+			if _, err := time.Parse(time.RFC3339, raw); err != nil {
+				return err
+			}
+			pendingUntil = raw
+			return nil
+		})
+	}
+	fArgs, pos := splitMixedFlags(rest, map[string]bool{"--format": true, "--config": true, "--trial": true, "--pending-until": true, "--expect-plan": true})
 	if err := fs.Parse(fArgs); err != nil {
 		return inspection{}, usageError(err.Error())
 	}
@@ -125,11 +148,11 @@ func runInstall(args []string) (inspection, error) {
 	case "plan":
 		res, err = macos.InstallPlan(cfgPath)
 	case "apply":
-		res, err = macos.InstallApply(cfgPath, trial)
+		res, err = macos.InstallApply(cfgPath, trial, requireInactive, expectedPlan)
 	case "confirm":
-		res, err = macos.InstallConfirm(cfgPath)
+		res, err = macos.InstallConfirm(cfgPath, pendingUntil)
 	case "rollback":
-		res, err = macos.InstallRollback(cfgPath)
+		res, err = macos.InstallRollback(cfgPath, pendingUntil)
 	default:
 		return inspection{}, usageError("unknown install subcommand " + sub)
 	}

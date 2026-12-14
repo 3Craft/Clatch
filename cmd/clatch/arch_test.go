@@ -22,16 +22,19 @@ func TestPackageLayeringAndBoundaries(t *testing.T) {
 	allowedInternalImports := map[string][]string{
 		"cmd/clatch":                    {"internal/bootstrap", "internal/cli"},
 		"cmd/clatch-reader":             {"internal/client/maccli", "internal/macreader"},
-		"internal/macreader":            {"internal/bootstrap", "internal/client", "internal/policy"},
+		"internal/macreader":            {"internal/bootstrap", "internal/client", "internal/macos", "internal/macreader/protocol", "internal/policy"},
+		"internal/macreader/protocol":   {},
+		"cmd/clatch-desktop-helper":     {"internal/client/linuxcli"},
+		"internal/client/linuxcli":      {"internal/client", "internal/deploy", "internal/geoip", "internal/health", "internal/policy", "internal/system"},
 		"internal/identity":             {},
 		"internal/system":               {},
 		"internal/winguard":             {},
-		"internal/client":               {"internal/winguard"},
-		"internal/client/winhost":       {"internal/client", "internal/policy", "internal/system", "internal/winguard"},
-		"internal/client/maccli":        {"internal/geoip", "internal/identity", "internal/client", "internal/system"},
-		"apps/desktop":                  {"internal/client", "internal/client/winhost", "internal/client/maccli", "apps/desktop/internal/shell"},
+		"internal/client":               {"internal/geoip", "internal/winguard"},
+		"internal/client/winhost":       {"internal/client", "internal/health", "internal/policy", "internal/system", "internal/winguard"},
+		"internal/client/maccli":        {"internal/health", "internal/macreader/protocol", "internal/policy", "internal/geoip", "internal/identity", "internal/client", "internal/system"},
+		"apps/desktop":                  {"internal/client", "internal/client/winhost", "internal/client/maccli", "internal/client/linuxcli", "apps/desktop/internal/shell"},
 		"apps/desktop/internal/ui":      {"internal/client", "apps/desktop/assets", "apps/desktop/internal/i18n"},
-		"apps/desktop/internal/shell":   {"internal/client", "apps/desktop/assets", "apps/desktop/internal/ui", "apps/desktop/internal/i18n", "apps/desktop/internal/wintray"},
+		"apps/desktop/internal/shell":   {"internal/client", "internal/system", "apps/desktop/assets", "apps/desktop/internal/ui", "apps/desktop/internal/i18n", "apps/desktop/internal/wintray"},
 		"apps/desktop/internal/wintray": {},
 		"apps/desktop/internal/i18n":    {"internal/client"},
 		"apps/desktop/assets":           {},
@@ -112,7 +115,7 @@ func TestCanonicalExitAndAtomicWriteHygiene(t *testing.T) {
 		"internal/macos/stage.go": true, // writes ephemeral staging files inside os.MkdirTemp
 	}
 	// Each command owns its exit status at a single entry point.
-	exits := map[string]int{"cmd/clatch/main.go": 0, "cmd/clatch-reader/main_darwin.go": 0}
+	exits := map[string]int{"cmd/clatch/main.go": 0, "cmd/clatch-reader/main_darwin.go": 0, "cmd/clatch-desktop-helper/main_linux.go": 0}
 	fset := token.NewFileSet()
 
 	for _, dir := range []string{"cmd", "internal", "apps/desktop"} {

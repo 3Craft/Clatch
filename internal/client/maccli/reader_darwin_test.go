@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -62,6 +63,12 @@ func TestReaderAccess(t *testing.T) {
 		{"add", uid, uid}, {"remove", uid, uid}, {"pause", uid, uid}, {"resume", uid, uid},
 		{"status\n", uid, uid}, {"show ", uid, uid}, {"show\x00", uid, uid}, {"show --config /tmp/file", uid, uid},
 		{"blocks\n", uid, uid}, {"blocks --interface en0", uid, uid}, {"enable-pflog", uid, uid},
+		{"health", uid, uid}, {"explain", uid, uid}, {"explain ::1", uid, uid},
+		{"plan --config /tmp", uid, uid}, {"install apply", uid, uid}, {"plan", uid + 1, uid},
+		{"explain 192.0.2.1", uid + 1, uid}, {"explain 192.0.2.1", uid, uid + 1},
+		{"explain 192.0.2.1/32", uid, uid}, {"explain 192.0.2.1\n", uid, uid},
+		{"explain 010.0.0.1", uid, uid}, {"explain 255.255.255.255x", uid, uid},
+		{"explain --config /tmp/a", uid, uid}, {"explain host.example", uid, uid},
 	} {
 		calls := 0
 		_, err := roundTripReader(t, tc.action, tc.clientUID, tc.serverUID, func(context.Context, string) ([]byte, error) {
@@ -71,6 +78,52 @@ func TestReaderAccess(t *testing.T) {
 		if err == nil || calls != 0 {
 			t.Fatalf("accepted %+v: %d calls, err=%v", tc, calls, err)
 		}
+	}
+}
+
+func TestReaderPlanAndPendingTrial(t *testing.T) {
+	uid := uint32(os.Geteuid())
+	h := Host{query: func(_ context.Context, action string) (reply, error) {
+		return roundTripReader(t, action, uid, uid, func(_ context.Context, verb string) ([]byte, error) {
+			if verb == "plan" {
+				return []byte(`{"mode":"macos","guard_mode":"pf-single-layer","anchor":"custom.guard","direct_networks":2,"tun_devices":[],"syntax_valid":true,"config":"/private/file","plan_sha256":"` + planDigest + `"}`), nil
+			}
+			return []byte(trialGuard), nil
+		})
+	}}
+	status, err := h.Status(t.Context())
+	if err != nil || status.State != "pending" || status.ExpiresAt != "2099-01-02T03:04:05Z" || bytes.Contains(encode(t, status), []byte("private")) {
+		t.Fatalf("unexpected pending status: %+v, %v", status, err)
+	}
+	plan, err := h.query(t.Context(), "plan")
+	if err != nil || plan.Plan == nil || plan.Plan.Digest != planDigest || bytes.Contains(encode(t, plan), []byte("private")) {
+		t.Fatalf("unexpected plan: %+v, %v", plan, err)
+	}
+}
+
+func TestReaderExplanation(t *testing.T) {
+	uid := uint32(os.Geteuid())
+	report := []byte(`{"mode":"macos","live":true,"live_matches_config":false,"config":"/private/config",
+		"verdict":{"address":"203.0.113.9","decision":"allow_direct","matched_prefix":"203.0.113.0/24"},
+		"live_verdict":{"address":"203.0.113.9","decision":"deny_egress","explanation":"private"}}`)
+	h := Host{query: func(_ context.Context, action string) (reply, error) {
+		r, err := roundTripReader(t, action, uid, uid, func(_ context.Context, verb string) ([]byte, error) {
+			if verb != action {
+				t.Errorf("unexpected query %q", verb)
+			}
+			return report, nil
+		})
+		if bytes.Contains(encode(t, r), []byte("private")) {
+			t.Fatal("forwarded private report")
+		}
+		return r, err
+	}}
+	want := client.Explanation{Address: "203.0.113.9", Decision: "deny_egress", Live: true, Mismatch: true}
+	if got, err := h.Explain(t.Context(), netip.MustParseAddr(want.Address)); err != nil || got != want {
+		t.Fatalf("projected explanation: %+v, %v", got, err)
+	}
+	if _, err := h.Explain(t.Context(), netip.MustParseAddr("203.0.113.8")); !errors.Is(err, client.ErrReaderQuery) {
+		t.Fatalf("accepted different address: %v", err)
 	}
 }
 

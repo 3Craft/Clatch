@@ -112,7 +112,11 @@ end run`
 		}
 		return out, err
 	}}
-	list, err := host.Add(t.Context(), networks[0])
+	out, err := host.authorized(t.Context(), request{action: "add", cidr: networks[0]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := decodeWhitelist(out, "add")
 	if err != nil || !slices.Equal(list.Networks, networks) {
 		t.Fatalf("read %d entries, want %d: %v", len(list.Networks), count, err)
 	}
@@ -156,6 +160,77 @@ func TestTrustAndVersionGate(t *testing.T) {
 			out, err := cmd.CombinedOutput()
 			if (err == nil) != tc.pass {
 				t.Fatalf("preflight: %v: %s", err, out)
+			}
+		})
+	}
+}
+
+// Exercise the first-run gate in a private tree with a non-privileged fake
+// CLI. A missing flag or pre-existing file must stop before either init.
+func TestTrialScriptPreventsPartialSetup(t *testing.T) {
+	script, err := (request{action: "start-trial", proxyIP: "192.0.2.9"}).command()
+	if err != nil {
+		t.Fatal(err)
+	}
+	script = strings.ReplaceAll(script, "/etc/clatch", "${base}/clatch")
+	script = strings.ReplaceAll(script, `$(/usr/bin/stat -f %u "$dir")`, "0")
+	const fakeCLI = `#!/bin/sh
+if [ "$*" = "help --json" ]; then
+  printf '%s' "$helpJSON"
+  exit
+fi
+echo "$*" >> "$base/events"
+if [ "$1 $2" = "install plan" ]; then
+  if [ "$fail" = yes ]; then exit 1; fi
+  echo '{"plan_sha256":"` + planDigest + `"}'
+  exit
+fi
+if [ "$1" = "status" ]; then echo 'status report'; else echo 'private'; fi
+`
+	for _, scenario := range []string{"ok", "old", "config", "policy", "failed-plan"} {
+		t.Run(scenario, func(t *testing.T) {
+			base := t.TempDir()
+			cli := filepath.Join(base, "cli")
+			if err := os.WriteFile(cli, []byte(fakeCLI), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "config" || scenario == "policy" {
+				if err := os.Mkdir(filepath.Join(base, "clatch"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(base, "clatch", scenario+".json"), []byte("existing"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			help := `["--require-inactive","--pending-until","--expect-plan"]`
+			if scenario == "old" {
+				help = `["--trial"]`
+			}
+			cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", "set -eu\n"+script)
+			cmd.Env = []string{"cli=" + cli, "base=" + base, "helpJSON=" + help}
+			if scenario == "failed-plan" {
+				cmd.Env = append(cmd.Env, "fail=yes")
+			}
+			out, err := cmd.Output()
+			if (err == nil) != (scenario == "ok") || err == nil && string(out) != "status report\n" {
+				t.Fatalf("trial: %s, %v", out, err)
+			}
+			events, _ := os.ReadFile(filepath.Join(base, "events"))
+			got := string(events)
+			switch scenario {
+			case "ok":
+				if strings.Contains(got, "--force") || !strings.Contains(got, "init policy --networks 192.0.2.9/32") ||
+					!strings.Contains(got, "install plan --json\ninstall apply --trial 600 --require-inactive --expect-plan "+planDigest+" --json\nstatus --json\n") {
+					t.Fatal(got)
+				}
+			case "failed-plan":
+				if !strings.HasSuffix(got, "install plan --json\n") {
+					t.Fatal(got)
+				}
+			default:
+				if len(events) != 0 {
+					t.Fatalf("attempted to overwrite configuration: %s", got)
+				}
 			}
 		})
 	}
