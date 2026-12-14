@@ -59,6 +59,7 @@ func (a *application) bindPreferences() {
 		}
 	}
 	m.Options.Set(o)
+	m.Control.ConfigureScore(o.ScoreSettings, client.ScoreKeys{}, false)
 	if m.Control.State().Mac {
 		// AppKit reads the activation policy when the event loop starts.
 		setDockPolicy(o.HideDockIcon)
@@ -132,6 +133,11 @@ func (a *application) notify(st client.State, l i18n.Locale) {
 	}
 	prev, retry := a.lastState, a.lastRetry
 	a.lastState, a.lastRetry = st.Status.State, st.Retrying
+	previousAlert := a.lastScoreAlert
+	a.lastScoreAlert = ""
+	if st.Score.Grade == client.ScoreDanger || st.Score.Grade == client.ScoreWarning || st.Score.Unexpected || st.Score.WrongCountry {
+		a.lastScoreAlert = l.ScoreLabel(st.Score)
+	}
 	if !a.model.Options.Peek().Notify {
 		return
 	}
@@ -141,6 +147,8 @@ func (a *application) notify(st client.State, l i18n.Locale) {
 		body = l.Text("Protection has not resumed. Clatch is retrying.", "防护尚未恢复，Clatch 正在重试。")
 	case (prev == "paused" || prev == "pending" || prev == "healthy") && (st.Status.State == "degraded" || st.Status.State == "" && st.Problem != nil):
 		body = l.Text("Please verify the protection rules on this device.", "请重新核验此设备的防护规则。")
+	case a.lastScoreAlert != "" && previousAlert != a.lastScoreAlert:
+		body = l.Text("Exit IP · ", "出口 IP · ") + a.lastScoreAlert + l.Text(". See Diagnostics for details.", "，请查看诊断详情。")
 	default:
 		return
 	}

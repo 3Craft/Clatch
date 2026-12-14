@@ -17,6 +17,7 @@ const (
 	Diagnostics
 	Settings
 	Setup
+	ScoreSettings
 	BarHeight = 60
 )
 
@@ -79,6 +80,8 @@ func (m *Model) Panel() {
 						m.diagnostics(l)
 					case Settings:
 						m.settings(l)
+					case ScoreSettings:
+						m.scoreSettings(l)
 					case Setup:
 						m.setup(l)
 					}
@@ -154,7 +157,7 @@ func (m *Model) titleBar(l i18n.Locale) {
 		title := t("Settings", "设置")
 		ui.Button("").Label(title).Tooltip(title).Style(plain, s.Padding(9), s.TextColor(accent),
 			s.Background(func() s.Color {
-				if m.page.Get() == Settings {
+				if m.page.Get() == Settings || m.page.Get() == ScoreSettings {
 					return tint
 				}
 				return s.Transparent

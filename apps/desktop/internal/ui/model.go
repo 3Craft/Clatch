@@ -39,6 +39,8 @@ type Model struct {
 	Options                       *ui.Signal[Options]
 	OptionsError                  *ui.Signal[string]
 	SaveOptions                   func(Options) error
+	scoreKeys                     client.ScoreKeys
+	autoScore                     bool
 	Reveal                        func()
 }
 

@@ -2,17 +2,19 @@ package ui
 
 import (
 	"clatch-gateway/apps/desktop/internal/i18n"
+	"clatch-gateway/internal/client"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Login is owned by the OS. Only UI preferences use appearance.json.
 type Options struct {
-	Theme        string
-	HideDockIcon bool
-	ShowTrayIcon bool
-	Notify       bool
-	Login        bool `json:"-"`
+	ScoreSettings client.ScoreSettings
+	Theme         string
+	HideDockIcon  bool
+	ShowTrayIcon  bool
+	Notify        bool
+	Login         bool `json:"-"`
 }
 
 func DefaultOptions() Options {
@@ -115,6 +117,14 @@ func (m *Model) settings(l i18n.Locale) {
 			ui.Text(t("Gateway reads and changes require system authorization.", "读取和修改网关配置均需系统授权。")).Style(caption)
 		}
 		m.feedback(l, false)
+		if !st.Linux {
+			ui.Divider()
+			ui.Row().Children(func() {
+				ui.Text(t("Exit IP score", "出口 IP 评分")).Style(heading)
+				ui.Spacer()
+				ui.Button(t("Configure scoring…", "配置评分…")).OnClick(func() { m.Navigate(ScoreSettings) })
+			})
+		}
 		ui.Divider()
 		ui.Row().Children(func() {
 			ui.Text(t("Quitting the desktop app leaves installed rules in place.", "退出桌面端后，已安装的规则仍然保留。")).Style(caption, grow)

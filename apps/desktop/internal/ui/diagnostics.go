@@ -45,6 +45,9 @@ func (m *Model) diagnostics(l i18n.Locale) {
 			note += t(" Proxy testing requires a local system proxy.", "代理检查需要系统配置本机代理。")
 		}
 		ui.Text(note).Style(caption)
+		if !st.Linux {
+			m.scoreCard(l, true)
+		}
 		ui.Divider()
 		ui.Text(t("Can this IP connect directly?", "这个 IP 能直连吗？")).Style(heading)
 		submit := func() { m.Control.Request(client.ExplainAddress, m.address.Peek()) }

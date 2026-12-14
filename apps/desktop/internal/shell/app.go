@@ -22,6 +22,7 @@ type application struct {
 	quitting, listAuthorization bool
 	expiryCheck                 *time.Timer
 	lastState                   string
+	lastScoreAlert              string
 	lastRetry                   bool
 }
 

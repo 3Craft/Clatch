@@ -311,6 +311,18 @@ Use the tray or menu bar to check connectivity, pause or resume, and open the li
 
 [Diagnostics](./assets/desktop/diagnostics-en.png), [Settings](./assets/desktop/settings-en.png), [Pause](./assets/desktop/paused-en.png) and [Setup](./assets/desktop/setup-en.png) show sample data. The operating system draws the window controls separately.
 
+### Exit IP score on macOS and Windows
+
+1. Open **Diagnostics → Configure**. Enter the public IPv4 websites should see and a two-letter country or region code. Optionally enter your known direct ISP IPv4. A VPS may have different inbound and outbound addresses.
+2. Use a loopback HTTP proxy such as `127.0.0.1:7890`. A failed proxy connection stops the request. Entering `TUN` follows system routes, which may connect directly if the tunnel does not capture the request.
+3. Supply an AbuseIPDB key for a numeric score. The proxycheck.io key is optional. Save, then select **Check IP** in Diagnostics. Saving does not start a probe.
+
+Addresses, region and proxy settings are stored locally in `appearance.json`. Keys, results and the repeat option stay in memory. Each probe obtains the exit IPv4 from ip.fm and queries proxycheck.io and, with a key, AbuseIPDB for that address. Missing location data triggers an ipwho.is lookup. Complete reputation results for the same exit are reused for up to ten minutes. Optional ten-minute repeats run only while protection is healthy and idle. After pausing protection or changing score settings, start again with a manual check.
+
+An exact IPv4 match earns 30 points and the expected region earns 15. AbuseIPDB confidence over 90 days and proxycheck.io risk earn up to 30 and 15 respectively, decreasing linearly as risk rises, rounded to whole points. Network type contributes 10 for residential or mobile, 8 for business or institutional, 5 for hosting and 0 for proxy, VPN or Tor.
+
+Green (Safe) starts at 80, yellow (Warning) at 50 and red (Danger) covers lower scores. An unexpected exit or region triggers at least a warning. A known direct address immediately triggers danger and skips reputation queries. Missing evidence or conflicting locations prevent a total. The result covers only the probe’s exit. It cannot verify other applications’ routes or account safety and never changes firewall policy.
+
 <a id="linux-desktop"></a>
 
 ### Linux gateway desktop app
