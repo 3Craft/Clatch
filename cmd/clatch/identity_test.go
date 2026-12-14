@@ -24,6 +24,9 @@ func TestDesktopPackagingIdentities(t *testing.T) {
 	for path, expected := range map[string][]string{
 		"macos/Info.plist": {
 			`<key>CFBundleIdentifier</key><string>` + identity.Menu + `</string>`,
+			`<key>CFBundleName</key><string>Clatch</string>`,
+			`<key>CFBundleDisplayName</key><string>Clatch</string>`,
+			`<key>CFBundleExecutable</key><string>Clatch</string>`,
 		},
 		"macos/package.sh": {
 			`sign "$binary" ` + identity.CLI,

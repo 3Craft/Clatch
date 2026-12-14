@@ -32,7 +32,7 @@ jobs:
         with:
           go-version-file: apps/desktop/go.mod
           cache: false
-      - run: make -j2 windows-desktop
+      - run: make -j2 windows-desktop linux-desktop VERSION="$GITHUB_REF_NAME"
       - uses: actions/upload-artifact@v7
         with:
           name: release-binaries
@@ -40,6 +40,7 @@ jobs:
             dist/clatch-linux-*
             dist/clatch-windows-*.exe
             dist/clatch-desktop-windows-*.exe
+            dist/clatch-desktop-linux-*.tar.gz
           if-no-files-found: error
 
   macos:
@@ -100,15 +101,17 @@ jobs:
           esac
           cat >> macos-release.md <<'NOTES'
 
-          **Mac upgrades** — Update the CLI, ClatchMenu and its bundled reader together. Existing PF anchors and watch jobs keep their names until you opt in. Run `sudo clatch install migrate-identity` to preview the migration.
+          **Mac upgrades** — Update the CLI, Clatch.app and its bundled reader together. Existing PF anchors and watch jobs keep their names until you opt in. Run `sudo clatch install migrate-identity` to preview the migration.
+
+          **Linux desktop** — On a systemd gateway with GTK 4.14+, pkexec and a graphical polkit agent, extract the desktop archive for your CPU. Run `./install.sh --check` and then `sudo ./install.sh` inside the extracted directory. Start `clatch-desktop` as your regular user. The desktop installer leaves existing gateway installations untouched. For first-time setup, prepare a root-owned `/root/gateway-profile.json` for the bundled CLI.
           NOTES
           printf '\n[Mac upgrade guide](%s/blob/%s/docs/guide.md#macos-identity) · [Mac 升级指南](%s/blob/%s/docs/guide.zh_CN.md#macos-identity)\n' \
             "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA" >> macos-release.md
           make finalize-release MACOS_ZIP_SUFFIX="$suffix"
           cd dist
           sha256sum -c SHA256SUMS
-          test "$(wc -l < SHA256SUMS)" -eq 12
-          test "$(find . -type f | wc -l)" -eq 13
+          test "$(wc -l < SHA256SUMS)" -eq 14
+          test "$(find . -type f | wc -l)" -eq 15
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3

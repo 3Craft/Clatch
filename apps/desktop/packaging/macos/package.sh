@@ -66,18 +66,18 @@ xcrun lipo "$reader" -verify_arch "$arch"
 # CFBundleShortVersionString accepts a dotted numeric version even for CI or prerelease builds.
 version=${version%%[-+]*}
 if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then version=0.0.0; fi
-app="$work/ClatchMenu.app"
+app="$work/Clatch.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Helpers"
 helper="$app/Contents/Helpers/clatch-reader"
 cp "$reader" "$helper"
 cp "$base/install-reader.sh" "$app/Contents/Resources/"
-cp "$binary" "$app/Contents/MacOS/ClatchMenu"
+cp "$binary" "$app/Contents/MacOS/Clatch"
 cp "$base/Info.plist" "$app/Contents/Info.plist"
 plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"
 
-iconset="$work/ClatchMenu.iconset"
+iconset="$work/Clatch.iconset"
 mkdir "$iconset"
 for size in 16 32 128 256 512; do
     for scale in 1 2; do
@@ -88,7 +88,7 @@ for size in 16 32 128 256 512; do
             --out "$iconset/icon_${size}x${size}${scale_suffix}.png" >/dev/null
     done
 done
-iconutil -c icns "$iconset" -o "$app/Contents/Resources/ClatchMenu.icns"
+iconutil -c icns "$iconset" -o "$app/Contents/Resources/Clatch.icns"
 
 menu_id=$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist")
 sign "$helper" work.ontology.clatch.reader
@@ -109,7 +109,7 @@ if [[ $mode == zip ]]; then
     echo "Built $archive"
 else
     # Do not merge old Swift resources or a previous signature into this bundle.
-    dest="$out/ClatchMenu.app"
+    dest="$out/${app##*/}"
     if [[ -e $dest ]]; then mv "$dest" "$work/previous.app"; fi
     if ! mv "$app" "$dest"; then
         if [[ -e $work/previous.app ]]; then mv "$work/previous.app" "$dest"; fi
