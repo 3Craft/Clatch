@@ -29,9 +29,9 @@ Choose the guide for the machine that will run Clatch. Each guide covers the ava
 
 | Where will it run? | What will it protect? | Setup |
 | --- | --- | --- |
-| Linux gateway with systemd | Devices that use your Debian or Ubuntu machine as their gateway | [Set up a Linux gateway](./docs/guide.md#linux) |
+| Linux gateway with systemd | Devices that use your Debian or Ubuntu machine as their gateway | [Set up a Linux gateway](./docs/guide.md#linux) · [Desktop app](./docs/guide.md#linux-desktop) |
 | OpenWrt router | Traffic leaving the router through a protected WAN interface | [Set up OpenWrt](./docs/guide.md#openwrt) |
-| Mac | Traffic from the Mac itself, with an optional menu bar app | [Set up macOS](./docs/guide.md#macos) |
+| Mac | Traffic from the Mac itself, with an optional desktop app | [Set up macOS](./docs/guide.md#macos) |
 | Windows x64 or ARM64 | This PC’s outgoing traffic when apps use a local HTTP or SOCKS proxy | [Desktop app](./docs/guide.md#windows-desktop) · [Command line](./docs/guide.md#windows-cli) |
 
 > [!TIP]
@@ -41,13 +41,13 @@ Choose the guide for the machine that will run Clatch. Each guide covers the ava
 
 ## Desktop previews
 
-The [Windows app](./docs/guide.md#windows-desktop) and [Mac menu bar](./docs/guide.md#macos-menu) both let you check status, pause or resume protection, manage the whitelist, update GeoIP CN and view the block log. In the [Windows editor](./docs/assets/desktop/windows-list-en.png), choose **Apply changes…** to review the allowed networks and confirm. In the [Mac editor](./docs/assets/desktop/whitelist-en.png), changes take effect after confirmation and authorization.
+[macOS](./docs/guide.md#macos-menu), [Windows](./docs/guide.md#windows-desktop) and [Linux single-arm gateways](./docs/guide.md#linux-desktop) share one desktop interface. Verify protection, test a connection or pause from **Overview**. Check an IP under **Diagnostics**. **Direct list** changes take effect after confirmation and authorization on Mac and Linux. Windows keeps a draft until you review and confirm **Apply changes…**.
 
-| Windows desktop | macOS menu bar |
-| :---: | :---: |
-| [<img src="./docs/assets/desktop/windows-en.png" width="280" alt="Windows protection panel with WFP status, whitelist and block log controls">](./docs/assets/desktop/windows-en.png) | [<img src="./docs/assets/desktop/menu-en.png" width="260" alt="Mac packet filter status, proxy interface and pause controls">](./docs/assets/desktop/menu-en.png) |
+| macOS overview | Windows direct list | Linux gateway |
+| :---: | :---: | :---: |
+| [<img src="./docs/assets/desktop/macos-en.png" width="320" alt="macOS overview">](./docs/assets/desktop/macos-en.png) | [<img src="./docs/assets/desktop/windows-list-en.png" width="320" alt="Windows direct list">](./docs/assets/desktop/windows-list-en.png) | [<img src="./docs/assets/desktop/linux-en.png" width="320" alt="Linux gateway">](./docs/assets/desktop/linux-en.png) |
 
-These previews use sample data. See the [desktop build guide](./apps/desktop/README.md) and [upgrade or roll back the app](./docs/guide.md#desktop-rollback).
+Previews use sample data and show application content only. The OS supplies window controls. See the [desktop build guide](./apps/desktop/README.md) and [upgrade or roll back the app](./docs/guide.md#desktop-rollback).
 
 ## Check a connection
 
@@ -68,7 +68,7 @@ To change direct destinations on Linux, OpenWrt or macOS, see [manage the direct
 Found a setup step that doesn't work on your device? [Open an issue](https://github.com/3Craft/Clatch/issues/new/choose) to report a bug, suggest a feature, flag a documentation problem or ask a question. To submit a fix, see the [contributing guide](./CONTRIBUTING.md) and [PR template](./.github/PULL_REQUEST_TEMPLATE.md).
 
 - **Connection problems:** Tell us which device runs Clatch, how apps reach the proxy and which connections you expected to work when the proxy went offline.
-- **Desktop changes:** Include the steps you took and a screenshot with sample data. Note whether you tested on Windows or macOS.
+- **Desktop changes:** Include the steps you took and a screenshot with sample data. Note whether you tested on Windows, macOS or Linux.
 - **Guides and translations:** Link to the exact step and suggest wording that would have helped you.
 
 ### Thanks to our contributors

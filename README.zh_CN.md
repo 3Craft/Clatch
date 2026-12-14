@@ -29,9 +29,9 @@ Clatch 配合你现有的代理使用。在 Linux 和 OpenWrt 上，即使 Clatc
 
 | 装在哪里？ | 保护哪些流量？ | 安装指南 |
 | --- | --- | --- |
-| 使用 systemd 的 Linux 网关 | 以这台 Debian 或 Ubuntu 主机为网关的设备流量 | [配置 Linux 网关](./docs/guide.zh_CN.md#linux) |
+| 使用 systemd 的 Linux 网关 | 以这台 Debian 或 Ubuntu 主机为网关的设备流量 | [配置 Linux 网关](./docs/guide.zh_CN.md#linux) · [桌面端](./docs/guide.zh_CN.md#linux-desktop) |
 | OpenWrt 路由器 | 经受保护的 WAN 接口离开路由器的流量 | [配置 OpenWrt](./docs/guide.zh_CN.md#openwrt) |
-| Mac | 这台 Mac 自身的流量，可选装菜单栏客户端 | [配置 macOS](./docs/guide.zh_CN.md#macos) |
+| Mac | 这台 Mac 自身的流量，可选装桌面客户端 | [配置 macOS](./docs/guide.zh_CN.md#macos) |
 | Windows x64 或 ARM64 | 应用使用本机 HTTP 或 SOCKS 代理时，这台电脑的出站流量 | [图形客户端](./docs/guide.zh_CN.md#windows-desktop) · [命令行](./docs/guide.zh_CN.md#windows-cli) |
 
 > [!TIP]
@@ -41,13 +41,13 @@ Clatch 配合你现有的代理使用。在 Linux 和 OpenWrt 上，即使 Clatc
 
 ## 预览桌面客户端
 
-[Windows 客户端](./docs/guide.zh_CN.md#windows-desktop)和 [Mac 菜单栏](./docs/guide.zh_CN.md#macos-menu)都可以查看防护状态、暂停或恢复防护、管理白名单、更新 GeoIP CN 和查看拦截日志。[Windows 白名单](./docs/assets/desktop/windows-list-zh.png)修改后点**应用更改…**，核对放行范围并确认。[Mac 白名单](./docs/assets/desktop/whitelist-zh.png)在确认并授权后立即生效。
+[macOS](./docs/guide.zh_CN.md#macos-menu)、[Windows](./docs/guide.zh_CN.md#windows-desktop) 和 [Linux 单臂网关](./docs/guide.zh_CN.md#linux-desktop)共用一套桌面界面。在**防护概览**核验规则、检查连接或暂停防护。在**诊断**查询单个 IP。**直连名单**修改后，Mac 和 Linux 经确认授权立即生效，Windows 保留草稿，点**应用更改…**后核对并确认。
 
-| Windows 桌面 | macOS 菜单栏 |
-| :---: | :---: |
-| [<img src="./docs/assets/desktop/windows-zh.png" width="280" alt="Windows 防护面板显示 WFP 核验状态、白名单和日志入口">](./docs/assets/desktop/windows-zh.png) | [<img src="./docs/assets/desktop/menu-zh.png" width="260" alt="Mac 菜单栏显示包过滤器状态、代理接口和暂停选项">](./docs/assets/desktop/menu-zh.png) |
+| macOS 防护概览 | Windows 直连名单 | Linux 网关 |
+| :---: | :---: | :---: |
+| [<img src="./docs/assets/desktop/macos-zh.png" width="320" alt="macOS 防护概览">](./docs/assets/desktop/macos-zh.png) | [<img src="./docs/assets/desktop/windows-list-zh.png" width="320" alt="Windows 直连名单">](./docs/assets/desktop/windows-list-zh.png) | [<img src="./docs/assets/desktop/linux-zh.png" width="320" alt="Linux 网关">](./docs/assets/desktop/linux-zh.png) |
 
-预览使用示例数据。另见[桌面端构建指南](./apps/desktop/README.md#zh-cn)和[客户端升级与回退](./docs/guide.zh_CN.md#desktop-rollback)。
+预览使用示例数据，只显示应用内容。窗口按钮由系统提供。另见[桌面端构建指南](./apps/desktop/README.md#zh-cn)和[升级与回退](./docs/guide.zh_CN.md#desktop-rollback)。
 
 ## 装好后怎么检查
 
@@ -68,7 +68,7 @@ Clatch 配合你现有的代理使用。在 Linux 和 OpenWrt 上，即使 Clatc
 照着指南操作，却在某一步卡住了？欢迎[提交 Issue](https://github.com/3Craft/Clatch/issues/new/choose)，选择故障报告、功能建议、文档反馈或使用问题。想直接动手改进 Clatch，可以先看[贡献指南](./CONTRIBUTING.md#zh-cn)和 [PR 模板](./.github/PULL_REQUEST_TEMPLATE.md)。
 
 - **连接问题**：Clatch 装在哪台设备上？应用怎么连接代理？代理掉线后，你希望哪些连接还能用，哪些应该被拦截？
-- **桌面客户端**：说明在 Windows 还是 macOS 上测试，附上操作步骤和使用示例数据的截图。
+- **桌面客户端**：注明测试平台和架构，附上操作步骤和使用示例数据的截图。
 - **文档与翻译**：贴出具体章节的链接，告诉我们哪一步容易误解，以及怎样写更清楚。
 
 ### 感谢贡献者

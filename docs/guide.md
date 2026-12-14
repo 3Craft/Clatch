@@ -4,7 +4,7 @@
 
 **Install**  [Requirements](#requirements) · [Linux gateway](#linux) · [OpenWrt router](#openwrt) · [macOS host](#macos) · [Windows host](#windows)
 
-**Desktop**  [Mac menu bar](#macos-menu) · [Windows app](#windows-desktop) · [Upgrade and rollback](#desktop-rollback) · [Desktop development](../apps/desktop/README.md)
+**Desktop**  [Using Clatch](#desktop) · [Linux gateway](#linux-desktop) · [Mac app](#macos-menu) · [Windows app](#windows-desktop) · [Upgrade and rollback](#desktop-rollback) · [Desktop development](../apps/desktop/README.md)
 
 **Operate**  [Status and diagnostics](#operations) · [Health checks](#health) · [Direct whitelist](#whitelist) · [Upgrade and uninstall](#upgrade)
 
@@ -24,7 +24,7 @@ LAN clients ─▶ Proxy (TPROXY / TUN) ─▶ nftables guard ─▶ TCX eBPF eg
 ```
 
 Clatch uses Go for configuration, kernel state, and operations, and C for the
-eBPF packet classifier. The optional macOS and Windows apps share a MyGo interface. Project source is licensed under GPL-2.0-only. Dependencies retain their upstream licenses.
+eBPF packet classifier. The desktop clients for macOS, Windows and Linux single-arm gateways share a MyGo interface. Project source is licensed under GPL-2.0-only. Dependencies retain their upstream licenses.
 
 <a id="requirements"></a>
 
@@ -287,6 +287,50 @@ policy.
    clatch tproxy stop
    ```
 
+<a id="desktop"></a>
+
+## Using the desktop app
+
+**Overview** shows the scope of protection and the last read time. **Verify rules** reads system state. **Check connection** separately issues DNS and HTTPS requests. Default targets are `www.baidu.com` and `ip.fm`. Some platforms support configured targets. Policy can intentionally block the direct test. Missing evidence of a proxy exit can leave the proxy test untested. Check your everyday apps as well.
+
+Enter one IPv4 address in **Diagnostics**. Mac and Linux compare the live rule with the configured policy. Windows uses the current draft, including unapplied edits. For blocked destinations, **Review in list** only fills in the address. Allowing a network affects all apps and ports, including clients behind a Linux gateway. Mac and Windows collect blocks while the log window is open and clear them on close. Linux shows the gateway’s cumulative drop count when available.
+
+Open the gear for language, appearance, login, notifications and pause duration (15 minutes by default). Login starts the client. The Mac watch service is managed separately.
+
+Both icons are visible by default. In **Settings**, you can hide the Dock icon and turn off the menu bar icon independently. Changes take effect immediately and persist across launches. On Windows, these options control the taskbar and system tray icons. On Ubuntu, hiding the Dock icon works only on X11 and has no effect on Wayland. The top bar icon requires AppIndicator or another compatible tray host.
+
+Use the tray or menu bar to check connectivity, pause or resume, and open the list or settings. With the tray icon off or unavailable, Clatch shows its window at login and quits when you close the main window. On Linux, use the tray menu at least once before closing to keep the client running. If both icons are hidden, launch Clatch again to restore a minimized window.
+
+| Action | macOS | Windows / Linux |
+| --- | --- | --- |
+| Overview, direct list, diagnostics | ⌘1, ⌘2, ⌘3 | Ctrl+1, Ctrl+2, Ctrl+3 |
+| Settings | ⌘, | Ctrl+, |
+| Search the list or focus the IP field in Diagnostics | ⌘F | Ctrl+F |
+| Verify rules | ⌘R | Ctrl+R |
+| Cancel a confirmation or return to Overview | Esc | Esc |
+
+[Diagnostics](./assets/desktop/diagnostics-en.png), [Settings](./assets/desktop/settings-en.png), [Pause](./assets/desktop/paused-en.png) and [Setup](./assets/desktop/setup-en.png) show sample data. The operating system draws the window controls separately.
+
+<a id="linux-desktop"></a>
+
+### Linux gateway desktop app
+
+Use the app on a local systemd single-arm gateway with GTK 4.14 or newer, a Vulkan driver or software renderer, `pkexec` and a desktop polkit authentication agent. Choose `clatch-desktop-linux-amd64.tar.gz` or `clatch-desktop-linux-arm64.tar.gz` for your CPU and check the archive against the same release’s `SHA256SUMS`. Alternatively, run `make linux-desktop` in the repository. This example uses amd64.
+
+```sh
+tar -xzf clatch-desktop-linux-amd64.tar.gz
+cd clatch-desktop-linux-amd64
+./install.sh --check
+sudo ./install.sh
+clatch-desktop
+```
+
+Launch the app as your regular user. The script installs the app, desktop entry, icon, restricted helper and a private installer CLI. Existing gateway installations and configurations stay intact. For an installed gateway, choose **Authorize verification** and **Refresh** in the direct list. Approve explicit reads, lookups, probes and changes through the system prompt. List edits apply immediately after confirmation and authorization.
+
+For a new gateway, have an administrator [prepare and check](#linux) `/root/gateway-profile.json`, the policy and proxy configuration. The files and parent directories must be root-owned with no group or other write access. Leave `/usr/local/sbin/clatch` and `/root/clatch-install` unused. From the local console, choose **Open setup**, review the interface, network and proxy settings, then confirm a 10-minute trial. The system schedules rollback for unconfirmed trials. Run the connection check and test client devices. Once rules are verified and probe results are available, choose **Keep protection…** and confirm, or **Roll back…**. Rollback preserves backups and may retain emergency protection. Have the administrator review recovery and backups before retrying. Manage trials with other backup paths through their original installer.
+
+[View the Linux gateway](./assets/desktop/linux-en.png)
+
 <a id="macos"></a>
 
 ## macOS Host Guard (PF)
@@ -347,20 +391,20 @@ For an existing installation using `/usr/local/bin/clatch` and `/etc/clatch/conf
 
 ```sh
 make macos-upgrade-plan   # Build in dist/macos-local and check signatures and versions without elevation or installation
-# Quit ClatchMenu and stop any foreground clatch watch you started yourself
+# Quit Clatch (formerly ClatchMenu) and stop any foreground clatch watch you started yourself
 make macos-upgrade        # Approve the terminal and macOS prompts to upgrade and open the new menu
 sudo /usr/local/bin/clatch guard verify
 ```
 
 Use `make macos-local-build` for a build only. All three targets include uncommitted changes, use `git describe --tags --always --dirty` for the CLI version unless you set `VERSION`, and skip notarization.
 
-The upgrade rebuilds from source, uses `clatch upgrade --from` for CLI backup and verification, runs the bundled reader installer and replaces the entire `~/Applications/ClatchMenu.app` bundle. Copies elsewhere stay in place. If reader authorization is cancelled or installation fails, the CLI has already been upgraded and the previous app stays in place. Resolve the error and rerun the upgrade. This leaves guard configuration, PF anchors and running watch jobs alone. For optional migration, see step 4 below.
+The upgrade rebuilds from source, uses `clatch upgrade --from` for CLI backup and verification, runs the bundled reader installer and installs `~/Applications/Clatch.app`. If only `ClatchMenu.app` is present in that directory, the upgrade replaces it with `Clatch.app`. If both names are present, only `Clatch.app` is updated. Copies elsewhere stay in place. If reader authorization is cancelled or installation fails, the CLI has already been upgraded and the previous app stays in place. Resolve the error and rerun the upgrade. This leaves guard configuration, PF anchors and running watch jobs alone. For optional migration, see step 4 below.
 
 #### Manual upgrade and optional identifier migration
 
 1. Back up the configuration and policy. Quit the old menu app. Upgrade the CLI at `/usr/local/bin/clatch` and replace the entire menu app. Keep a local console available. Stop any foreground `clatch watch` you started yourself.
-2. As the same desktop user, run `bash ClatchMenu.app/Contents/Resources/install-reader.sh` from the directory containing the verified app. After authorization the installer checks the new `work.ontology.clatch.reader` through the user's socket before retiring the matching `org.3craft.clatch.reader`. Conflicting accounts or changed files require manual review. The menu can query the old reader while the new job and socket are absent.
-3. Open ClatchMenu. It copies valid language and pause settings from `org.3craft.clatch.menu` only for missing keys in `work.ontology.clatch.menu`. It leaves the previous domain intact.
+2. As the same desktop user, run `bash Clatch.app/Contents/Resources/install-reader.sh` from the directory containing the verified app. After authorization the installer checks the new `work.ontology.clatch.reader` through the user's socket before retiring the matching `org.3craft.clatch.reader`. Conflicting accounts or changed files require manual review. The menu can query the old reader while the new job and socket are absent.
+3. Open Clatch. It copies valid language and pause settings from `org.3craft.clatch.menu` only for missing keys in `work.ontology.clatch.menu`. It leaves the previous domain intact.
 4. Optionally migrate the PF anchor and watch job with the following commands. This uses only `/etc/clatch/config.json`. Finish the trial installation, resume protection and verify the guard first. Review the preview before adding `--yes`.
 
 ```sh
@@ -375,28 +419,28 @@ Migration changes only the old default PF name and Clatch-managed watch labels. 
 
 <a id="macos-menu"></a>
 
-### Use the menu bar client
+### Mac desktop app
 
-Install and verify the [Mac host guard](#macos) first. The menu bar app requires macOS 13 or later and a compatible CLI at `/usr/local/bin/clatch`. It checks for `cli_schema_version` 1 in `version --json`. The executable, `/usr/local` and `/usr/local/bin` must be root-owned, free of symlinks and extended ACLs, and unwritable by group and others.
+Install the matching CLI from [Mac host guard](#macos) first. Verify existing protection or use Setup for a new installation. The desktop app requires macOS 13 or later and a compatible CLI at `/usr/local/bin/clatch`. It checks for `cli_schema_version` 1 in `version --json`. The executable, `/usr/local` and `/usr/local/bin` must be root-owned, free of symlinks and extended ACLs, and unwritable by group and others.
 
 On macOS, build the app with Go 1.27.3 or newer and the Apple Command Line Tools. Run these commands at the repository root.
 
 ```sh
 make macos-menu
-bash dist/ClatchMenu.app/Contents/Resources/install-reader.sh
-open dist/ClatchMenu.app
+bash dist/Clatch.app/Contents/Resources/install-reader.sh
+open dist/Clatch.app
 ```
 
 If a [release](https://github.com/3Craft/Clatch/releases) includes a desktop ZIP for your Mac, select `clatch-desktop-darwin-arm64` for Apple silicon or `clatch-desktop-darwin-amd64` for Intel. Compare `shasum -a 256` on that ZIP with the matching line in `SHA256SUMS` before extracting it. Archives ending in `-adhoc.zip` lack a Developer ID signature and Apple notarization. For a trusted local build, use the source instructions above. See [signing and packaging](../apps/desktop/README.md).
 
-For first-time setup, run `bash ClatchMenu.app/Contents/Resources/install-reader.sh` as the desktop user without `sudo`. Adjust the path to the verified app. The build steps above already include this command. Approve one administrator prompt. Run the same script again to update the reader after an upgrade.
+For first-time setup, run `bash Clatch.app/Contents/Resources/install-reader.sh` as the desktop user without `sudo`. Adjust the path to the verified app. The build steps above already include this command. Approve one administrator prompt. Run the same script again to update the reader after an upgrade.
 
 The reader starts on demand and exits when idle. Local processes running as this account can query protection and the whitelist and stream host-wide Clatch blocks through a Unix socket. This includes blocked traffic from other accounts. The reader opens no network port, supports no changes and never starts automatic repairs. If the reader is unavailable, queries report an error without asking for elevation.
 
-1. Open the menu for an automatic check of PF, proxy interfaces and direct network count. The panel shows the time of the check. Choose **Retry** if the query fails. Reopen the menu after changing rules elsewhere.
-2. Under **Watch service**, choose **Enable…**, confirm and authorize registration. **Loaded** describes the system job. Check protection separately at the top of the panel. **Disable…** removes only the watch service. Upgrade the CLI, menu app and reader together.
-3. Choose **Manage whitelist…** to view, refresh and search without administrator authorization. Add one IPv4 address or an aligned CIDR, or select an exact entry to remove. **Changes take effect immediately** after confirmation and authorization. Keep at least one entry. Removing a proxy endpoint may break connectivity. A message will identify an existing network that already covers the address. Reopen the panel after a change.
-4. To allow direct connections temporarily, enter a positive number of minutes and confirm **Pause protection**. The default is 15 minutes. Quitting leaves both the guard and any pause schedule in place. An open panel checks recovery automatically after expiry. Choose **Resume now** before editing a paused policy. If recovery fails, run `sudo /usr/local/bin/clatch resume` and check `sudo /usr/local/bin/clatch status`.
+1. Startup verifies protection. **Overview** shows the last read and direct network count. **Diagnostics** shows PF status and proxy interfaces. For first use, connect your TUN proxy, choose **Open setup** and enter the remote proxy IPv4 for a new policy, or use your existing configuration. Review the preview and confirm a 10-minute trial. Check connectivity and test your apps, then confirm verified protection or roll back. Unconfirmed trials are scheduled to roll back at expiry. Upgrade the CLI, app and reader together for preview and IP lookup.
+2. In **Settings**, under **Watch service**, choose **Enable…**, confirm and authorize registration. **Loaded** describes the system job. Check protection separately at the top of the panel. **Disable…** removes only the watch service. Upgrade the CLI, menu app and reader together.
+3. Choose **Direct list** to view, refresh and search without administrator authorization. Add one IPv4 address or an aligned CIDR, or select an exact entry to remove. **Changes take effect immediately** after confirmation and authorization. Keep at least one entry. Removing a proxy endpoint may break connectivity. A message will identify an existing network that already covers the address. Reopen the panel after a change.
+4. To allow direct connections temporarily, open **Settings**, enter a positive number of minutes and confirm **Pause protection**. The default is 15 minutes. Quitting leaves both the guard and any pause schedule in place. An open panel checks recovery automatically after expiry. Choose **Resume now** before editing a paused policy. If recovery fails, run `sudo /usr/local/bin/clatch resume` and check `sudo /usr/local/bin/clatch status`.
 
 The app remembers the last valid pause duration and language preference. The whitelist editor groups GeoIP networks from the last refresh by region. Search and removal apply to custom entries. The panel still counts all networks. Without a reliable GeoIP snapshot, the editor retains the full list. Use `clatch whitelist show --all` to see all networks.
 
@@ -404,7 +448,7 @@ If CN is the only imported region, choose **Update…** beside **GeoIP CN** and 
 
 Upgrade the CLI, menu app and reader together. Older readers show the group as read-only, as do other regions and multi-region groups. If another refresh changes the snapshot during download or authorization, Clatch stops the update. Refresh the whitelist and check the group before trying again.
 
-To uninstall the current reader, quit the menu bar app. From the directory containing the verified app, run `bash ClatchMenu.app/Contents/Resources/install-reader.sh --uninstall` as the original desktop user. It checks ownership and removes the managed query service and its socket. The PF rules, watch job and policy remain in place.
+To uninstall the current reader, quit the menu bar app. From the directory containing the verified app, run `bash Clatch.app/Contents/Resources/install-reader.sh --uninstall` as the original desktop user. It checks ownership and removes the managed query service and its socket. The PF rules, watch job and policy remain in place.
 
 #### Inspect blocked traffic
 
@@ -424,7 +468,7 @@ Clatch never reads passwords or fingerprints or changes system authentication se
 
 | Protection panel | Direct whitelist |
 | :---: | :---: |
-| [<img src="./assets/desktop/menu-en.png" width="260" alt="Sample Mac guard status">](./assets/desktop/menu-en.png) | [<img src="./assets/desktop/whitelist-en.png" width="360" alt="Mac whitelist with example IPv4 entries">](./assets/desktop/whitelist-en.png) |
+| [<img src="./assets/desktop/menu-en.png" width="360" alt="Mac watch service settings">](./assets/desktop/menu-en.png) | [<img src="./assets/desktop/whitelist-en.png" width="360" alt="Mac whitelist with example IPv4 entries">](./assets/desktop/whitelist-en.png) |
 
 <a id="windows"></a>
 
@@ -451,19 +495,19 @@ Choose `clatch-desktop-windows-amd64.exe` for Intel/AMD or `clatch-desktop-windo
 
 | Protection panel | Direct whitelist |
 | :---: | :---: |
-| [<img src="./assets/desktop/windows-en.png" width="280" alt="Windows protection status and pause controls">](./assets/desktop/windows-en.png) | [<img src="./assets/desktop/windows-list-en.png" width="360" alt="Windows whitelist search, add and remove controls">](./assets/desktop/windows-list-en.png) |
+| [<img src="./assets/desktop/windows-en.png" width="360" alt="Windows protection status and pause controls">](./assets/desktop/windows-en.png) | [<img src="./assets/desktop/windows-list-en.png" width="360" alt="Windows whitelist search, add and remove controls">](./assets/desktop/windows-list-en.png) |
 
 > [!WARNING]
 > Apply from the local PC. Windows has no trial rollback timer. A missing exception can cut off remote access immediately. An empty list permits loopback only.
 
 1. Confirm that your browser can use the local HTTP or SOCKS proxy. In a TUN-only setup, Clatch may block the destination or Fake-IP before the proxy sees it.
-2. Choose **Manage whitelist…** or press Ctrl+F. Add the **remote proxy server's IPv4 address**, then any direct DNS, DHCP or LAN services you need. The app reads `%LOCALAPPDATA%\Clatch\windows.json`. It imports an adjacent `windows.json` only when the saved file is absent. A broken saved file is reported.
-3. Search for an address or network, select a row and choose **Remove selected…** to remove all exact matches after confirmation. Press Ctrl+E for bulk editing, with one IPv4 address or aligned CIDR per line. Closing the editor keeps your edits for this session.
+2. Choose **Direct list** or press Ctrl+F. Add the **remote proxy server's IPv4 address**, then any direct DNS, DHCP or LAN services you need. The app reads `%LOCALAPPDATA%\Clatch\windows.json`. It imports an adjacent `windows.json` only when the saved file is absent. A broken saved file is reported.
+3. Search for an address or network, select a row and choose **Remove selected…** to remove all exact matches after confirmation. Press Ctrl+E for bulk editing, with one IPv4 address or aligned CIDR per line. Switching pages keeps your edits for this session.
 4. To allow direct connections to mainland Chinese IPv4 networks, choose **Update…** next to **GeoIP CN**. The initial state is **Not imported**. After confirmation, Clatch downloads the data from V2Fly and verifies its SHA-256 checksum. Updating replaces only the CN group. **Remove…** removes just that group. Both keep your custom entries. If protection is active, make sure Clatch can reach GitHub through your local proxy. You can set `HTTPS_PROXY` before launching Clatch.
-5. Choose **Apply changes…** to review the allowed networks and confirm. If Windows asks for elevation, the app saves the list before reopening. Check it again in the administrator window, choose **Enable protection…** and confirm. Elevation alone does not apply any rules.
-6. Check the protection panel for verification results. Choose **Retry** if verification fails, or **Administrator…** if access is denied. **Refresh** in the whitelist window reloads the saved list and verifies protection. It is disabled while you have unsaved edits. The panel counts loopback and skips entries already covered by other networks. The list may be saved even if applying the filters fails. Resolve any error, verify again and test a proxied connection.
+5. Choose **Apply changes…** to review the allowed networks and confirm. If Windows asks for elevation, the app saves the list before reopening. Check it again in the administrator window, open Settings, choose **Enable protection…** and confirm. Elevation alone does not apply any rules.
+6. Check the protection panel for verification results. Choose **Retry** if verification fails, or **Administrator…** in Settings if access is denied. **Refresh** in the direct list reloads the saved list and verifies protection. It is disabled while you have unsaved edits. The panel counts loopback and skips entries already covered by other networks. The list may be saved even if applying the filters fails. Resolve any error, verify again and test a proxied connection.
 
-When the tray icon is available, closing or minimizing the protection panel hides it. Click the icon near the clock to reopen the panel or right-click for **Manage whitelist**, **Block log**, **Pause protection** and **Quit Clatch**. If the whitelist has unsaved edits or a pause is in progress, Clatch asks for confirmation before quitting. The app remembers your language and pause duration (15 minutes by default).
+When the tray icon is available, closing the main window hides it. Click the icon near the clock to reopen the panel or right-click for **Direct list**, **Block log**, **Pause protection** and **Quit Clatch**. If the whitelist has unsaved edits or a pause is in progress, Clatch asks for confirmation before quitting. The app remembers your language and pause duration (15 minutes by default).
 
 Pause is available for a verified policy with no unsaved edits. Confirming a pause temporarily permits direct connections, subject to other firewall rules. Hiding the window keeps the timer running. **Resume now**, expiry or exiting the process ends the temporary WFP session. If recovery is retrying, check the final status before relying on protection.
 
@@ -471,7 +515,7 @@ Installed filters persist when the client exits and across Windows restarts. If 
 
 #### Inspect Windows blocks
 
-Choose **Block log…** on the panel before reproducing the problem. If access is denied, use **Administrator…** on the panel and reopen the log. Only WFP drops attributed to Clatch filters during this session appear. Use Ctrl+F to search by application, address, port or filter ID. Select a row to inspect the event. An application or port may be missing from a Windows event.
+Choose **Block log…** on the panel before reproducing the problem. If access is denied, use **Administrator…** in Settings and reopen the log. Only WFP drops attributed to Clatch filters during this session appear. Use Ctrl+F to search by application, address, port or filter ID. Select a row to inspect the event. An application or port may be missing from a Windows event.
 
 The window keeps the latest 500 events in memory. **Stop logging** keeps the list. **Clear** or closing the window discards it. If the rules have changed, verify protection and choose **Retry**. Clatch leaves system event collection settings unchanged. Windows uses persistent WFP rules. The watch service controls are specific to the Mac app.
 
@@ -498,6 +542,8 @@ Copy the [example configuration](../deploy/windows/windows.example.json) to `win
 <a id="desktop-rollback"></a>
 
 ## Upgrade or roll back the desktop app
+
+On Linux, finish any trial and verify the gateway before rerunning the target version’s [desktop installer](#linux-desktop) to update the app and helper. Upgrade the installed gateway CLI separately.
 
 The Windows app stores imported CN networks in an optional `geoip_cn` array alongside `direct_cidrs`. Older versions reject that field. Before downgrading, remove the group and apply the change, or restore a compatible backup and verify the installed rules.
 
@@ -536,21 +582,22 @@ make help                 # All targets and configurable variables
 The [MyGo desktop module](../apps/desktop/README.md) requires Go 1.27.3 or newer. Run Make targets at the repository root in a Unix shell. Mac packaging requires macOS and Apple Command Line Tools.
 
 ```sh
+make linux-desktop        # Linux gateway app for amd64 and arm64
 make windows-desktop      # Windows app for amd64 and arm64
 make windows              # Windows CLI and desktop app
-make macos-menu           # dist/ClatchMenu.app for this Mac
+make macos-menu           # dist/Clatch.app for this Mac
 make macos-packages       # Two Mac desktop ZIPs, ad hoc by default
 make -j4 release          # Eight CLI binaries, two Windows apps and intermediate SHA256SUMS
 ```
 
-See [release packaging](../apps/desktop/README.md) for signing requirements and the final checksum manifest covering all 12 assets.
+See [release packaging](../apps/desktop/README.md) for signing requirements and the final checksum manifest covering all 14 assets.
 
 <a id="verification"></a>
 
 ## Verification and low-level tools
 
 - `make verify` checks the root module, including formatting, cross-platform vet and builds, race tests, shell syntax and CLI JSON contracts.
-- `make desktop-verify` checks the desktop module, including tests and cross-builds for macOS and Windows on amd64 and arm64. `make verify-all` runs both sets of checks. `make desktop-preview` renders sample views under `dist/previews`. These checks cannot confirm actual kernel enforcement.
+- `make desktop-verify` checks the desktop module, including tests and cross-builds for macOS, Windows and Linux on amd64 and arm64. `make verify-all` runs both sets of checks. `make desktop-preview` renders sample views under `dist/previews`. These checks cannot confirm actual kernel enforcement.
 - Low-level subcommands (`bpf`, `nft render`, `pf`, `tproxy`,
   `managed-tun`) remain available for advanced diagnostics and custom wiring.
   In `clatch bpf`, passing `-` as the object path selects the embedded eBPF
