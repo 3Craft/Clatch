@@ -74,11 +74,11 @@ Found a setup step that doesn't work on your device? [Open an issue](https://git
 ### Thanks to our contributors
 
 <!-- contributors:start -->
-As of **2026-12-14**, **3 authors** contributed **23 [merged PRs](https://github.com/3Craft/Clatch/pulls?q=is%3Apr+is%3Amerged)**. Hover over a photo for the count or select it to visit the author's GitHub profile.
+As of **2026-12-14**, **3 authors** contributed **24 [merged PRs](https://github.com/3Craft/Clatch/pulls?q=is%3Apr+is%3Amerged)**. Hover over a photo for the count or select it to visit the author's GitHub profile.
 
 <p>
   <a href="https://github.com/justdn"><img src="https://avatars.githubusercontent.com/u/8037149?v=4" width="56" height="56" alt="justdn, 11 merged PRs" title="justdn · 11 merged PRs"></a>
   <a href="https://github.com/ArnonEnbar"><img src="https://avatars.githubusercontent.com/u/283584785?v=4" width="56" height="56" alt="ArnonEnbar, 10 merged PRs" title="ArnonEnbar · 10 merged PRs"></a>
-  <a href="https://github.com/ignize9527"><img src="https://avatars.githubusercontent.com/u/37411538?v=4" width="56" height="56" alt="ignize9527, 2 merged PRs" title="ignize9527 · 2 merged PRs"></a>
+  <a href="https://github.com/ignize9527"><img src="https://avatars.githubusercontent.com/u/37411538?v=4" width="56" height="56" alt="ignize9527, 3 merged PRs" title="ignize9527 · 3 merged PRs"></a>
 </p>
 <!-- contributors:end -->
