@@ -249,7 +249,7 @@ func inspectHTTP(ctx context.Context, request Request, targetURL, role string, m
 		if err != nil {
 			return check, err
 		}
-		check.Exit = parseExit(string(body))
+		check.Exit = ParseExit(string(body))
 		if len(request.Exits) > 0 && !slices.Contains(request.Exits, check.Exit) {
 			exitErr = fmt.Errorf("exit address %s is outside the expected list", check.Exit)
 		} else if len(request.Exits) == 0 && !check.Exit.IsValid() {
@@ -266,7 +266,8 @@ func inspectHTTP(ctx context.Context, request Request, targetURL, role string, m
 
 var legacyExit = regexp.MustCompile(`\bIP:\s*([0-9.]+)`)
 
-func parseExit(body string) netip.Addr {
+// ParseExit reads a plain IP or the legacy IP probe response.
+func ParseExit(body string) netip.Addr {
 	if address, err := netip.ParseAddr(strings.TrimSpace(body)); err == nil {
 		return address.Unmap()
 	}

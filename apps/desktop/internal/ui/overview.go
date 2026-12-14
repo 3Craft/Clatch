@@ -41,6 +41,9 @@ func (m *Model) overview(l i18n.Locale) {
 		})).Children(func() {
 			m.feedback(l, false)
 			m.probes(l)
+			if !m.state.Peek().Linux {
+				m.scoreCard(l, false)
+			}
 			m.protectionSummary(l)
 		})
 	})

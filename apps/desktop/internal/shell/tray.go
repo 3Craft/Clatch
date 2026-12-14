@@ -12,8 +12,12 @@ import (
 
 func trayMenu(s client.State, l i18n.Locale) wintray.Menu {
 	_, err := client.Minutes(s.MinutesText)
+	title := l.Open() + " · " + l.Status(s)
+	if !s.Score.Checked.IsZero() {
+		title += " · IP " + l.ScoreLabel(s.Score) + " " + s.Score.ScoreText()
+	}
 	return wintray.Menu{
-		Show: l.Open() + " · " + l.Status(s), Whitelist: l.Whitelist(), Log: l.BlockLog(), Quit: l.Quit(),
+		Show: title, Whitelist: l.Whitelist(), Log: l.BlockLog(), Quit: l.Quit(),
 		Check: l.Text("Check connection", "检查连接"), Settings: l.Text("Settings", "设置"),
 		CheckDisabled: !s.Can(client.CheckConnection),
 		Pause:         l.PauseLabel(s.Status.CanResume), Busy: s.Locked(), Paused: s.Status.CanResume,

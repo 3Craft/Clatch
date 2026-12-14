@@ -55,6 +55,8 @@ type State struct {
 	Mac, Linux, Admin      bool
 	Diagnostics, Installer bool
 	Health                 Health
+	Score                  ScoreResult
+	Scoring                bool
 	CheckedAt              time.Time
 	Explanation            *Explanation
 	Status                 Status
@@ -149,16 +151,17 @@ func (s State) Can(a Action) bool {
 // completions back to that loop. A request captures an immutable snapshot;
 // windows may be hidden and reopened without affecting the operation.
 type Controller struct {
-	state       State
-	settings    Settings
-	unix        Unix
-	cancelCheck context.CancelFunc
-	win         Windows
-	dispatch    func(func())
-	changed     func(State)
-	cancelPause context.CancelFunc
-	generation  uint64
-	closed      bool
+	state        State
+	settings     Settings
+	unix         Unix
+	cancelCheck  context.CancelFunc
+	scoreSession scoreSession
+	win          Windows
+	dispatch     func(func())
+	changed      func(State)
+	cancelPause  context.CancelFunc
+	generation   uint64
+	closed       bool
 }
 
 func NewMac(h Mac, dispatch func(func())) *Controller {
@@ -221,12 +224,16 @@ func newController(settings Settings, dispatch func(func())) *Controller {
 func (c *Controller) Observe(changed func(State)) { c.changed = changed; c.publish() }
 func (c *Controller) State() State                { return c.state }
 func (c *Controller) publish() {
+	if c.state.Status.CanResume && (c.state.Scoring || !c.state.Score.Checked.IsZero()) {
+		c.stopScore()
+	}
 	if !c.closed && c.changed != nil {
 		c.changed(c.state)
 	}
 }
 func (c *Controller) Close() {
 	c.closed = true
+	c.stopScore()
 	if c.cancelCheck != nil {
 		c.cancelCheck()
 	}
@@ -475,6 +482,10 @@ type response struct {
 func (c *Controller) execute(p Confirmation) {
 	s := &c.state
 	s.Busy = p.Action
+	switch p.Action {
+	case Apply, Disable, Elevate, Pause, Resume, Add, Delete, ApplyGeoIP, StartTrial, KeepTrial, RollbackTrial:
+		c.stopScore()
+	}
 	c.publish()
 	if c.win != nil && p.Action == Resume {
 		c.cancelPause()

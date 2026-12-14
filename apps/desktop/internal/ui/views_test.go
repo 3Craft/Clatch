@@ -148,6 +148,24 @@ func setup(t *testing.T, view, lang string, n int) (*Model, *ui.Tester) {
 	case "linux":
 		n := uint64(276)
 		state.Status = client.Status{State: "healthy", Interface: "eth0", Backend: "sing-box", Denied: &n}
+	case "score-settings":
+		m.page.Set(ScoreSettings)
+	case "score", "score-home", "score-warning", "score-danger":
+		if view != "score-home" {
+			m.page.Set(Diagnostics)
+		}
+		cfg := client.ScoreSettings{ExpectedIP: "192.0.2.42", DirectIP: "203.0.113.7", Country: "US", Proxy: "127.0.0.1:7890"}
+		m.saveScore(cfg, client.ScoreKeys{}, false)
+		zero := 0
+		state.Score = client.ScoreResult{IP: cfg.ExpectedIP, Country: "US", Network: "Hosting", ASN: "AS64500", Checked: state.Updated, Fetched: state.Updated, Grade: client.ScoreSafe, Complete: true, Abuse: &zero, Risk: &zero, IPPoints: 30, CountryPoints: 15, AbusePoints: 30, RiskPoints: 15, NetworkPoints: 5}
+		if view == "score-warning" {
+			state.Score.IP = "198.51.100.9"
+			state.Score.IPPoints = 0
+			state.Score.Unexpected = true
+			state.Score.Grade = client.ScoreWarning
+		} else if view == "score-danger" {
+			state.Score = client.ScoreResult{IP: cfg.DirectIP, Checked: state.Updated, Grade: client.ScoreDanger, Unexpected: true, Direct: true}
+		}
 	case "diagnostics":
 		m.page.Set(Diagnostics)
 		m.address.Set("203.0.113.8")
@@ -217,7 +235,7 @@ func click(t *testing.T, tt *ui.Tester, name string) {
 }
 
 func TestRenderPreviews(t *testing.T) {
-	for _, view := range []string{"windows", "windows-list", "menu", "whitelist", "blocks", "macos", "linux", "diagnostics", "settings", "setup", "paused"} {
+	for _, view := range []string{"windows", "windows-list", "menu", "whitelist", "blocks", "macos", "linux", "diagnostics", "settings", "setup", "paused", "score", "score-settings", "score-home", "score-warning", "score-danger"} {
 		for _, lang := range []string{"en", "zh"} {
 			t.Run(view+"-"+lang, func(t *testing.T) {
 				_, tt := setup(t, view, lang, 3)
@@ -647,5 +665,42 @@ func TestWindowsGeoIPButtons(t *testing.T) {
 	click(t, tt, "移除分组")
 	if c.State().Edited() || !tt.HasText("未导入") || !tt.HasText("198.51.100.0/24") {
 		t.Fatal(tt.Texts())
+	}
+}
+
+func TestScoreSettingsAndAlerts(t *testing.T) {
+	for _, view := range []string{"windows", "macos"} {
+		m, tt := setup(t, view, "zh", 3)
+		click(t, tt, "评分详情")
+		click(t, tt, "评分设置…")
+		tt.Resize(960, 850)
+		tt.Frame()
+		click(t, tt, "保存设置")
+		if !tt.HasText("请检查公网 IPv4（两个地址须不同）、两位地区代码及本机代理或 TUN。") {
+			t.Fatal(tt.Texts())
+		}
+		for _, input := range [][2]string{{"预期出口 IPv4", "1.1.1.1"}, {"预期国家或地区", "us"}, {"AbuseIPDB Key", "dummy"}} {
+			tt.Focus("输入" + input[0])
+			tt.Type(input[1])
+		}
+		click(t, tt, "保存设置")
+		tt.Frame()
+		if m.Options.Peek().ScoreSettings.Country != "US" || m.scoreKeys.Abuse != "dummy" || m.state.Peek().Scoring || !tt.HasText("检测 IP") {
+			t.Fatal(tt.Texts())
+		}
+		st := m.Control.State()
+		st.Score = client.ScoreResult{IP: "8.8.8.8", Unexpected: true, Checked: time.Now()}
+		m.Update(st)
+		tt.Frame()
+		if !tt.HasText("警告 · 未评分") {
+			t.Fatal(tt.Texts())
+		}
+		st.Score.Direct = true
+		st.Score.Grade = client.ScoreDanger
+		m.Update(st)
+		tt.Frame()
+		if !tt.HasText("危险") {
+			t.Fatal(tt.Texts())
+		}
 	}
 }
