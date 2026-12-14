@@ -26,36 +26,57 @@ var (
 
 // Model is shared by the desktop windows. The shell owns visibility.
 type Model struct {
-	Control              *client.Controller
-	state                *ui.Signal[*client.State]
-	OpenList, Quit, Hide func()
-	OpenLog              func()
-	query                ui.Element
-	listApply            bool
+	Control                       *client.Controller
+	state                         *ui.Signal[*client.State]
+	Quit, Guide                   func()
+	OpenLog                       func()
+	query                         ui.Element
+	Blocks                        *BlockView
+	page                          *ui.Signal[Page]
+	address, entry, search, proxy *ui.Signal[string]
+	selected                      *ui.Signal[whitelistRow]
+	bulk                          *ui.Signal[bool]
+	Options                       *ui.Signal[Options]
+	OptionsError                  *ui.Signal[string]
+	SaveOptions                   func(Options) error
+	Reveal                        func()
 }
 
 func New(c *client.Controller) *Model {
 	state := c.State()
-	return &Model{Control: c, state: ui.NewSignal(&state)}
+	m := &Model{
+		Control: c, state: ui.NewSignal(&state), page: ui.NewSignal(Overview),
+		proxy: ui.NewSignal(""), address: ui.NewSignal(""), entry: ui.NewSignal(""), search: ui.NewSignal(""),
+		selected: ui.NewSignal(whitelistRow{}), bulk: ui.NewSignal(false),
+		Options: ui.NewSignal(DefaultOptions()), OptionsError: ui.NewSignal(""),
+	}
+	m.Blocks = NewBlockView(m)
+	return m
 }
 
 func (m *Model) Update(state client.State) {
-	if state.Prompt == nil {
-		m.listApply = false
+	if state.Changed != "" && state.LastAction == client.Add && m.state.Peek().Busy == client.Add {
+		m.entry.Set("")
+		m.search.Set("")
+	}
+	if state.LastAction == client.StartTrial && m.state.Peek().Busy == client.StartTrial {
+		m.proxy.Set("")
 	}
 	m.state.Set(&state)
-}
-
-func (m *Model) ListPrompt() bool {
-	p := m.state.Peek().Prompt
-	return p != nil && (m.listApply || p.Action == client.Add || p.Action == client.Delete || p.Action == client.UpdateGeoIP || p.Action == client.RemoveGeoIP)
 }
 
 func (m *Model) FocusQuery() { m.query.Focus() }
 
 func theme(base *ui.Theme) *ui.Theme {
 	t := *base
-	t.Accent = s.Hex("#006e72")
+	if t.Dark {
+		t.Background, t.Surface, t.Border = s.Hex("#16252e"), s.Hex("#1d303b"), s.Hex("#334955")
+		t.Text, t.TextMuted = s.Hex("#f3f8fa"), s.Hex("#abc0c9")
+	} else {
+		t.Background, t.Surface, t.Border = s.Hex("#ffffff"), s.Hex("#ffffff"), s.Hex("#d4e1e4")
+		t.Text, t.TextMuted = s.Hex("#142e36"), s.Hex("#536b73")
+	}
+	t.Accent = s.Hex("#007b79")
 	t.AccentHover = s.Hex("#005e65")
 	t.AccentPressed = s.Hex("#00484d")
 	t.Radius = 8
@@ -110,40 +131,10 @@ func (m *Model) header(l i18n.Locale, title string) {
 	})
 }
 
-func (m *Model) status(l i18n.Locale) {
-	ui.Row().Style(s.Gap(10)).Children(func() {
-		ui.Box().Style(s.Width(10), s.Height(10), s.Radius(5), s.Background(func() s.Color {
-			switch m.state.Get().Status.State {
-			case "healthy":
-				return accent
-			case "paused", "degraded":
-				return s.LightDark(s.Hex("#b66b18"), s.Hex("#ffbc62"))
-			default:
-				return s.Palette.TextMuted
-			}
-		}))
-		ui.Text(func() string { return l.Status(*m.state.Get()) }).Style(s.FontSize(20), s.FontWeight(s.Semibold), s.Grow(1))
-		ui.Text(func() string {
-			st := m.state.Get()
-			if st.Updated.IsZero() {
-				return ""
-			}
-			return st.Updated.Format("15:04:05")
-		}).Style(caption)
-		retry := client.Refresh
-		if !m.state.Peek().Mac {
-			retry = client.List
-		}
-		ui.Show(func() bool {
-			st := m.state.Get()
-			if !st.Mac {
-				return st.Busy == client.Idle && st.Status.State == "" && st.Problem != nil && !st.Edited()
-			}
-			return st.Busy == client.Idle && (st.Status.State == "" || st.Status.WatchService == "unknown")
-		}, func() {
-			ui.Button(l.Text("Retry", "重试")).Disabled(m.blocked(retry)).OnClick(m.action(retry))
-		})
-	})
+func (m *Model) pauseDisabled() bool {
+	st := m.state.Get()
+	_, err := client.Minutes(st.MinutesText)
+	return err != nil || !st.Can(client.Pause)
 }
 
 func (m *Model) pause(l i18n.Locale) {
@@ -174,8 +165,12 @@ func (m *Model) pause(l i18n.Locale) {
 func (m *Model) feedback(l i18n.Locale, list bool) {
 	text := ui.NewMemo(func() string {
 		state := *m.state.Get()
-		// The panel owns WFP verification. Listing local addresses needs no elevation.
-		if !state.Mac && (list && errors.Is(state.Problem, client.ErrVerifyPermission) ||
+		// The overview already has a dedicated action for this state.
+		if m.page.Get() == Overview && (errors.Is(state.Problem, client.ErrVerifyPermission) || errors.Is(state.Problem, client.ErrReaderUnavailable)) && state.Status.State == "" {
+			return ""
+		}
+		// Listing local Windows addresses needs no elevation.
+		if state.Windows() && (list && errors.Is(state.Problem, client.ErrVerifyPermission) ||
 			!list && (state.Busy == client.Refresh || state.Busy == client.List)) {
 			return ""
 		}
@@ -186,9 +181,7 @@ func (m *Model) feedback(l i18n.Locale, list bool) {
 	})
 	ui.Show(func() bool { return text.Get() != "" }, func() {
 		scroll := ui.ScrollView().Style(s.MaxHeight(66))
-		if !list && !m.state.Peek().Mac {
-			scroll.Style(grow)
-		}
+
 		scroll.Children(func() {
 			ui.Text(text.Get).Selectable().Style(s.FontSize(13), s.TextColor(func() s.Color {
 				if m.state.Get().Problem != nil {
@@ -202,15 +195,10 @@ func (m *Model) feedback(l i18n.Locale, list bool) {
 
 // Each confirmation is attached to exactly one window. Escape, outside clicks
 // and window closure discard it. Enter initially targets the cancel button.
-func (m *Model) confirm(l i18n.Locale, list bool) {
+func (m *Model) confirm(l i18n.Locale) {
 	prompt := ui.NewSignal[*client.Confirmation](nil)
 	ui.Watch(func() *client.Confirmation {
-		st := m.state.Get()
-		p := st.Prompt
-		if p != nil && list != m.ListPrompt() {
-			return nil
-		}
-		return p
+		return m.state.Get().Prompt
 	}, func(p, _ *client.Confirmation) { prompt.Set(p) })
 	ui.Watch(prompt.Get, func(p, prev *client.Confirmation) {
 		if p == nil && prev != nil && m.Control.State().Prompt == prev {

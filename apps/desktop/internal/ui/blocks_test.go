@@ -38,7 +38,7 @@ func blockFixture(m *Model) *BlockView {
 }
 
 func TestBlockLogFilterAndDetail(t *testing.T) {
-	m, menu := setup(t, "menu", "zh", 3)
+	m, menu := setup(t, "macos", "zh", 3)
 	if !menu.HasText("拦截日志…") {
 		t.Fatal(menu.Texts())
 	}
@@ -82,7 +82,7 @@ func TestBlockLogFilterAndDetail(t *testing.T) {
 }
 
 func TestBlockLogInterfaceConfirmation(t *testing.T) {
-	m, _ := setup(t, "menu", "zh", 3)
+	m, _ := setup(t, "macos", "zh", 3)
 	v := NewBlockView(m)
 	v.state.Set(&client.BlockState{Problem: client.ErrLogInterface})
 	tt := ui.NewTester(v.View, 620, 492)

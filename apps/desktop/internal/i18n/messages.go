@@ -3,8 +3,10 @@
 package i18n
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -20,12 +22,10 @@ func (l Locale) Text(en, zh string) string {
 	return en
 }
 
-func (l Locale) Title() string     { return l.Text("Network protection", "网络保护") }
-func (l Locale) Whitelist() string { return l.Text("Direct whitelist", "直连白名单") }
+func (l Locale) Whitelist() string { return l.Text("Direct list", "直连名单") }
 func (l Locale) BlockLog() string  { return l.Text("Block log", "拦截日志") }
 func (l Locale) Quit() string      { return l.Text("Quit Clatch", "退出客户端") }
 func (l Locale) Open() string      { return l.Text("Open Clatch", "打开 Clatch") }
-func (l Locale) Manage() string    { return l.Text("Manage whitelist", "管理白名单") }
 func (l Locale) PauseLabel(resume bool) string {
 	if resume {
 		return l.Text("Resume now", "立即恢复")
@@ -41,12 +41,12 @@ func (l Locale) Status(s client.State) string {
 	if s.Busy == client.Resume {
 		return t("Resuming…", "正在恢复…")
 	}
-	if s.Busy == client.Refresh || !s.Mac && s.Busy == client.List {
+	if s.Busy == client.Refresh || s.Busy == client.AuthorizeStatus || s.Windows() && s.Busy == client.List {
 		return t("Checking…", "正在核验…")
 	}
 	switch s.Status.State {
 	case "healthy":
-		return t("Protected", "防护正常")
+		return t("Protected", "防护已生效")
 	case "inactive":
 		return t("Off", "未启用")
 	case "paused":
@@ -64,6 +64,18 @@ func (l Locale) Status(s client.State) string {
 func (l Locale) Feedback(s client.State) string {
 	t := l.Text
 	switch s.Busy {
+	case client.PlanInstall:
+		return t("Preparing a preview…", "正在预览变更…")
+	case client.StartTrial:
+		return t("Starting trial…", "正在启用试用防护…")
+	case client.KeepTrial:
+		return t("Confirming protection…", "正在确认防护…")
+	case client.RollbackTrial:
+		return t("Rolling back…", "正在回滚…")
+	case client.CheckConnection:
+		return t("Checking connectivity…", "正在检查连接…")
+	case client.ExplainAddress:
+		return t("Looking up the address…", "正在查询地址…")
 	case client.UpdateGeoIP:
 		return t("Downloading and verifying GeoIP CN…", "正在下载并校验 GeoIP CN…")
 	case client.ApplyGeoIP:
@@ -86,10 +98,14 @@ func (l Locale) Feedback(s client.State) string {
 			return t("No exact entry matches.", "没有完全匹配的条目。")
 		case errors.Is(err, client.ErrLastEntry):
 			return t("Keep at least one direct network.", "至少需保留一条直连网段。")
+		case errors.Is(err, client.ErrVerifyPermission) && s.Linux:
+			return t("Authorize a read to verify the gateway rules.", "需要授权读取网关规则，才能核验防护。")
 		case errors.Is(err, client.ErrVerifyPermission):
 			return t("Reopen as administrator to verify protection. You can still edit the whitelist.", "请进入管理员模式核验防护。当前仍可编辑白名单。")
+		case errors.Is(err, client.ErrAppliedUnverified):
+			return t("List applied. Verify the current rules before making further changes.", "名单已写入，尚未核验。请重新核验防护后再修改。")
 		case errors.Is(err, client.ErrReaderUnavailable):
-			return t("Read-only service unavailable. Check the Clatch menu setup guide.", "无法连接只读服务。请按菜单栏安装指南检查服务。")
+			return t("Read-only service unavailable. Check the Clatch desktop setup guide.", "无法连接只读服务。请按桌面端安装指南检查服务。")
 		case errors.Is(err, client.ErrReaderQuery):
 			return t("Could not read Clatch data. Check the configuration and try again.", "读取失败，请检查 Clatch 配置后重试。")
 		case errors.Is(err, client.ErrTouchID):
@@ -129,7 +145,7 @@ func (l Locale) Feedback(s client.State) string {
 	if len(lines) > 0 {
 		return strings.Join(lines, "\n")
 	}
-	if s.Mac {
+	if !s.Windows() {
 		if s.Status.State == "" {
 			return t("Check protection again.", "请重新核验防护状态。")
 		}
@@ -140,14 +156,38 @@ func (l Locale) Feedback(s client.State) string {
 	return ""
 }
 
+func (l Locale) WindowsScope(s client.State) string {
+	if nic := s.WindowsInterface; nic != nil {
+		return fmt.Sprintf(l.Text("All except adapter %d", "除网卡 %d 外的所有网卡"), nic.Index)
+	}
+	return l.Text("All adapters on this PC", "本机所有网卡")
+}
+
 type Prompt struct{ Title, Body, Details, Action string }
 
 func (l Locale) Confirm(s client.State) Prompt {
 	t := l.Text
 	p := s.Prompt
 	switch p.Action {
+	case client.StartTrial:
+		scope := t("This changes system filtering and may interrupt network access.", "将更改系统过滤规则，可能导致网络中断。")
+		if s.Linux {
+			scope = t("This changes networking and filtering for the gateway and its clients.", "将修改网关的网络配置和过滤规则，影响经此网关上网的所有设备。")
+		}
+		if p.Address.IsValid() {
+			scope += t(" Clatch will create a new local policy and configuration.", "同时会创建本机策略和配置文件。")
+		}
+		return Prompt{t("Start a 10-minute trial?", "开始试用 10 分钟？"), scope + t(" Test from the local console. Unconfirmed changes are scheduled to roll back.", "请在本机测试。若未确认，系统将在到期时尝试回滚。"), p.Summary, t("Start trial", "开始试用")}
+	case client.KeepTrial:
+		body := t("Keep these rules and cancel automatic rollback only if you have tested your apps.", "仅在亲自测试常用应用可用后保留规则，并取消自动回滚。")
+		if s.Health.Proxy != "ok" || s.Health.DNS != "ok" || s.Health.Direct != "ok" {
+			body = t("Some tests failed or lack evidence. Direct access may be blocked by policy. ", "有检查失败或缺少结果，直连也可能已按策略被阻止。") + body
+		}
+		return Prompt{t("Keep protection?", "保留防护？"), body, "", t("Tested, keep rules", "已实测，保留防护")}
+	case client.RollbackTrial:
+		return Prompt{t("End the trial?", "结束试用？"), t("Revert the installation now. Connections may drop and direct network access may return.", "将立即回滚本次安装。连接可能中断，设备也可能恢复直连。"), "", t("Roll back", "确认回滚")}
 	case client.UpdateGeoIP:
-		if !s.Mac {
+		if s.Windows() {
 			return Prompt{t("Update GeoIP CN?", "更新 GeoIP CN？"),
 				t("Download the CN IPv4 networks from V2Fly and verify SHA-256. Custom entries stay intact. Choose “Apply changes…” to allow direct connections to these networks.",
 					"将从 V2Fly 下载 CN 的 IPv4 网段并校验 SHA-256，保留自定义条目。点“应用更改…”并确认后，才会放行这些网段的直连流量。"),
@@ -182,7 +222,8 @@ func (l Locale) Confirm(s client.State) Prompt {
 		}
 		return Prompt{t("Quit Clatch?", "退出客户端？"), msg, "", l.Quit()}
 	case client.Apply:
-		body := t("Only the following IPv4 networks and IPv6 loopback (::1) will be allowed on all interfaces. TUN, Fake-IP, direct DNS and LAN traffic may stop working. To recover, choose Remove protection.", "所有网卡仅放行以下 IPv4 网段和 IPv6 回环地址 (::1)。TUN、Fake-IP、直连 DNS 和局域网可能中断。需要恢复时请点“解除保护”。")
+		body := l.WindowsScope(s) + t(". Only the following IPv4 networks and IPv6 loopback (::1) will be allowed on protected adapters. TUN, Fake-IP, direct DNS and LAN traffic may stop working. To recover, choose Remove protection.", "。受保护的网卡仅放行以下 IPv4 网段和 IPv6 回环地址 (::1)。TUN、Fake-IP、直连 DNS 和局域网可能中断。需要恢复时请点“解除保护”。")
+		body += t(" Apply only from a local console. No automatic rollback.", "请在本机操作，应用后不会自动回滚。")
 		if len(s.Plan.DirectCIDRs) == 1 && s.Plan.DirectCIDRs[0] == "127.0.0.0/8" {
 			body = t("Loopback only. Your remote proxy will be disconnected. ", "仅放行回环地址，远端代理将断开。") + body
 		}
@@ -197,7 +238,7 @@ func (l Locale) Confirm(s client.State) Prompt {
 		}
 		return Prompt{title, body, strings.Join(s.Plan.DirectCIDRs, "\n"), action}
 	case client.Disable:
-		return Prompt{t("Remove protection?", "解除网络保护？"), t("Clatch will remove its rules from all interfaces. Apps may then connect directly, subject to other firewall rules.", "Clatch 将从所有网卡移除保护规则。应用随后可以直连网络，系统的其他防火墙规则仍然有效。"), "", t("Remove protection", "解除保护")}
+		return Prompt{t("Remove protection?", "解除网络保护？"), t("Clatch will remove its protection rules. Apps may then connect directly, subject to other firewall rules.", "Clatch 将移除保护规则。应用随后可以直连网络，系统的其他防火墙规则仍然有效。"), "", t("Remove protection", "解除保护")}
 	case client.Elevate:
 		body := t("Review the settings and confirm the operation again in the new window.", "请在管理员窗口中核对设置并再次确认操作。")
 		var details string
@@ -215,20 +256,39 @@ func (l Locale) Confirm(s client.State) Prompt {
 		return Prompt{t("Reopen as administrator?", "以管理员身份重新打开？"), body, details, t("Reopen", "重新打开")}
 	case client.Pause:
 		body := fmt.Sprintf(t("Allow direct connections for %d minutes?", "允许直接连接 %d 分钟？"), p.Minutes)
-		if !s.Mac {
+		if s.Linux {
+			body += t(" This affects every device using this gateway.", "会影响经此网关上网的所有设备。")
+		}
+		if s.Windows() {
 			body += t(" Other Windows firewall rules still apply. Quitting ends this pause.", "其他 Windows 防火墙规则仍然生效。退出客户端会提前结束暂停。")
 		} else {
 			body += t(" The pause continues if you quit Clatch.", "退出客户端后，暂停仍会继续。")
 		}
 		return Prompt{t("Pause protection?", "暂停防护？"), body, "", t("Pause", "确认暂停")}
 	case client.Add:
-		return Prompt{t("Allow this network?", "允许直连此网段？"), t("This change takes effect immediately.", "此改动立即生效。"), p.CIDR, t("Allow now", "立即放行")}
+		scope := t("All apps can connect directly on any port immediately.", "所有应用都能直连这些地址的任意端口，立即生效。")
+		if s.Linux {
+			scope = t("Applies immediately to every device using this gateway, on all ports.", "立即放行使用此网关的所有设备到这些地址的全部端口。")
+		}
+		return Prompt{t("Allow this network?", "允许直连此网段？"), scope, l.networkRange(p.CIDR), t("Allow now", "立即放行")}
 	case client.Delete:
 		when := t("This removes all exact matches from the list. Once applied", "将移除所有完全匹配的条目。应用后")
-		if s.Mac {
+		if !s.Windows() {
 			when = t("This change takes effect immediately. After removal", "改动立即生效。移除后")
 		}
-		return Prompt{t("Remove this entry?", "删除此条目？"), when + t(", a proxy using this address may disconnect.", "，依赖该地址的代理可能断开。"), p.CIDR, t("Delete entry", "删除条目")}
+		return Prompt{t("Remove this entry?", "删除此条目？"), when + t(", a proxy using this address may disconnect.", "，依赖该地址的代理可能断开。"), l.networkRange(p.CIDR), t("Delete entry", "删除条目")}
 	}
 	return Prompt{}
+}
+
+func (l Locale) networkRange(cidr string) string {
+	p, err := netip.ParsePrefix(cidr)
+	if err != nil || !p.Addr().Is4() || p.Bits() == 32 {
+		return cidr
+	}
+	start := p.Masked().Addr().As4()
+	count := uint64(1) << (32 - p.Bits())
+	var end [4]byte
+	binary.BigEndian.PutUint32(end[:], binary.BigEndian.Uint32(start[:])+uint32(count-1))
+	return fmt.Sprintf(l.Text("%s · %d addresses\n%s – %s", "%s · %d 个地址\n%s – %s"), cidr, count, p.Masked().Addr(), netip.AddrFrom4(end))
 }

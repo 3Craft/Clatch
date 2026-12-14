@@ -1,0 +1,299 @@
+package ui
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+
+	"clatch-gateway/apps/desktop/internal/i18n"
+	"clatch-gateway/internal/client"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+func (m *Model) overview(l i18n.Locale) {
+	size := ui.Current().Size()
+	ui.Column().Style(s.Width(s.Fill)).Children(func() {
+		ui.DynamicOn(func() string {
+			st := m.state.Get()
+			if st.Status.CanResume {
+				return "paused"
+			}
+			if st.Edited() {
+				return "draft"
+			}
+			if st.Busy == client.Refresh || st.Busy == client.AuthorizeStatus || (st.Windows() && st.Busy == client.List) {
+				return "checking"
+			}
+			if (errors.Is(st.Problem, client.ErrVerifyPermission) || st.Windows() && !st.Admin && st.Problem == nil || st.Linux && st.Problem == nil) && st.Status.State == "" {
+				return "permission"
+			}
+			if errors.Is(st.Problem, client.ErrReaderUnavailable) && st.Status.State == "" {
+				return "reader"
+			}
+			return st.Status.State
+		}, func(mode string) { m.hero(l, mode) })
+		ui.Column().Style(s.Dynamic(func() s.Attr {
+			if size.Get().Height < 680 {
+				return s.Of(s.Padding(14, 30), s.Gap(10))
+			}
+			return s.Of(s.Padding(22, 36, 20), s.Gap(18))
+		})).Children(func() {
+			m.feedback(l, false)
+			m.probes(l)
+			m.protectionSummary(l)
+		})
+	})
+}
+
+func (m *Model) hero(l i18n.Locale, mode string) {
+	t := l.Text
+	st := m.state.Peek()
+	graphic := unknownShield
+	end := s.LightDark(s.Hex("#e9f0fb"), s.Hex("#223752"))
+	subtitle := t("Verify the installed rules before relying on protection.", "请先核验系统规则，确认防护是否生效。")
+	switch mode {
+	case "healthy":
+		graphic = verifiedShield
+		end = s.LightDark(s.Hex("#d8f7f1"), s.Hex("#164343"))
+		subtitle = t("Unlisted public destinations stay blocked if your proxy goes offline.", "即使代理断开，也会拦截名单外的公网直连。")
+		if st.Linux {
+			subtitle = t("Devices using this gateway can only connect directly to approved destinations.", "经此网关上网的设备只能直连获准的公网地址。")
+		}
+	case "paused":
+		graphic = waitingShield
+		end = s.LightDark(s.Hex("#ffedcf"), s.Hex("#493727"))
+		subtitle = t("Apps may connect directly to destinations outside the list.", "应用可能直接连接名单外的地址。")
+	case "draft":
+		subtitle = t("Your draft has not changed the installed rules.", "草稿尚未应用，当前系统规则保持不变。")
+	case "reader":
+		subtitle = t("The Clatch read-only service is unavailable. Check the setup guide.", "无法连接 Clatch 只读服务，请按安装指南检查服务。")
+	case "unconfigured", "inactive":
+		if st.Linux {
+			subtitle = t("Review the gateway profile before enabling protection.", "先预览网关配置，确认设备和代理服务。")
+			break
+		}
+		subtitle = t("Keep your existing proxy. Check which addresses it needs first.", "沿用现有代理，先确认它需要直连的地址。")
+	case "pending":
+		subtitle = t("Confirm only after testing the new rules and your connection.", "请先核验新规则、检查常用应用，再确认保留防护。")
+	case "degraded":
+		subtitle = t("Some rules could not be verified. Review the diagnostics.", "部分规则未通过核验，请查看诊断。")
+	case "permission":
+		subtitle = t("System permission is required to read the installed rules.", "读取已安装的规则需要系统授权。")
+		if st.Windows() && !st.Admin {
+			subtitle = t("Verify as administrator or edit the direct list now.", "以管理员身份核验防护。当前仍可编辑直连名单。")
+		}
+	case "checking":
+		subtitle = t("Reading the protection rules on this device…", "正在读取此设备的防护规则…")
+	}
+	size := ui.Current().Size()
+	heroHeight := func() float32 {
+		if size.Get().Height < 680 {
+			return 194
+		}
+		return 228
+	}
+	ui.Row().Style(s.Height(heroHeight), s.Padding(0, 0, 0, 36), ui.GradientFill(ui.LinearGradient{From: s.Palette.Background, To: end, Angle: 99})).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Gap(10), s.MinWidth(370)).Children(func() {
+			ui.Text(func() string {
+				if mode == "draft" {
+					return t("Changes pending", "更改尚未应用")
+				}
+				if mode == "permission" || mode == "reader" {
+					return t("Protection unverified", "无法确认防护状态")
+				}
+				return l.Status(*m.state.Get())
+			}).Style(s.FontSize(func() float32 {
+				if size.Get().Width < 850 {
+					return 26
+				}
+				return 31
+			}), s.FontWeight(s.Bold))
+			ui.Text(subtitle).Style(s.FontSize(15), s.TextColor(s.Palette.TextMuted))
+			if mode == "paused" {
+				m.remaining(l)
+			}
+			ui.Row().Style(s.Gap(10), s.Padding(10, 0, 0)).Children(func() {
+				switch mode {
+				case "paused":
+					ui.PrimaryButton(l.PauseLabel(true)).Style(s.Height(39)).Disabled(m.blocked(client.Resume)).OnClick(m.action(client.Resume))
+				case "healthy":
+					m.checkButton(l)
+					ui.Button(l.PauseLabel(false)).Style(s.Height(39)).Disabled(m.pauseDisabled).OnClick(m.action(client.Pause))
+				case "permission":
+					if st.Windows() && !st.Admin {
+						ui.PrimaryButton(t("Reopen as administrator…", "进入管理员模式…")).OnClick(m.action(client.Elevate)).Disabled(m.locked)
+					} else {
+						ui.PrimaryButton(t("Authorize verification", "授权核验")).OnClick(m.verify).Disabled(m.locked)
+					}
+					ui.Button(t("Setup", "启用向导")).OnClick(func() { m.Navigate(Setup) })
+				case "checking":
+					return
+				case "draft":
+					m.applyButton(l)
+				case "reader":
+					ui.PrimaryButton(t("Setup guide", "安装指南")).OnClick(m.Guide)
+					ui.Button(t("Retry", "重试")).OnClick(m.verify).Disabled(m.locked)
+				case "inactive", "unconfigured", "pending":
+					ui.PrimaryButton(t("Open setup", "打开启用向导")).OnClick(func() { m.Navigate(Setup) })
+					ui.Button(t("Retry", "重试")).OnClick(m.verify).Disabled(m.locked)
+				default:
+					ui.PrimaryButton(t("Retry", "重试")).OnClick(m.verify).Disabled(m.locked)
+				}
+				ui.Button(t("Details", "查看详情")).Style(plain).OnClick(func() { m.Navigate(Diagnostics) })
+			})
+		})
+		ui.Image(graphic).Style(s.Width(s.Percent(44)), s.Height(func() float32 { return heroHeight() - 6 }))
+	})
+}
+
+func (m *Model) gatewayDetails(l i18n.Locale) {
+	t := l.Text
+	detail(t("Gateway interface", "网关接口"), func() string { return orDash(m.state.Get().Status.Interface) })
+	detail(t("Proxy backend", "代理后端"), func() string { return orDash(m.state.Get().Status.Backend) })
+	detail(t("Blocked packets", "累计拦截数据包"), func() string {
+		if n := m.state.Get().Status.Denied; n != nil {
+			return strconv.FormatUint(*n, 10)
+		}
+		return "—"
+	})
+}
+
+func orDash(v string) string {
+	if strings.TrimSpace(v) == "" {
+		return "—"
+	}
+	return v
+}
+
+func (m *Model) checkButton(l i18n.Locale) {
+	ui.PrimaryButton(l.Text("Check connection", "检查连接")).Style(s.Height(39)).Disabled(m.blocked(client.CheckConnection)).OnClick(m.action(client.CheckConnection))
+}
+
+func (m *Model) probes(l i18n.Locale) {
+	t := l.Text
+	ui.Row().Style(s.Radius(13), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Padding(9, 5)).Children(func() {
+		for i, probe := range []struct {
+			label, icon string
+			read        func(client.Health) string
+			bg, fg      s.Color
+		}{
+			{t("Proxy", "代理访问"), "globe", func(h client.Health) string { return h.Proxy }, tint, accent},
+			{t("Direct", "直连访问"), "direct", func(h client.Health) string { return h.Direct }, s.LightDark(s.Hex("#eaf2ff"), s.Hex("#203a57")), s.LightDark(s.Hex("#356ccc"), s.Hex("#9cc4ff"))},
+			{t("DNS", "域名解析"), "dns", func(h client.Health) string { return h.DNS }, s.LightDark(s.Hex("#f0edff"), s.Hex("#322f54")), s.LightDark(s.Hex("#6758c4"), s.Hex("#bfb5ff"))},
+		} {
+			if i > 0 {
+				ui.Box().Style(s.Height(34), s.Width(1), s.Background(s.Palette.Border))
+			}
+			result := func() string { return probe.read(m.state.Get().Health) }
+			color := func() s.Color {
+				switch result() {
+				case "ok":
+					return accent
+				case "failed":
+					return s.Palette.Danger
+				}
+				return s.Palette.TextMuted
+			}
+			var item ui.Element
+			// Only overview cells navigate. Trial and diagnostics show static results.
+			if m.page.Peek() == Overview {
+				item = ui.Button("").Label(probe.label).OnClick(func() { m.Navigate(Diagnostics) }).Style(plain)
+			} else {
+				item = ui.Row()
+			}
+			item.Style(s.Grow(1), s.Width(0), s.MinWidth(0), s.Gap(7), s.Padding(12, 9)).Children(func() {
+				ui.Box().Style(s.Width(38), s.Height(38), s.Radius(11), s.Background(probe.bg), s.TextColor(probe.fg), s.Align(s.Center), s.Justify(s.Center)).Children(func() { glyph(probe.icon, 21) })
+				ui.Text(probe.label).Style(s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+				ui.Spacer()
+				ui.Text(func() string {
+					if m.state.Get().Busy == client.CheckConnection {
+						return t("Testing", "检查中")
+					}
+					switch result() {
+					case "ok":
+						return t("Passed", "正常")
+					case "failed":
+						return t("Failed", "失败")
+					}
+					return t("Not tested", "未检查")
+				}).Style(s.FontSize(13), s.TextColor(color))
+				if m.page.Peek() == Overview {
+					glyph("right", 14)
+				}
+			})
+		}
+	})
+}
+
+func (m *Model) protectionSummary(l i18n.Locale) {
+	t := l.Text
+	st := m.state.Peek()
+	ui.Row().Style(s.Gap(12)).Children(func() {
+		ui.Text(t("Protection details", "防护详情")).Style(heading)
+		ui.Spacer()
+		ui.Text(func() string {
+			st := m.state.Get()
+			if st.Updated.IsZero() {
+				return ""
+			}
+			return t("Last read  ", "上次读取  ") + st.Updated.Local().Format("15:04:05")
+		}).Style(caption)
+		ui.Button(t("Verify rules", "核验规则")).Style(plain).Disabled(m.blocked(client.Refresh)).OnClick(m.verify)
+	})
+	icon, scope := "laptop", t("This device", "本机")
+	if st.Linux {
+		icon, scope = "router", t("Gateway and clients", "网关及接入设备")
+	}
+	summary := func(icon, label string, value func() string, extra func()) {
+		ui.Row().Style(s.Gap(12), s.MinHeight(36)).Children(func() {
+			ui.Box().Style(s.TextColor(accent)).Children(func() { glyph(icon, 19) })
+			ui.Text(label).Style(s.FontWeight(s.Semibold))
+			ui.Spacer()
+			ui.Text(value).Style(caption, s.MaxLines(1), s.MinWidth(0))
+			if extra != nil {
+				extra()
+			}
+		})
+	}
+	summary(icon, t("Scope", "防护范围"), func() string {
+		state := m.state.Get()
+		if state.Windows() {
+			return l.WindowsScope(*state)
+		}
+		if name := state.Status.Interface; name != "" {
+			return scope + " · " + name
+		}
+		return scope
+	}, nil)
+	ui.Divider()
+	summary("list", t("Direct networks", "直连网段"), func() string {
+		if v := m.state.Get().Status.Verify; v != nil {
+			return strconv.Itoa(v.ExpectedNetworks) + t(" networks", " 个网段")
+		}
+		return "—"
+	}, func() {
+		ui.Button(t("Manage direct list", "管理直连名单")).Style(plain).OnClick(func() { m.Navigate(Addresses) })
+	})
+	ui.Divider()
+	if st.Linux {
+		summary("block", t("Blocked packets", "累计拦截数据包"), func() string {
+			if n := m.state.Get().Status.Denied; n != nil {
+				return strconv.FormatUint(*n, 10)
+			}
+			return "—"
+		}, nil)
+		return
+	}
+	summary("block", t("Latest block", "最近拦截"), func() string {
+		log := m.Blocks.state.Get()
+		if len(log.Rows) > 0 {
+			b := log.Rows[0].Block
+			return b.At.Local().Format("15:04:05") + "   ·   " + b.Protocol + "   " + endpoint(b.Target)
+		}
+		if log.Live {
+			return t("Waiting for traffic", "正在监听")
+		}
+		return t("Only recorded while the log is open", "仅在日志窗口打开时记录")
+	}, func() { ui.Button(l.BlockLog() + "…").Style(plain).OnClick(m.OpenLog).Disabled(m.locked) })
+}

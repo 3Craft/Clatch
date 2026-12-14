@@ -20,7 +20,7 @@ type whitelistRow struct {
 
 func whitelistRows(st *client.State) []whitelistRow {
 	items := st.Networks
-	if !st.Mac {
+	if st.Windows() {
 		items = strings.Split(st.Draft, "\n")
 	}
 	rows := make([]whitelistRow, 0, len(items))
@@ -32,39 +32,34 @@ func whitelistRows(st *client.State) []whitelistRow {
 	return rows
 }
 
-func (m *Model) Whitelist() {
-	search, entry := ui.NewSignal(""), ui.NewSignal("")
-	selected := ui.NewSignal(whitelistRow{})
-	mac := m.state.Peek().Mac
-	bulk := ui.NewSignal(false)
-	if !mac {
-		ui.Shortcut(ui.Cmd, ui.KeyE, func() {
-			if !m.locked() && (bulk.Peek() || !m.readOnly()) {
-				bulk.Set(!bulk.Peek())
+func (m *Model) whitelistPage(l i18n.Locale) {
+	t := l.Text
+	ui.Column().Style(grow, s.Padding(28, 36), s.Gap(14)).Children(func() {
+		ui.Row().Style(s.Gap(16)).Children(func() {
+			info := t("Only allow addresses you trust. All apps can reach them directly.", "名单内的地址可被所有应用直连。只添加你信任的地址。")
+			if m.state.Peek().Linux {
+				info = t("Devices using the gateway can reach these addresses directly.", "使用此网关的设备可以直接访问名单内的地址。")
 			}
-		})
-	}
-	ui.Shortcut(ui.Cmd, ui.KeyF, m.FocusQuery)
-	m.localize(func(l i18n.Locale) {
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Gap(12)).Children(func() {
-			m.header(l, l.Whitelist())
-			m.geoIP(l)
-			ui.Show(bulk, func() {
-				m.bulkEditor(l, search, func() { bulk.Set(false) })
-			}, func() {
-				m.entryList(l, search, entry, selected)
-			})
-			if !mac {
-				ui.Show(func() bool { return m.state.Get().Edited() }, func() {
-					ui.Row().Style(s.Gap(8)).Children(func() {
-						ui.Text(l.Text("Changes have not been applied.", "白名单更改尚未生效。")).Style(caption, grow)
-						m.applyButton(l, true)
-					})
+			pageHeading(l.Whitelist(), info)
+			if m.state.Peek().Windows() {
+				ui.Show(func() bool { return !m.bulk.Get() }, func() {
+					ui.Button(t("Bulk edit", "批量编辑")).Disabled(m.readOnly).OnClick(func() { m.bulk.Set(true) })
 				})
 			}
-			m.feedback(l, true)
 		})
-		m.confirm(l, true)
+		m.geoIP(l)
+		ui.Show(m.bulk, func() { m.bulkEditor(l, m.search, func() { m.bulk.Set(false) }) }, func() {
+			m.entryList(l, m.search, m.entry, m.selected)
+		})
+		if m.state.Peek().Windows() {
+			ui.Show(func() bool { return m.state.Get().Edited() }, func() {
+				ui.Row().Style(s.Gap(8)).Children(func() {
+					ui.Text(t("Changes have not been applied.", "白名单更改尚未生效。")).Style(caption, grow)
+					m.applyButton(l)
+				})
+			})
+		}
+		m.feedback(l, true)
 	})
 }
 
@@ -73,7 +68,7 @@ func (m *Model) geoIP(l i18n.Locale) {
 	ui.Show(func() bool { return len(m.state.Get().GeoIPCodes) > 0 }, func() {
 		ui.Row().Style(s.Background(tint), s.Padding(10, 12), s.Radius(8), s.Gap(10)).Children(func() {
 			ui.Text(func() string { return "GeoIP " + strings.Join(m.state.Get().GeoIPCodes, ", ") }).Style(s.FontWeight(s.Semibold), s.TextColor(accent), s.Grow(1), s.MaxLines(2))
-			if !m.state.Peek().Mac {
+			if m.state.Peek().Windows() {
 				ui.Text(func() string {
 					n := len(m.state.Get().WindowsCN)
 					if n == 0 {
@@ -96,7 +91,7 @@ func (m *Model) geoIP(l i18n.Locale) {
 
 func (m *Model) entryList(l i18n.Locale, search, entry *ui.Signal[string], selected *ui.Signal[whitelistRow]) {
 	t := l.Text
-	mac := m.state.Peek().Mac
+	immediate := !m.state.Peek().Windows()
 	rows := ui.NewMemoFunc(func() []whitelistRow { return whitelistRows(m.state.Get()) }, slices.Equal)
 	filtered := ui.NewMemoFunc(func() []whitelistRow {
 		items, q := rows.Get(), strings.TrimSpace(search.Get())
@@ -125,7 +120,10 @@ func (m *Model) entryList(l i18n.Locale, search, entry *ui.Signal[string], selec
 				if len(rows.Get()) > 0 {
 					return t("No matching entry.", "没有匹配条目。")
 				}
-				if mac || len(m.state.Get().WindowsCN) > 0 {
+				if immediate && m.state.Get().Networks == nil {
+					return t("Refresh to read the installed list.", "点击刷新以读取当前名单。")
+				}
+				if immediate || len(m.state.Get().WindowsCN) > 0 {
 					return t("No custom entries.", "暂无自定义条目。")
 				}
 				return t("Add the remote proxy IP below. An empty list allows only loopback.", "请在下方添加远端代理 IP。空白名单仅允许回环流量。")
@@ -144,14 +142,14 @@ func (m *Model) entryList(l i18n.Locale, search, entry *ui.Signal[string], selec
 		ui.Button(t("Remove selected…", "移除所选条目…")).Disabled(func() bool {
 			st := m.state.Get()
 			_, err := client.CanonicalIPv4(selected.Get().text)
-			return !st.Can(client.Delete) || mac && st.LastNetwork() || err != nil || !slices.Contains(filtered.Get(), selected.Get())
+			return !st.Can(client.Delete) || immediate && st.LastNetwork() || err != nil || !slices.Contains(filtered.Get(), selected.Get())
 		}).OnClick(func() { m.Control.Request(client.Delete, selected.Peek().text) })
 	})
 	ui.Divider()
 	ui.Row().Style(s.Gap(10)).Children(func() {
 		ui.TextInput(entry).Placeholder(t("IPv4 address or CIDR", "IPv4 地址或 CIDR 网段")).Label(t("New entry", "新条目")).Disabled(m.blocked(client.Add)).Style(grow)
 		add := t("Add…", "添加…")
-		if !mac {
+		if !immediate {
 			add = t("Add", "添加")
 		}
 		ui.PrimaryButton(add).Disabled(func() bool {
@@ -159,7 +157,7 @@ func (m *Model) entryList(l i18n.Locale, search, entry *ui.Signal[string], selec
 			return err != nil || !m.state.Get().Can(client.Add)
 		}).OnClick(func() {
 			m.Control.Request(client.Add, entry.Peek())
-			if st := m.Control.State(); !mac && st.Problem == nil && st.Covered == "" {
+			if st := m.Control.State(); !immediate && st.Problem == nil && st.Covered == "" {
 				entry.Set("")
 				search.Set("")
 			}
@@ -167,7 +165,7 @@ func (m *Model) entryList(l i18n.Locale, search, entry *ui.Signal[string], selec
 	})
 	ui.Show(func() bool {
 		_, err := client.CanonicalIPv4(entry.Get())
-		return mac || !m.state.Get().Edited() || entry.Get() != "" && err != nil
+		return immediate || !m.state.Get().Edited() || entry.Get() != "" && err != nil
 	}, func() {
 		ui.Text(func() string {
 			if m.state.Get().Status.CanResume {
@@ -176,7 +174,7 @@ func (m *Model) entryList(l i18n.Locale, search, entry *ui.Signal[string], selec
 			if _, err := client.CanonicalIPv4(entry.Get()); entry.Get() != "" && err != nil {
 				return l.Feedback(client.State{Problem: client.ErrInput})
 			}
-			if !mac {
+			if !immediate {
 				return t("Review and apply changes to update protection.", "修改后需确认并应用，白名单才会生效。")
 			}
 			return t("Changes take effect immediately after authorization.", "管理员授权后，白名单变更立即生效。")

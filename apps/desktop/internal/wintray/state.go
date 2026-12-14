@@ -12,18 +12,23 @@ const (
 	Quit
 	Lost
 	openMenu
+	Check
+	Settings
 )
 
 type Menu struct {
-	Show, Whitelist, Log, Pause, Quit string
-	Busy, Paused, PauseDisabled       bool
+	Show, Whitelist, Log, Pause, Quit, Check, Settings string
+	CheckDisabled                                      bool
+	Busy, Paused, PauseDisabled                        bool
 }
 
 func (m Menu) enabled(action Action) bool {
 	switch action {
 	case Show:
 		return true
-	case Whitelist, BlockLog:
+	case Check:
+		return !m.Busy && !m.CheckDisabled
+	case Whitelist, BlockLog, Settings:
 		return !m.Busy
 	case Pause:
 		return !m.Busy && !m.PauseDisabled
