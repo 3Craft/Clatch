@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run as the desktop user from the verified ClatchMenu.app. Pin the helper
+# Run as the desktop user from the verified Clatch.app. Pin the helper
 # bytes before the prompt and verify the root-owned copy before activating it.
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin

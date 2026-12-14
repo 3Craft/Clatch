@@ -224,6 +224,11 @@ func (v *BlockView) details(l i18n.Locale, current func() client.Block) {
 		ui.Row().Style(s.Gap(10)).Children(func() {
 			ui.Text(func() string { return reason(l, current().Rule) }).Style(heading, s.TextColor(accent))
 			ui.Spacer()
+			ui.Show(func() bool { return current().Target.Addr().Unmap().Is4() && v.model.state.Get().Diagnostics }, func() {
+				ui.Button(t("Look up IP", "查询地址")).Disabled(v.model.locked).OnClick(func() {
+					v.model.inspectIP(current().Target.Addr().Unmap())
+				})
+			})
 			ui.Text(func() string { return current().At.Local().Format("2006-01-02 15:04:05.000") }).Style(caption)
 		})
 		ui.Text(func() string {

@@ -95,7 +95,7 @@ func popup(hwnd uintptr, labels Menu) Action {
 	for _, item := range []struct {
 		id    Action
 		label string
-	}{{Show, labels.Show}, {Pause, labels.Pause}, {Whitelist, labels.Whitelist}, {BlockLog, labels.Log}, {Quit, labels.Quit}} {
+	}{{Show, labels.Show}, {Check, labels.Check}, {Pause, labels.Pause}, {Whitelist, labels.Whitelist}, {BlockLog, labels.Log}, {Settings, labels.Settings}, {Quit, labels.Quit}} {
 		if item.id == Quit {
 			appendItem.Call(menu, 0x800, 0, 0) // MF_SEPARATOR
 		}

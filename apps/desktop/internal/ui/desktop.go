@@ -11,12 +11,11 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// The Windows guard covers all adapters. Only verified reports can supply
-// installed rule counts. A draft or offline plan says nothing about WFP.
+// Only verified reports can supply installed rule counts.
 func (m *Model) windowsDetails(l i18n.Locale) {
 	t := l.Text
 	detail(t("Packet filter", "包过滤器"), func() string { return "Windows (WFP)" })
-	detail(t("Protection scope", "防护范围"), func() string { return t("All adapters", "所有网卡") })
+	detail(t("Protection scope", "防护范围"), func() string { return l.WindowsScope(*m.state.Get()) })
 	detail(t("Direct networks", "直连网段"), func() string {
 		st := m.state.Get()
 		if st.Status.State == "healthy" && st.Status.Verify != nil {
@@ -44,11 +43,11 @@ func (m *Model) windowsControls(l i18n.Locale) {
 	ui.Row().Style(s.Gap(8)).Children(func() {
 		ui.Button(t("Remove protection…", "解除保护…")).Disabled(m.blocked(client.Disable)).OnClick(m.action(client.Disable))
 		ui.Spacer()
-		m.applyButton(l, false)
+		m.applyButton(l)
 	})
 }
 
-func (m *Model) applyButton(l i18n.Locale, list bool) {
+func (m *Model) applyButton(l i18n.Locale) {
 	ui.PrimaryButton(func() string {
 		st := m.state.Get()
 		if st.Edited() {
@@ -58,12 +57,7 @@ func (m *Model) applyButton(l i18n.Locale, list bool) {
 			return l.Text("Reapply rules…", "重新应用规则…")
 		}
 		return l.Text("Enable protection…", "启用保护…")
-	}).Disabled(m.blocked(client.Apply)).OnClick(func() {
-		// An unelevated Apply turns into Elevate. Keep either confirmation
-		// in the window that initiated the request.
-		m.listApply = list
-		m.Control.Request(client.Apply, "")
-	})
+	}).Disabled(m.blocked(client.Apply)).OnClick(m.action(client.Apply))
 }
 
 func (m *Model) bulkEditor(l i18n.Locale, query *ui.Signal[string], done func()) {

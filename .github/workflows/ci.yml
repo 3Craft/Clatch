@@ -38,10 +38,11 @@ jobs:
       - name: Check OpenWrt shell scripts syntax
         run: make check-sh
 
-      - name: Install BPF build headers
+      - name: Install BPF build headers and the Linux desktop test environment
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang libbpf-dev linux-libc-dev
+          sudo apt-get install -y --no-install-recommends clang libbpf-dev linux-libc-dev \
+            desktop-file-utils shellcheck fonts-noto-cjk libgtk-4-1 libvulkan1 dbus-x11 xvfb xauth xdotool
 
       - name: Build release binaries and verify Linux embedded_bpf
         run: |
@@ -58,6 +59,56 @@ jobs:
         run: |
           make -j2 release VERSION=ci COMMIT="${GITHUB_SHA::7}"
           make verify-checksums
+
+      - name: Test native Linux UI and inspect both Linux packages
+        run: |
+          go vet -C apps/desktop ./...
+          go test -C apps/desktop ./...
+          make desktop-preview
+          for arch in amd64 arm64; do
+            name="clatch-desktop-linux-$arch"
+            tar -xzf "dist/$name.tar.gz" -C "$RUNNER_TEMP"
+            dir="$RUNNER_TEMP/$name"
+            test "$(cat "$dir/ARCH")" = "$arch"
+            test -x "$dir/install.sh"
+            shellcheck "$dir/install.sh"
+            desktop-file-validate "$dir/clatch-desktop.desktop"
+            cmp "$dir/clatch-desktop.png" apps/desktop/assets/clatch-mark.png
+            cmp "$dir/clatch-installer" "dist/clatch-linux-$arch"
+            for bin in clatch-desktop clatch-desktop-helper clatch-installer; do
+              test -x "$dir/$bin"
+              go version -m "$dir/$bin" | grep -F "GOARCH=$arch"
+              go version -m "$dir/$bin" | grep -F "GOOS=linux"
+            done
+          done
+
+      - name: Launch the packaged Linux desktop without a configured gateway
+        env:
+          GDK_BACKEND: x11
+          GTK_A11Y: none
+        run: |
+          xvfb-run -a dbus-run-session -- bash -eu -c '
+            app="$RUNNER_TEMP/clatch-desktop-linux-amd64/clatch-desktop"
+            "$app" &
+            pid=$!
+            trap "kill $pid 2>/dev/null || true" EXIT
+            window=$(timeout 25s xdotool search --sync --limit 1 --onlyvisible --name "^Clatch")
+            xdotool windowfocus "$window" key ctrl+2 ctrl+3 ctrl+comma ctrl+1
+            timeout 10s "$app"
+            test "$(xdotool search --onlyvisible --class "^clatch-desktop$" | wc -l)" -eq 1
+            kill -0 "$pid"
+          '
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: clatch-linux-desktop
+          path: dist/clatch-desktop-linux-*.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: clatch-linux-previews
+          path: dist/previews/*.png
+          if-no-files-found: error
 
       - name: Check Windows desktop executables use the GUI subsystem
         run: |
@@ -99,10 +150,10 @@ jobs:
           make desktop-verify
           make desktop-preview
           make macos-menu macos-packages
-          codesign --verify --strict dist/ClatchMenu.app
+          codesign --verify --strict dist/Clatch.app
           for arch in arm64 amd64; do
             ditto -x -k "dist/clatch-desktop-darwin-$arch-adhoc.zip" "$RUNNER_TEMP/$arch"
-            codesign --verify --strict "$RUNNER_TEMP/$arch/ClatchMenu.app"
+            codesign --verify --strict "$RUNNER_TEMP/$arch/Clatch.app"
           done
       - uses: actions/upload-artifact@v7
         with:

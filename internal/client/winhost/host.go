@@ -19,12 +19,13 @@ const settingsLabel = `%LOCALAPPDATA%\Clatch\windows.json`
 // Host keeps native calls at the edge. Tests can exercise persistence and
 // session lifetimes without opening WFP or reading a user's settings.
 type Host struct {
-	configPath func() (string, error)
-	executable func() (string, error)
-	apply      func(context.Context, winguard.Config) (winguard.Report, error)
-	verify     func(context.Context, winguard.Config) (winguard.Report, error)
-	remove     func(context.Context) (winguard.Report, error)
-	pause      func(context.Context, winguard.Config, time.Duration, func(time.Time), func(error)) error
+	configPath  func() (string, error)
+	executable  func() (string, error)
+	proxyServer func() string
+	apply       func(context.Context, winguard.Config) (winguard.Report, error)
+	verify      func(context.Context, winguard.Config) (winguard.Report, error)
+	remove      func(context.Context) (winguard.Report, error)
+	pause       func(context.Context, winguard.Config, time.Duration, func(time.Time), func(error)) error
 }
 
 func (h *Host) ConfigPath() (string, error) {

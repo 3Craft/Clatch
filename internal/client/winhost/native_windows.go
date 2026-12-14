@@ -11,19 +11,37 @@ import (
 	"clatch-gateway/internal/client"
 	"clatch-gateway/internal/winguard"
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 var _ client.Windows = (*Host)(nil)
 
 func New() *Host {
 	return &Host{
-		configPath: configPath,
-		executable: os.Executable,
-		apply:      winguard.Apply,
-		verify:     winguard.Verify,
-		remove:     winguard.Remove,
-		pause:      winguard.TimedPause,
+		configPath:  configPath,
+		executable:  os.Executable,
+		proxyServer: currentUserProxy,
+		apply:       winguard.Apply,
+		verify:      winguard.Verify,
+		remove:      winguard.Remove,
+		pause:       winguard.TimedPause,
 	}
+}
+
+// Read only a manually enabled proxy. Do not fetch a PAC script or attempt
+// automatic discovery on behalf of the user, especially after elevation.
+func currentUserProxy() string {
+	const key = `Software\Microsoft\Windows\CurrentVersion\Internet Settings`
+	k, err := registry.OpenKey(registry.CURRENT_USER, key, registry.QUERY_VALUE)
+	if err != nil {
+		return ""
+	}
+	defer k.Close()
+	if enabled, _, err := k.GetIntegerValue("ProxyEnable"); err != nil || enabled != 1 {
+		return ""
+	}
+	server, _, _ := k.GetStringValue("ProxyServer")
+	return server
 }
 
 func configPath() (string, error) {

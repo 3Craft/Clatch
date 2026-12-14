@@ -18,47 +18,6 @@ func detail(label string, value func() string) {
 	})
 }
 
-func (m *Model) Panel() {
-	ui.Shortcut(0, ui.KeyEscape, m.Hide)
-	mac := m.state.Peek().Mac
-	if !mac {
-		ui.Shortcut(ui.Cmd, ui.KeyF, m.OpenList)
-	}
-	m.localize(func(l i18n.Locale) {
-		t := l.Text
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(18), s.Gap(12)).Children(func() {
-			m.header(l, t("Protection", "网络保护"))
-			ui.Column().Style(s.Background(tint), s.Radius(12), s.Padding(14), s.Gap(10)).Children(func() {
-				m.status(l)
-				if mac {
-					m.macDetails(l)
-				} else {
-					m.windowsDetails(l)
-				}
-			})
-			if mac {
-				m.feedback(l, false)
-				ui.Spacer()
-				m.watchService(l)
-			} else {
-				// Reserve the space between card and controls for diagnostics.
-				// A sibling spacer can otherwise collapse a scrolling error.
-				ui.Column().Style(grow).Children(func() { m.feedback(l, false) })
-				m.windowsControls(l)
-			}
-			m.pause(l)
-			ui.Divider()
-			ui.Row().Style(s.Gap(10)).Children(func() {
-				ui.Button(l.Manage() + "…").Disabled(m.locked).OnClick(m.OpenList)
-				ui.Button(l.BlockLog() + "…").Disabled(m.locked).OnClick(m.OpenLog)
-				ui.Spacer()
-				ui.Button(t("Quit", "退出客户端")).Disabled(m.locked).OnClick(m.Quit)
-			})
-		})
-		m.confirm(l, false)
-	})
-}
-
 func (m *Model) macDetails(l i18n.Locale) {
 	t := l.Text
 	detail(t("Packet filter", "包过滤器"), func() string {

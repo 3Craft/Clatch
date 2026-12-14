@@ -9,12 +9,15 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"clatch-gateway/internal/client"
 )
 
 type Host struct {
+	setupMu    sync.Mutex
+	preview    *installPreview
 	query      func(context.Context, string) (reply, error)
 	run        func(context.Context, string, string, ...string) ([]byte, error)
 	touchID    func(context.Context, string) ([]byte, error)
@@ -51,6 +54,7 @@ fi
 type request struct {
 	action                         string
 	cidr                           string
+	proxyIP, deadline, planSHA256  string
 	duration                       time.Duration
 	geoIPPath, sha256, stateSHA256 string
 }
@@ -60,6 +64,8 @@ type request struct {
 func (r request) command() (string, error) {
 	const status = `exec "$cli" status --json`
 	switch r.action {
+	case "start-trial", "keep-trial", "rollback-trial":
+		return r.trialCommand()
 	case "enable-pflog":
 		return `if ! /sbin/ifconfig pflog0 >/dev/null 2>&1; then /sbin/ifconfig pflog0 create; fi
 exec /sbin/ifconfig pflog0 up`, nil
@@ -131,7 +137,7 @@ func (h *Host) Status(ctx context.Context) (client.Status, error) {
 	if err != nil {
 		return client.Status{}, err
 	}
-	if r.Status == nil || r.List != nil || r.Status.State == "" {
+	if r.Status == nil || r.List != nil || r.Explanation != nil || r.Plan != nil || r.Status.State == "" {
 		return client.Status{}, client.ErrReaderQuery
 	}
 	return *r.Status, nil
@@ -162,7 +168,7 @@ func (h *Host) List(ctx context.Context) (client.Whitelist, error) {
 	if err != nil {
 		return client.Whitelist{}, err
 	}
-	if r.List == nil || r.Status != nil || r.List.Applied || r.List.Networks == nil {
+	if r.List == nil || r.Status != nil || r.Explanation != nil || r.Plan != nil || r.List.Applied || r.List.Networks == nil {
 		return client.Whitelist{}, client.ErrReaderQuery
 	}
 	return *r.List, nil

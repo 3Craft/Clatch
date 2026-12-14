@@ -1,5 +1,5 @@
 // Package macreader implements read-only queries in the launchd job.
-// Keep engine and policy dependencies out of the desktop application.
+// Keep privileged engine access out of the desktop application.
 package macreader
 
 import (
@@ -8,6 +8,8 @@ import (
 	"errors"
 
 	"clatch-gateway/internal/bootstrap"
+	"clatch-gateway/internal/macos"
+	"clatch-gateway/internal/macreader/protocol"
 	"clatch-gateway/internal/policy"
 )
 
@@ -29,7 +31,21 @@ func Read(ctx context.Context, action string) ([]byte, error) {
 			return nil, err
 		}
 		return json.Marshal(report)
+	case "plan":
+		report, err := macos.InstallPlan(policy.DefaultConfigPath)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(report)
 	default:
-		return nil, errors.New("unsupported read")
+		ip, ok := protocol.ExplainAddress(action)
+		if !ok {
+			return nil, errors.New("unsupported read")
+		}
+		report, err := bootstrap.NewEngine().Explain(ctx, policy.DefaultConfigPath, true, ip.String(), true)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(report)
 	}
 }

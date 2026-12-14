@@ -30,15 +30,17 @@ BPF_CFLAGS := -O2 -g -Wall -Werror -target bpfel
 BPF_HEADERS ?= /usr/include/$(shell $(CC) -dumpmachine)
 
 LINUX_ARCHES := amd64 arm64 armv7 riscv64
+LINUX_DESKTOP_ARCHES := amd64 arm64
 DARWIN_ARCHES := arm64 amd64
 WINDOWS_ARCHES := amd64 arm64
 LINUX_BINARIES := $(addprefix $(DIST_DIR)/clatch-linux-,$(LINUX_ARCHES))
 DARWIN_BINARIES := $(addprefix $(DIST_DIR)/clatch-darwin-,$(DARWIN_ARCHES))
 WINDOWS_BINARIES := $(patsubst %,$(DIST_DIR)/clatch-windows-%.exe,$(WINDOWS_ARCHES))
 WINDOWS_DESKTOP_BINARIES := $(patsubst %,$(DIST_DIR)/clatch-desktop-windows-%.exe,$(WINDOWS_ARCHES))
+LINUX_DESKTOP_PACKAGES := $(patsubst %,$(DIST_DIR)/clatch-desktop-linux-%.tar.gz,$(LINUX_DESKTOP_ARCHES))
 MACOS_DESKTOP_ZIPS := $(patsubst %,$(DIST_DIR)/clatch-desktop-darwin-%$(MACOS_ZIP_SUFFIX).zip,$(DARWIN_ARCHES))
 CLI_BINARIES := $(LINUX_BINARIES) $(DARWIN_BINARIES) $(WINDOWS_BINARIES)
-RELEASE_BINARIES := $(CLI_BINARIES) $(WINDOWS_DESKTOP_BINARIES)
+RELEASE_BINARIES := $(CLI_BINARIES) $(WINDOWS_DESKTOP_BINARIES) $(LINUX_DESKTOP_PACKAGES)
 CHECKSUMS_FILE := $(DIST_DIR)/SHA256SUMS
 
 GO_SRC_DIRS := cmd internal
@@ -72,7 +74,7 @@ define build_bpf_container
 		sh -ec 'clang $(BPF_CFLAGS) -I/usr/include/$$(cc -dumpmachine) -c bpf/guard.bpf.c -o $(BPF_OBJECT)'
 endef
 
-.PHONY: help build linux darwin windows windows-cli windows-desktop bpf bpf-container release release-cli checksums verify-checksums finalize-release clean \
+.PHONY: help build linux linux-desktop darwin windows windows-cli windows-desktop bpf bpf-container release release-cli checksums verify-checksums finalize-release clean \
 	fmt fmt-check vet vet-all vet-bpf test test-bpf bench check-cross check-sh smoke verify verify-quick \
 	all macos macos-all release-binaries
 
@@ -81,6 +83,8 @@ endef
 build: $(HOST_BINARY) ## Build native binary for the current host (default)
 
 linux: $(LINUX_BINARIES) ## Build all Linux/OpenWrt binaries with embedded eBPF
+
+linux-desktop: $(LINUX_DESKTOP_PACKAGES) ## Package the Linux desktop, helper and gateway installer (amd64, arm64)
 
 darwin: $(DARWIN_BINARIES) ## Build all macOS binaries (arm64, amd64)
 
@@ -98,7 +102,7 @@ bpf-container: ## Force-rebuild eBPF object inside the Debian container
 
 release-cli: $(CLI_BINARIES) ## Build the eight CLI binaries without the desktop toolchain
 
-release: $(RELEASE_BINARIES) $(CHECKSUMS_FILE) ## Build CLI and Windows desktop executables with SHA256SUMS
+release: $(RELEASE_BINARIES) $(CHECKSUMS_FILE) ## Build CLI, Windows and Linux desktop releases with SHA256SUMS
 
 checksums: $(CHECKSUMS_FILE) ## Generate dist/SHA256SUMS for release binaries
 
@@ -177,7 +181,7 @@ endef
 $(CHECKSUMS_FILE): $(RELEASE_BINARIES)
 	$(call write_checksums,$(RELEASE_BINARIES))
 
-finalize-release: ## Hash prebuilt CLI, Windows and macOS packages without rebuilding
+finalize-release: ## Hash all prebuilt CLI and desktop packages without rebuilding
 	$(call write_checksums,$(RELEASE_BINARIES) $(MACOS_DESKTOP_ZIPS))
 
 ##@ Verification & Quality
@@ -344,6 +348,28 @@ force-desktop:
 $(WINDOWS_DESKTOP_BINARIES): windows-desktop
 	@test -s "$@"
 
+# Reuse the release CLI byte for byte. Initial gateway setup needs its embedded
+# BPF and must leave the managed CLI path available for `clatch install`.
+$(LINUX_DESKTOP_PACKAGES): $(DIST_DIR)/clatch-desktop-linux-%.tar.gz: $(DIST_DIR)/clatch-linux-% force-desktop
+	@mkdir -p "$(@D)"
+	@set -e; umask 022; \
+	work="$$(mktemp -d "$(abspath $(@D))/.desktop-$*.XXXXXX")"; \
+	trap 'rm -rf "$$work"' EXIT; \
+	name="clatch-desktop-linux-$*"; \
+	dir="$$work/$$name"; mkdir "$$dir"; \
+	export CGO_ENABLED=0 GOOS=linux GOARCH=$*; \
+	$(GO) build -C $(DESKTOP_DIR) $(DESKTOP_BUILD_FLAGS) -ldflags='$(DESKTOP_LDFLAGS)' -o "$$dir/clatch-desktop" .; \
+	$(GO) build -trimpath -ldflags='-s -w' -o "$$dir/clatch-desktop-helper" ./cmd/clatch-desktop-helper; \
+	install -m 0755 "$<" "$$dir/clatch-installer"; \
+	install -m 0755 $(DESKTOP_DIR)/packaging/linux/install.sh "$$dir/install.sh"; \
+	install -m 0644 $(DESKTOP_DIR)/packaging/linux/clatch-desktop.desktop "$$dir/clatch-desktop.desktop"; \
+	install -m 0644 $(DESKTOP_DIR)/assets/clatch-mark.png "$$dir/clatch-desktop.png"; \
+	printf '%s\n' "$*" > "$$dir/ARCH"; \
+	if tar --version | grep -q bsdtar; then set -- --uid 0 --gid 0; else set -- --owner=0 --group=0; fi; \
+	COPYFILE_DISABLE=1 tar --format=ustar --numeric-owner "$$@" -czf "$$work/package.tar.gz" -C "$$work" "$$name"; \
+	mv "$$work/package.tar.gz" "$@"; \
+	printf 'Built %s\n' "$@"
+
 $(DIST_DIR)/clatch-reader-darwin-%: force-desktop
 	@mkdir -p "$(dir $@)"
 	CGO_ENABLED=0 GOOS=darwin GOARCH=$* $(GO) build -trimpath -ldflags='-s -w' -o "$@" ./cmd/clatch-reader
@@ -358,24 +384,25 @@ desktop-verify: ## Check desktop formatting, native tests, vet and all desktop t
 	unformatted="$$($(GOFMT) -l .)"; \
 	if [ -n "$$unformatted" ]; then printf 'Unformatted desktop files:\n%s\n' "$$unformatted"; exit 1; fi; \
 	$(GO) test ./...; \
-	for target in $(addprefix darwin/,$(DARWIN_ARCHES)) $(addprefix windows/,$(WINDOWS_ARCHES)); do \
+	for target in $(addprefix darwin/,$(DARWIN_ARCHES)) $(addprefix windows/,$(WINDOWS_ARCHES)) $(addprefix linux/,$(LINUX_DESKTOP_ARCHES)); do \
 		export CGO_ENABLED=0 GOOS="$${target%/*}" GOARCH="$${target#*/}"; \
 		printf '    vet/build desktop %s\n' "$$target"; \
 		$(GO) vet ./...; \
 		flags='$(DESKTOP_LDFLAGS)'; \
 		if [ "$$GOOS" = windows ]; then flags="$$flags -H=windowsgui"; fi; \
 		$(GO) build $(DESKTOP_BUILD_FLAGS) -ldflags="$$flags" -o /dev/null .; \
+		if [ "$$GOOS" = linux ]; then $(GO) build -C ../.. -o /dev/null ./cmd/clatch-desktop-helper; fi; \
 	done
 
 desktop-preview: ## Render desktop fixtures without touching live protection
 	@mkdir -p "$(CLATCH_PREVIEW_DIR)"
 	cd $(DESKTOP_DIR) && CLATCH_PREVIEW_DIR="$(abspath $(CLATCH_PREVIEW_DIR))" $(GO) test -count=1 -run '^TestRenderPreviews$$' ./internal/ui
-	@set -e; for view in windows windows-list menu whitelist blocks; do for lang in en zh; do \
+	@set -e; for view in windows windows-list menu whitelist blocks macos linux diagnostics settings setup paused; do for lang in en zh; do \
 		png="$(CLATCH_PREVIEW_DIR)/$$view-$$lang.png"; \
 		test -s "$$png" || { echo "Missing desktop preview: $$png" >&2; exit 1; }; \
 	done; done
 
-macos-menu: $(DIST_DIR)/clatch-desktop-darwin-$(HOST_ARCH) ## Build a native ClatchMenu.app (macOS 13+)
+macos-menu: $(DIST_DIR)/clatch-desktop-darwin-$(HOST_ARCH) ## Build a native Clatch.app (macOS 13+)
 	@bash $(DESKTOP_DIR)/packaging/macos/package.sh app "$<" "$(DIST_DIR)" "$(VERSION)"
 
 macos-packages: $(addprefix $(DIST_DIR)/clatch-desktop-darwin-,$(DARWIN_ARCHES)) ## Package both Mac architectures, ad hoc unless signing is configured
@@ -389,7 +416,7 @@ macos-packages: $(addprefix $(DIST_DIR)/clatch-desktop-darwin-,$(DARWIN_ARCHES))
 MACOS_LOCAL_DIR := $(DIST_DIR)/macos-local
 MACOS_LOCAL_VERSION = $(if $(filter file,$(origin VERSION)),$(shell git describe --tags --always --dirty 2>/dev/null || echo dev),$(VERSION))
 
-# Keep release assets and any running dist/ClatchMenu.app intact. Local builds
+# Keep release assets and any running dist/Clatch.app intact. Local builds
 # use the same signing rules but never submit the checkout for notarization.
 macos-local-build: ## Build the native CLI and menu with its reader in a separate macos-local directory
 	@test "$$(uname -s)" = Darwin && test "$$($(GO) env GOOS)" = darwin && \

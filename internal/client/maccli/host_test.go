@@ -111,7 +111,7 @@ func TestReadsNeverAuthorize(t *testing.T) {
 	if _, err := h.List(t.Context()); !errors.Is(err, client.ErrReaderUnavailable) {
 		t.Fatal(err)
 	}
-	for _, action := range []string{"status", "show"} {
+	for _, action := range []string{"status", "show", "health", "explain 192.0.2.1"} {
 		if _, err := h.authorized(t.Context(), request{action: action}); err == nil {
 			t.Fatal("accepted privileged read")
 		}
@@ -152,14 +152,56 @@ func TestWhitelistContract(t *testing.T) {
 		t.Fatalf("show=%+v err=%v", list, err)
 	}
 	covered := []byte(`{"action":"add","networks":["198.51.100.0/24"],"applied":false,"already_covered":["198.51.100.21/32 (covered by 198.51.100.0/24)"]}`)
-	got, err := stub(t, covered, `exec "$cli" whitelist add 198.51.100.21/32 --apply --json`).Add(ctx, " 198.51.100.21 ")
-	if err != nil || got.Applied || len(got.AlreadyCovered) != 1 {
+	h := stub(t, covered, `exec "$cli" whitelist add 198.51.100.21/32 --apply --json`)
+	h.query = readerStub(t, fixture(t, "whitelist"), "show").query
+	got, err := h.Add(ctx, " 198.51.100.21 ")
+	if err != nil || got.Applied || got.Verified != nil || len(got.AlreadyCovered) != 1 || !slices.Equal(got.Networks, list.Networks) {
 		t.Fatalf("add=%+v err=%v", got, err)
 	}
 	success := []byte(`{"action":"remove","networks":["192.0.2.12/32","2001:db8::/32"],"applied":true}`)
-	got, err = stub(t, success, `exec "$cli" whitelist remove 198.51.100.0/24 --apply --json`).Remove(ctx, "198.51.100.0/24")
-	if err != nil || !got.Applied || len(got.Networks) != 2 {
+	h = stub(t, success, `exec "$cli" whitelist remove 198.51.100.0/24 --apply --json`)
+	h.query = func(_ context.Context, action string) (reply, error) {
+		if action == "status" {
+			return statusReply(fixture(t, "status"))
+		}
+		return listReply([]byte(`{"action":"show","networks":["192.0.2.12/32","2001:db8::/32"],"applied":false,"sources":{"geoip_codes":["CN"],"custom_networks":["192.0.2.12/32"]}}`))
+	}
+	got, err = h.Remove(ctx, "198.51.100.0/24")
+	if err != nil || !got.Applied || got.Verified == nil || got.Verified.State != "healthy" ||
+		!slices.Equal(got.Networks, []string{"192.0.2.12/32"}) || !slices.Equal(got.GeoIPCodes, []string{"CN"}) {
 		t.Fatalf("remove=%+v err=%v", got, err)
+	}
+}
+
+func TestWhitelistReadbackFailure(t *testing.T) {
+	const command = `exec "$cli" whitelist add 192.0.2.12/32 --apply --json`
+	for _, failure := range []string{"show", "status"} {
+		h := stub(t, []byte(`{"action":"add","networks":["192.0.2.12/32"],"applied":true}`), command)
+		h.query = func(_ context.Context, action string) (reply, error) {
+			if action == failure {
+				return reply{}, client.ErrReaderUnavailable
+			}
+			if action == "show" {
+				return listReply(fixture(t, "whitelist"))
+			}
+			return statusReply(fixture(t, "status"))
+		}
+		got, err := h.Add(t.Context(), "192.0.2.12")
+		if !errors.Is(err, client.ErrAppliedUnverified) || !errors.Is(err, client.ErrReaderUnavailable) ||
+			!got.Applied || got.Verified != nil || len(got.Networks) != 0 {
+			t.Fatalf("%s readback: %+v, %v", failure, got, err)
+		}
+	}
+	h := stub(t, []byte(`{"action":"add","networks":["192.0.2.0/24"],"applied":false,"already_covered":["192.0.2.12/32"]}`), command)
+	h.query = func(_ context.Context, action string) (reply, error) {
+		if action != "show" {
+			t.Fatal(action)
+		}
+		return reply{}, client.ErrReaderUnavailable
+	}
+	got, err := h.Add(t.Context(), "192.0.2.12")
+	if got.Applied || len(got.Networks) != 0 || !errors.Is(err, client.ErrReaderUnavailable) || errors.Is(err, client.ErrAppliedUnverified) {
+		t.Fatalf("no-op readback: %+v, %v", got, err)
 	}
 }
 

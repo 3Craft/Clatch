@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"image/png"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"clatch-gateway/apps/desktop/internal/i18n"
 	"clatch-gateway/internal/client"
 	"clatch-gateway/internal/client/winhost"
 	"clatch-gateway/internal/winguard"
@@ -81,6 +83,24 @@ func (testMac) SetWatchService(context.Context, bool) (client.Status, error) {
 	panic("unexpected SetWatchService")
 }
 
+type testLinux struct{ testMac }
+
+func (h testLinux) AuthorizedStatus(ctx context.Context) (client.Status, error) { return h.Status(ctx) }
+func (f *fixture) Check(context.Context) (client.Health, error) {
+	return client.Health{DNS: "ok", Direct: "ok", Proxy: "ok"}, nil
+}
+func (f *fixture) Explain(_ context.Context, ip netip.Addr) (client.Explanation, error) {
+	return client.Explanation{Address: ip.String(), Decision: "deny_egress", Live: true}, nil
+}
+func (f *fixture) ExplainDraft(ctx context.Context, _ client.WindowsDraft, ip netip.Addr) (client.Explanation, error) {
+	return f.Explain(ctx, ip)
+}
+func (f *fixture) Setup(_ context.Context, step client.Action, _ string) (client.InstallResult, error) {
+	if step != client.PlanInstall {
+		panic("unexpected privileged install")
+	}
+	return client.InstallResult{Summary: "PF · 192.0.2.42/32"}, nil
+}
 func setup(t *testing.T, view, lang string, n int) (*Model, *ui.Tester) {
 	t.Helper()
 	f := &fixture{lang: lang, admin: true}
@@ -93,12 +113,14 @@ func setup(t *testing.T, view, lang string, n int) (*Model, *ui.Tester) {
 	var c *client.Controller
 	if strings.HasPrefix(view, "windows") {
 		c = client.NewWindows(testWindows{f}, post)
+	} else if view == "linux" {
+		c = client.NewLinux(testLinux{testMac{f}}, post)
 	} else {
 		c = client.NewMac(testMac{f}, post)
 	}
 	t.Cleanup(c.Close)
 	m := New(c)
-	m.Hide = c.Cancel
+
 	c.Observe(m.Update)
 	op := client.Refresh
 	if view == "whitelist" {
@@ -113,34 +135,89 @@ func setup(t *testing.T, view, lang string, n int) (*Model, *ui.Tester) {
 	}
 	// Keep exported previews deterministic, independent of the runner's timezone.
 	state := c.State()
-	state.Updated = time.Date(2026, 1, 1, 9, 41, 0, 0, time.UTC)
-	m.Update(state)
+	state.Updated = time.Date(2026, 1, 1, 9, 41, 0, 0, time.Local)
+	state.Health = client.Health{DNS: "ok", Direct: "ok", Proxy: "ok"}
+	state.CheckedAt = state.Updated
 	switch view {
-	case "windows":
-		return m, ui.NewTester(m.Panel, 432, 492)
-	case "windows-list":
-		return m, ui.NewTester(m.Whitelist, 568, 554)
+	case "windows", "macos":
+		m.Blocks = blockFixture(m)
 	case "menu":
-		return m, ui.NewTester(m.Panel, 378, 408)
-	case "whitelist":
-		return m, ui.NewTester(m.Whitelist, 568, 554)
+		m.page.Set(Settings)
+	case "windows-list", "whitelist":
+		m.page.Set(Addresses)
+	case "linux":
+		n := uint64(276)
+		state.Status = client.Status{State: "healthy", Interface: "eth0", Backend: "sing-box", Denied: &n}
+	case "diagnostics":
+		m.page.Set(Diagnostics)
+		m.address.Set("203.0.113.8")
+		state.Explanation = &client.Explanation{Address: m.address.Peek(), Decision: "deny_egress", Live: true}
+	case "settings":
+		m.page.Set(Settings)
+		state.Status.WatchService = "loaded"
+	case "setup":
+		m.page.Set(Setup)
+		state.Status = client.Status{State: "unconfigured"}
+		m.proxy.Set("192.0.2.42")
+	case "paused":
+		state.Status = client.Status{State: "paused", CanResume: true}
+		state.Health = client.Health{}
 	case "blocks":
 		v := blockFixture(m)
 		return m, ui.NewTester(v.View, 800, 586)
+	default:
+		t.Fatal("unknown fixture")
 	}
-	t.Fatal("unknown fixture")
-	return nil, nil
+	m.Update(state)
+	tt := ui.NewTester(m.Panel, 960, 710)
+	bar := ui.TitleBar{Height: 60, Left: 72}
+	if state.Windows() {
+		bar.Left, bar.Right = 0, 138
+	}
+	if state.Linux {
+		bar.Left, bar.Right = 0, 121
+	}
+	tt.SetTitleBar(bar)
+	return m, tt
+}
+
+func TestWindowsScopeReflectsExcludedAdapter(t *testing.T) {
+	for _, lang := range []string{"en", "zh"} {
+		m, tt := setup(t, "windows", lang, 3)
+		l := i18n.Locale(lang == "zh")
+		tt.Frame()
+		if !tt.HasText(l.Text("All adapters on this PC", "本机所有网卡")) {
+			t.Fatal(tt.Texts())
+		}
+		st := m.Control.State()
+		st.WindowsInterface = &winguard.InterfaceIdentity{Index: 37, LUID: 123456789}
+		m.Update(st)
+		want := l.Text("All except adapter 37", "除网卡 37 外的所有网卡")
+		for _, page := range []Page{Overview, Diagnostics} {
+			m.Navigate(page)
+			tt.Frame()
+			if !tt.HasText(want) {
+				t.Fatal(tt.Texts())
+			}
+		}
+		st.Prompt = &client.Confirmation{Action: client.Apply}
+		if body := l.Confirm(st).Body; !strings.Contains(body, want) {
+			t.Fatal(body)
+		}
+	}
 }
 
 func click(t *testing.T, tt *ui.Tester, name string) {
 	t.Helper()
+	tt.Frame()
 	if err := tt.Click(name); err != nil {
-		t.Fatalf("click %q: %v, visible %q", name, err, tt.Texts())
+		bounds, _ := tt.Find(name)
+		t.Fatalf("click %q at %v: %v, visible %q", name, bounds, err, tt.Texts())
 	}
 }
 
 func TestRenderPreviews(t *testing.T) {
-	for _, view := range []string{"windows", "windows-list", "menu", "whitelist", "blocks"} {
+	for _, view := range []string{"windows", "windows-list", "menu", "whitelist", "blocks", "macos", "linux", "diagnostics", "settings", "setup", "paused"} {
 		for _, lang := range []string{"en", "zh"} {
 			t.Run(view+"-"+lang, func(t *testing.T) {
 				_, tt := setup(t, view, lang, 3)
@@ -173,7 +250,7 @@ func TestRenderPreviews(t *testing.T) {
 func TestWindowsWhitelistChanges(t *testing.T) {
 	m, tt := setup(t, "windows-list", "zh", 3)
 	tt.SetDark(true)
-	tt.Resize(472, 466)
+	tt.Resize(760, 580)
 	tt.SetScale(1.5)
 	tt.Key(ui.Cmd, ui.KeyF)
 	tt.Advance(time.Second)
@@ -209,6 +286,9 @@ func TestSafeConfirmation(t *testing.T) {
 	} {
 		t.Run(step.view+step.button, func(t *testing.T) {
 			m, tt := setup(t, step.view, "en", 3)
+			if step.view == "windows" && step.button != "Pause protection" {
+				click(t, tt, "Settings")
+			}
 			click(t, tt, step.button)
 			tt.Advance(time.Second)
 			if m.Control.State().Prompt == nil || !tt.Focused("Cancel") {
@@ -224,7 +304,7 @@ func TestSafeConfirmation(t *testing.T) {
 
 func TestWhitelistGeoIPSummary(t *testing.T) {
 	m, tt := setup(t, "whitelist", "zh", 3)
-	tt.Resize(472, 466)
+	tt.Resize(760, 580)
 	click(t, tt, "更新…")
 	tt.Advance(time.Second)
 	if !tt.HasText("更新 GeoIP CN？") || !tt.HasText("管理员授权") || !tt.HasText("V2Fly") || !tt.Focused("取消") {
@@ -273,7 +353,7 @@ func TestWhitelistGeoIPSummary(t *testing.T) {
 
 func TestWhitelistFilter(t *testing.T) {
 	m, tt := setup(t, "whitelist", "en", 18000)
-	tt.Resize(472, 466)
+	tt.Resize(760, 580)
 	tt.SetDark(true)
 	click(t, tt, "Search")
 	tt.Type("203.0.113.")
@@ -300,10 +380,12 @@ func TestSwitchLanguageKeepsEditingState(t *testing.T) {
 	tt.Type("203.0.")
 	click(t, tt, "203.0.113.9/32")
 	before := m.Control.State().Draft
+	click(t, tt, "Settings")
 	click(t, tt, "Language")
 	click(t, tt, "简体中文")
 	tt.Advance(time.Second)
-	if !tt.HasText("直连白名单") || !m.Control.State().IsChinese() || m.Control.State().Draft != before {
+	click(t, tt, "直连名单")
+	if !tt.HasText("直连名单") || !m.Control.State().IsChinese() || m.Control.State().Draft != before {
 		t.Fatal(tt.Texts())
 	}
 	if !tt.HasText("1 / 3") {
@@ -366,7 +448,8 @@ func TestMacWatchAndRetry(t *testing.T) {
 	s.Status = client.Status{}
 	s.Problem = client.ErrReaderUnavailable
 	m.Update(s)
-	if !tt.HasText("重试") || tt.HasText("防护正常") || tt.HasText("启用…") {
+	click(t, tt, "防护概览")
+	if !tt.HasText("重试") || tt.HasText("防护已生效") || tt.HasText("启用…") {
 		t.Fatal(tt.Texts())
 	}
 	for _, view := range []string{"whitelist", "windows-list"} {
@@ -383,43 +466,45 @@ func TestWindowsPanelAndEditorShareConfirmations(t *testing.T) {
 			c := client.NewWindows(testWindows{&fixture{lang: "en", admin: admin}}, func(func()) { panic("unexpected operation") })
 			t.Cleanup(c.Close)
 			m := New(c)
-			m.Hide = c.Cancel
-			opens, logs := 0, 0
-			m.OpenList = func() { opens++ }
+
+			logs := 0
 			m.OpenLog = func() { logs++ }
 			c.Observe(m.Update)
-			panel := ui.NewTester(m.Panel, 432, 492)
-			list := ui.NewTester(m.Whitelist, 472, 466)
-			click(t, panel, "Manage whitelist…")
+			panel := ui.NewTester(m.Panel, 960, 710)
 			click(t, panel, "Block log…")
+			click(t, panel, "Details")
+			if logs != 1 || !panel.HasText("Windows (WFP)") || panel.HasText("Watch service") {
+				t.Fatal(logs, panel.Texts())
+			}
+			click(t, panel, "Overview")
+			click(t, panel, "Manage direct list")
 			panel.Key(ui.Cmd, ui.KeyF)
-			if opens != 2 || logs != 1 || !panel.HasText("Windows (WFP)") || panel.HasText("Watch service") ||
-				!list.HasText("GeoIP CN") || !list.HasText("Update…") || list.HasText("immediately after authorization") {
-				t.Fatal(opens, logs, panel.Texts(), list.Texts())
+			panel.Advance(time.Second)
+			if !panel.Focused("Search") || !panel.HasText("GeoIP CN") || !panel.HasText("Update…") || panel.HasText("immediately after authorization") {
+				t.Fatal(panel.Texts())
 			}
-			click(t, list, "192.0.2.42")
-			click(t, list, "Remove selected…")
-			if !m.ListPrompt() || panel.HasText("Cancel") || !list.HasText("Remove this entry?") {
-				t.Fatal(panel.Texts(), list.Texts())
+			click(t, panel, "192.0.2.42")
+			click(t, panel, "Remove selected…")
+			m.Navigate(Overview)
+			if m.page.Peek() != Addresses || c.State().Prompt == nil || !panel.HasText("Remove this entry?") {
+				t.Fatal(panel.Texts())
 			}
-			click(t, list, "Delete entry")
-			if !panel.HasText("Apply changes…") || list.HasText("192.0.2.42") {
-				t.Fatal(panel.Texts(), list.Texts())
+			click(t, panel, "Delete entry")
+			if !panel.HasText("Apply changes…") || panel.HasText("192.0.2.42") {
+				t.Fatal(panel.Texts())
 			}
-			for _, win := range []*ui.Tester{list, panel} {
-				click(t, win, "Apply changes…")
-				win.Advance(time.Second)
-				if m.ListPrompt() != (win == list) || !win.Focused("Cancel") || panel.HasText("Cancel") == list.HasText("Cancel") {
-					t.Fatal(panel.Texts(), list.Texts())
+			for _, page := range []Page{Addresses, Overview, Settings} {
+				m.Navigate(page)
+				click(t, panel, "Apply changes…")
+				panel.Advance(time.Second)
+				if c.State().Prompt == nil || !panel.Focused("Cancel") || !panel.HasText("127.0.0.0/8") || !panel.HasText("198.51.100.0/24") {
+					t.Fatal(panel.Texts())
 				}
-				if !win.HasText("127.0.0.0/8") || !win.HasText("198.51.100.0/24") {
-					t.Fatal("confirmation missing effective networks", win.Texts())
+				if !admin && (!panel.HasText("Reopen as administrator?") || !c.State().Prompt.Save) {
+					t.Fatal(panel.Texts())
 				}
-				if !admin && (!win.HasText("Reopen as administrator?") || !c.State().Prompt.Save) {
-					t.Fatal(win.Texts())
-				}
-				win.Key(0, ui.KeyEnter)
-				if c.State().Locked() || m.ListPrompt() {
+				panel.Key(0, ui.KeyEnter)
+				if c.State().Locked() {
 					t.Fatal(c.State())
 				}
 			}
@@ -452,7 +537,7 @@ func TestWindowsBulkListAndApply(t *testing.T) {
 		t.Fatal(tt.Texts())
 	}
 	click(t, tt, "Apply changes…")
-	if !tt.HasText("Loopback only") || !tt.HasText("127.0.0.0/8") || !m.ListPrompt() {
+	if !tt.HasText("Loopback only") || !tt.HasText("127.0.0.0/8") || m.Control.State().Prompt == nil {
 		t.Fatal(tt.Texts())
 	}
 	click(t, tt, "Cancel")
@@ -468,23 +553,23 @@ func TestWindowsBulkListAndApply(t *testing.T) {
 
 func TestWindowsStatusAndRetry(t *testing.T) {
 	m, panel := setup(t, "windows", "zh", 3)
-	if !panel.HasText("防护正常") || !panel.HasText("3") || panel.HasText("刷新") || panel.HasText("重试") {
+	if !panel.HasText("防护已生效") || !panel.HasText("3") || panel.HasText("刷新") || panel.HasText("重试") {
 		t.Fatal(panel.Texts())
 	}
 	st := m.Control.State()
 	st.Busy = client.Refresh
 	m.Update(st)
-	if !panel.HasText("正在核验") || panel.HasText("防护正常") || panel.HasText("重试") {
+	if !panel.HasText("正在核验") || panel.HasText("防护已生效") || panel.HasText("重试") {
 		t.Fatal(panel.Texts())
 	}
 	st.Status = client.Status{}
 	st.Busy, st.Problem = client.Idle, client.ErrVerifyPermission
 	m.Update(st)
-	if !panel.HasText("重试") || panel.HasText("刷新") || panel.HasText("预览") {
+	if !panel.HasText("授权核验") || panel.HasText("刷新") || panel.HasText("预览") {
 		t.Fatal(panel.Texts())
 	}
 	m.Control.Edit("198.51.100.1")
-	if panel.HasText("防护正常") || !panel.HasText("待核验") || !panel.HasText("—") || panel.HasText("重试") {
+	if panel.HasText("防护已生效") || !panel.HasText("更改尚未应用") || !panel.HasText("—") || panel.HasText("重试") {
 		t.Fatal(panel.Texts())
 	}
 }
@@ -492,12 +577,15 @@ func TestWindowsStatusAndRetry(t *testing.T) {
 func TestWhitelistSharedLayout(t *testing.T) {
 	for _, view := range []string{"windows-list", "whitelist"} {
 		m, tt := setup(t, view, "zh", 3)
-		for _, label := range []string{"直连白名单", "GeoIP CN", "更新…", "搜索", "刷新", "移除所选条目…", "添加"} {
+		for _, label := range []string{"直连名单", "GeoIP CN", "更新…", "搜索", "刷新", "移除所选条目…", "添加"} {
 			if !tt.HasText(label) {
 				t.Fatalf("%s missing %s: %q", view, label, tt.Texts())
 			}
 		}
-		for _, label := range []string{"列表", "批量编辑", "预览规则", "配置文件", "重新应用规则", "启用保护…", "应用更改…"} {
+		if tt.HasText("批量编辑") != m.Control.State().Windows() {
+			t.Fatal(tt.Texts())
+		}
+		for _, label := range []string{"列表", "预览规则", "配置文件", "重新应用规则", "启用保护…", "应用更改…"} {
 			if tt.HasText(label) {
 				t.Fatalf("%s includes %s: %q", view, label, tt.Texts())
 			}
@@ -525,7 +613,8 @@ func TestWindowsGeoIPButtons(t *testing.T) {
 	t.Cleanup(c.Close)
 	m := New(c)
 	c.Observe(m.Update)
-	tt := ui.NewTester(m.Whitelist, 472, 466)
+	m.page.Set(Addresses)
+	tt := ui.NewTester(m.Panel, 760, 580)
 	if !tt.HasText("GeoIP CN") || !tt.HasText("未导入") || tt.HasText("移除…") {
 		t.Fatal(tt.Texts())
 	}
@@ -552,7 +641,7 @@ func TestWindowsGeoIPButtons(t *testing.T) {
 	}
 	click(t, tt, "取消")
 	click(t, tt, "移除…")
-	if !m.ListPrompt() || !tt.HasText("移除 GeoIP CN？") {
+	if m.Control.State().Prompt == nil || !tt.HasText("移除 GeoIP CN？") {
 		t.Fatal(tt.Texts())
 	}
 	click(t, tt, "移除分组")

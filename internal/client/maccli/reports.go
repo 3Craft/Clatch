@@ -5,19 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/netip"
-	"strings"
 	"time"
 
 	"clatch-gateway/internal/client"
-	"clatch-gateway/internal/geoip"
 )
 
 // Only validated, displayable fields cross the local socket. In particular,
 // do not forward the raw CLI report, config paths or installation tokens.
 type reply struct {
-	Status *client.Status    `json:"status,omitempty"`
-	List   *client.Whitelist `json:"list,omitempty"`
+	Status      *client.Status      `json:"status,omitempty"`
+	List        *client.Whitelist   `json:"list,omitempty"`
+	Explanation *client.Explanation `json:"explanation,omitempty"`
+	Plan        *installPreview     `json:"plan,omitempty"`
 }
 
 // These are the fields consumed by the desktop. Ignore new fields, but do
@@ -38,6 +37,9 @@ type statusReport struct {
 		Pause *struct {
 			ExpiresAt string `json:"expires_at"`
 		} `json:"pause"`
+		Pending *struct {
+			RollbackAt string `json:"rollback_at"`
+		} `json:"pending"`
 	} `json:"details"`
 }
 
@@ -98,8 +100,24 @@ func decodeStatus(data []byte) (client.Status, error) {
 	if lease := report.Details.Pause; lease != nil {
 		out.CanResume, out.ExpiresAt = true, lease.ExpiresAt
 	}
-	if out.State == "healthy" && (out.Verify == nil || !out.Verify.PFEnabled || out.CanResume) {
+	// A degraded installation can still own a live rollback timer. Never
+	// offer a new install, pause or confirmation while recovery is pending.
+	failedTrial := report.Details.Pending != nil && (out.State == "degraded" || out.State == "inactive") && !out.CanResume
+	if out.State == "pending" || failedTrial {
+		if report.Details.Pending == nil {
+			return client.Status{}, errors.New("missing PF trial deadline")
+		}
+		out.ExpiresAt = report.Details.Pending.RollbackAt
+		if _, err := time.Parse(time.RFC3339, out.ExpiresAt); err != nil {
+			return client.Status{}, errors.New("invalid PF trial deadline")
+		}
+	}
+	if (out.State == "healthy" || out.State == "pending") && (out.Verify == nil || !out.Verify.PFEnabled || out.CanResume) {
 		return client.Status{}, errors.New("missing or inconsistent PF health evidence")
+	}
+	if failedTrial {
+		out.State = "pending"
+		out.Verify = nil
 	}
 	return out, nil
 }
@@ -109,73 +127,27 @@ func (h *Host) whitelist(ctx context.Context, r request) (client.Whitelist, erro
 	if err != nil {
 		return client.Whitelist{}, err
 	}
-	return decodeWhitelist(data, r.action)
+	receipt, err := decodeWhitelist(data, r.action)
+	if err != nil {
+		return client.Whitelist{}, err
+	}
+	// Mutation receipts list all effective networks without source ownership.
+	// Only a fresh show report can separate editable rows from managed GeoIP.
+	list, listErr := h.List(ctx)
+	if !receipt.Applied {
+		list.AlreadyCovered = receipt.AlreadyCovered
+		return list, listErr
+	}
+	status, statusErr := h.Status(ctx)
+	if err := errors.Join(listErr, statusErr); err != nil {
+		return client.Whitelist{Applied: true}, fmt.Errorf("%w: %w", client.ErrAppliedUnverified, err)
+	}
+	list.Applied, list.Verified = true, &status
+	return list, nil
 }
 
 func decodeWhitelist(data []byte, action string) (client.Whitelist, error) {
-	var result struct {
-		Action         string   `json:"action"`
-		Networks       []string `json:"networks"`
-		Applied        *bool    `json:"applied"`
-		AlreadyCovered []string `json:"already_covered"`
-		Sources        *struct {
-			GeoIPCodes       []string `json:"geoip_codes"`
-			GeoIPPreset      string   `json:"geoip_preset"`
-			GeoIPSHA256      string   `json:"geoip_sha256"`
-			GeoIPStateSHA256 string   `json:"geoip_state_sha256"`
-			CustomNetworks   []string `json:"custom_networks"`
-		} `json:"sources"`
-	}
-	if err := json.Unmarshal(data, &result); err != nil {
-		return client.Whitelist{}, fmt.Errorf("decode clatch whitelist: %w", err)
-	}
-	if len(result.Networks) == 0 || result.Applied == nil || (result.Action != "" && result.Action != action) {
-		return client.Whitelist{}, errors.New("invalid Clatch whitelist report")
-	}
-	if (action == "show" && *result.Applied) || (action != "show" && !*result.Applied && len(result.AlreadyCovered) == 0) {
-		return client.Whitelist{}, errors.New("Clatch did not confirm the whitelist operation")
-	}
-	// Policy files may contain IPv6 entries. Display them, but only allow
-	// editing canonical IPv4 prefixes through the privileged command above.
-	for _, entry := range result.Networks {
-		prefix, err := netip.ParsePrefix(entry)
-		if err != nil || prefix.Bits() == 0 || prefix.Masked() != prefix {
-			return client.Whitelist{}, fmt.Errorf("invalid whitelist prefix %q", entry)
-		}
-	}
-	out := client.Whitelist{Networks: result.Networks, Applied: *result.Applied, AlreadyCovered: result.AlreadyCovered}
-	if sources := result.Sources; sources != nil {
-		if len(sources.GeoIPCodes) == 0 || sources.CustomNetworks == nil || len(sources.CustomNetworks) >= len(result.Networks) {
-			return client.Whitelist{}, errors.New("invalid whitelist sources")
-		}
-		for _, code := range sources.GeoIPCodes {
-			if code == "" || strings.ContainsAny(code, "\r\n\t") {
-				return client.Whitelist{}, errors.New("invalid GeoIP code")
-			}
-		}
-		// A custom list must be an ordered subset of the validated policy.
-		i := 0
-		for _, entry := range result.Networks {
-			if i < len(sources.CustomNetworks) && sources.CustomNetworks[i] == entry {
-				i++
-			}
-		}
-		if i != len(sources.CustomNetworks) {
-			return client.Whitelist{}, errors.New("unknown custom network")
-		}
-		out.Networks, out.GeoIPCodes = sources.CustomNetworks, sources.GeoIPCodes
-		switch sources.GeoIPPreset {
-		case "v2fly", "loyalsoldier":
-			out.GeoIPPreset = sources.GeoIPPreset
-		}
-		if geoip.ValidSHA256(sources.GeoIPSHA256) {
-			out.GeoIPSHA256 = sources.GeoIPSHA256
-		}
-		if geoip.ValidSHA256(sources.GeoIPStateSHA256) {
-			out.GeoIPStateSHA256 = sources.GeoIPStateSHA256
-		}
-	}
-	return out, nil
+	return client.DecodeWhitelist(data, action)
 }
 
 func statusReply(data []byte) (reply, error) {

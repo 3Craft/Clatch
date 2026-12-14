@@ -1,0 +1,184 @@
+package ui
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"clatch-gateway/internal/client"
+	"github.com/egoist/mygo/ui"
+)
+
+func TestCaptionControlsAndNavigationAtMinimumSize(t *testing.T) {
+	for _, view := range []string{"macos", "windows", "linux"} {
+		for _, lang := range []string{"en", "zh"} {
+			t.Run(view+"-"+lang, func(t *testing.T) {
+				m, tt := setup(t, view, lang, 3)
+				tt.Resize(760, 580)
+				tt.SetScale(1.5)
+				tt.SetDark(true)
+				for _, bar := range []ui.TitleBar{{Height: 60, Left: 78, Bottom: 37}, {Height: 60, Right: 138, Bottom: 60}, {Height: 62, Left: 115, Bottom: 62}, {}} {
+					tt.SetTitleBar(bar)
+					tt.Frame()
+					brand, ok := tt.Find("Clatch")
+					if !ok || brand.X < bar.Left || !tt.DragRegionAt(brand.Center()) {
+						t.Fatal("missing drag region", brand, bar)
+					}
+					label := "Settings"
+					if lang == "zh" {
+						label = "设置"
+					}
+					gear, ok := tt.Find(label)
+					if !ok || gear.X+gear.W > 760-bar.Right || tt.DragRegionAt(gear.Center()) {
+						t.Fatal("settings overlaps controls or drag region", gear, bar)
+					}
+				}
+				for _, choice := range []struct {
+					key  ui.Key
+					page Page
+				}{{ui.Key3, Diagnostics}, {ui.KeyComma, Settings}, {ui.Key1, Overview}} {
+					tt.Key(ui.Cmd, choice.key)
+					tt.Frame()
+					if m.page.Peek() != choice.page {
+						t.Fatal(m.page.Peek())
+					}
+				}
+				if len(tt.Untracked()) > 0 {
+					t.Fatal(tt.Untracked())
+				}
+			})
+		}
+	}
+}
+
+func TestLinuxNavigationDoesNotTriggerAuthorization(t *testing.T) {
+	m, tt := setup(t, "linux", "zh", 3)
+	click(t, tt, "直连名单")
+	if m.Control.State().Locked() || !tt.HasText("点击刷新") || tt.HasText("批量编辑") {
+		t.Fatal(tt.Texts())
+	}
+	click(t, tt, "诊断")
+	if tt.HasText("拦截日志…") || !tt.HasText("网关接口") || m.Control.State().Locked() {
+		t.Fatal(tt.Texts())
+	}
+	click(t, tt, "核验规则")
+	if m.Control.State().Busy != client.AuthorizeStatus {
+		t.Fatal(m.Control.State())
+	}
+}
+
+func TestAppearanceChangesOnlyFromUserAction(t *testing.T) {
+	m, tt := setup(t, "macos", "en", 3)
+	calls := 0
+	m.SaveOptions = func(next Options) error {
+		calls++
+		if next.Notify {
+			return errors.New("cannot save")
+		}
+		return nil
+	}
+	click(t, tt, "Settings")
+	if calls != 0 {
+		t.Fatal("changed preferences on render")
+	}
+	click(t, tt, "Dark")
+	if calls != 1 || m.Options.Peek().Theme != "dark" {
+		t.Fatal(calls, m.Options.Peek())
+	}
+	click(t, tt, "Notify me when protection needs attention")
+	tt.Frame()
+	if calls != 2 || m.Options.Peek().Notify || !tt.HasText("cannot save") {
+		t.Fatal(calls, m.Options.Peek(), tt.Texts())
+	}
+	click(t, tt, "Start Clatch at login")
+	if calls != 3 || !m.Options.Peek().Login || tt.HasText("cannot save") {
+		t.Fatal(calls, m.Options.Peek())
+	}
+	click(t, tt, "Open setup")
+	if !tt.HasText("Review existing protection") || tt.HasText("Preview changes") {
+		t.Fatal(tt.Texts())
+	}
+}
+
+func TestIconSwitchesAreIndependent(t *testing.T) {
+	for _, tc := range []struct{ view, lang, dock, tray string }{
+		{"macos", "zh", "隐藏 Dock 图标", "在菜单栏显示图标"},
+		{"windows", "zh", "隐藏任务栏图标", "在系统托盘显示图标"},
+		{"linux", "zh", "隐藏 Dock 图标（仅限 X11）", "在顶栏显示图标"},
+		{"macos", "en", "Hide Dock icon", "Show icon in menu bar"},
+		{"windows", "en", "Hide taskbar icon", "Show icon in system tray"},
+		{"linux", "en", "Hide Dock icon (X11 only)", "Show icon in top bar"},
+	} {
+		t.Run(tc.view+"-"+tc.lang, func(t *testing.T) {
+			m, tt := setup(t, tc.view, tc.lang, 3)
+			tt.Resize(760, 580)
+			tt.Key(ui.Cmd, ui.KeyComma)
+			want := Options{Theme: "system", ShowTrayIcon: true}
+			check := func() {
+				t.Helper()
+				tt.Frame()
+				if got := m.Options.Peek(); got != want {
+					t.Fatalf("got %+v, want %+v", got, want)
+				}
+				if (tt.HasText("关闭主窗口") || tt.HasText("Closing the main window")) == want.ShowTrayIcon {
+					t.Fatal(tt.Texts())
+				}
+			}
+			check()
+			click(t, tt, tc.dock)
+			want.HideDockIcon = true
+			check()
+			click(t, tt, tc.tray)
+			want.ShowTrayIcon = false
+			check()
+			m.SaveOptions = func(Options) error { return errors.New("tray unavailable") }
+			click(t, tt, tc.tray)
+			check()
+			if !tt.HasText("tray unavailable") {
+				t.Fatal(tt.Texts())
+			}
+			m.SaveOptions = nil
+			click(t, tt, tc.dock)
+			want.HideDockIcon = false
+			check()
+			click(t, tt, tc.tray)
+			want.ShowTrayIcon = true
+			check()
+		})
+	}
+}
+
+func TestLookupPrefillNeverEditsPolicy(t *testing.T) {
+	m, tt := setup(t, "diagnostics", "zh", 3)
+	click(t, tt, "前往直连名单")
+	if m.page.Peek() != Addresses || m.entry.Peek() != "203.0.113.8" || m.Control.State().Busy != client.List {
+		t.Fatal(m.Control.State())
+	}
+}
+
+func TestSetupPreviewAndSafeCancellation(t *testing.T) {
+	queue := make(chan func(), 1)
+	c := client.NewMac(testMac{&fixture{lang: "zh"}}, func(fn func()) { queue <- fn })
+	defer c.Close()
+	m := New(c)
+	m.page.Set(Setup)
+	c.Observe(m.Update)
+	tt := ui.NewTester(m.Panel, 760, 580)
+	click(t, tt, "代理服务器 IPv4")
+	tt.Type("192.0.2.42")
+	click(t, tt, "预览变更")
+	select {
+	case fn := <-queue:
+		fn()
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing preview")
+	}
+	tt.Advance(time.Second)
+	if !tt.HasText("开始试用 10 分钟？") || !tt.HasText("192.0.2.42/32") || !tt.Focused("取消") {
+		t.Fatal(tt.Texts())
+	}
+	tt.Key(0, ui.KeyEnter)
+	if c.State().Locked() || m.proxy.Peek() != "192.0.2.42" {
+		t.Fatal("cancel changed input or applied trial")
+	}
+}

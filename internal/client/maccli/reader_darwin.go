@@ -11,6 +11,7 @@ import (
 
 	"clatch-gateway/internal/client"
 	"clatch-gateway/internal/identity"
+	"clatch-gateway/internal/macreader/protocol"
 	"golang.org/x/sys/unix"
 )
 
@@ -118,7 +119,7 @@ func exchange(ctx context.Context, conn *net.UnixConn, uid uint32, action string
 		return reply{}, client.ErrReaderUnavailable
 	}
 	var r reply
-	if json.Unmarshal(data, &r) != nil || (r.Status == nil && r.List == nil) {
+	if json.Unmarshal(data, &r) != nil || (r.Status == nil && r.List == nil && r.Explanation == nil && r.Plan == nil) {
 		return reply{}, client.ErrReaderQuery
 	}
 	return r, nil
@@ -171,19 +172,21 @@ func serveQuery(conn *net.UnixConn, uid uint32, read func(context.Context, strin
 		conn.Close()
 		return
 	}
-	// Exactly one verb followed by EOF. No options, paths or arguments.
-	data, err := io.ReadAll(io.LimitReader(conn, int64(len("status")+1)))
+	// One request followed by EOF, at most a verb and an IPv4 literal.
+	const maxQuery = len(protocol.ExplainPrefix + "255.255.255.255")
+	data, err := io.ReadAll(io.LimitReader(conn, int64(maxQuery+1)))
 	if err == nil && string(data) == "blocks" && start != nil {
 		start(conn)
 		return
 	}
 	defer conn.Close()
-	if err != nil || (string(data) != "status" && string(data) != "show") {
+	action := string(data)
+	if _, explain := protocol.ExplainAddress(action); err != nil || len(data) > maxQuery || (action != "status" && action != "show" && action != "plan" && !explain) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), readerTimeout)
 	defer cancel()
-	r, err := project(ctx, string(data), read)
+	r, err := project(ctx, action, read)
 	if err != nil {
 		// Never expose internal diagnostics to a client.
 		r = reply{}
@@ -203,7 +206,17 @@ func project(ctx context.Context, verb string, read func(context.Context, string
 		return statusReply(data)
 	case "show":
 		return listReply(data)
+	case "plan":
+		return planReply(data)
 	default:
-		return reply{}, client.ErrReaderQuery
+		ip, ok := protocol.ExplainAddress(verb)
+		if !ok {
+			return reply{}, client.ErrReaderQuery
+		}
+		out, err := client.DecodeExplain(data, ip, "macos")
+		if err != nil {
+			return reply{}, err
+		}
+		return reply{Explanation: &out}, nil
 	}
 }

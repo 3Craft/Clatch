@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Clatch
+Comment=Check protection and manage direct connections on this gateway
+Comment[zh_CN]=检查网关防护并管理允许直连的地址
+Exec=/usr/local/bin/clatch-desktop
+TryExec=/usr/local/bin/clatch-desktop
+Icon=clatch-desktop
+StartupWMClass=clatch-desktop
+Terminal=false
+Categories=System;Security;

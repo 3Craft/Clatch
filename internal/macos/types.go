@@ -26,6 +26,7 @@ type PendingInstall struct {
 }
 
 type PlanReport struct {
+	PlanSHA256     string   `json:"plan_sha256"`
 	Mode           string   `json:"mode"`
 	GuardMode      string   `json:"guard_mode"`
 	Config         string   `json:"config"`

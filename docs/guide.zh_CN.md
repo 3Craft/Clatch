@@ -4,7 +4,7 @@
 
 **安装**　[运行要求](#requirements) · [Linux 网关](#linux) · [OpenWrt 路由器](#openwrt) · [macOS 主机](#macos) · [Windows 主机](#windows)
 
-**桌面**　[Mac 菜单栏](#macos-menu) · [Windows 客户端](#windows-desktop) · [升级与回退](#desktop-rollback) · [桌面端开发](../apps/desktop/README.md#zh-cn)
+**桌面**　[通用操作](#desktop) · [Linux 网关](#linux-desktop) · [Mac 客户端](#macos-menu) · [Windows 客户端](#windows-desktop) · [升级与回退](#desktop-rollback) · [桌面端开发](../apps/desktop/README.md#zh-cn)
 
 **运维**　[状态与诊断](#operations) · [健康探测](#health) · [直连白名单](#whitelist) · [升级与卸载](#upgrade)
 
@@ -22,7 +22,7 @@ Clatch 为 Linux 代理网关（systemd 和 OpenWrt）、macOS 和 Windows 主�
                                       └─ 丢弃未经允许的直连流量
 ```
 
-Clatch 使用 Go 管理配置、内核状态和运维操作，使用 C 编写 eBPF 数据包分类器。可选的 macOS 和 Windows 客户端共用 MyGo 界面。项目源码采用 GPL-2.0-only 许可证，依赖项沿用各自的上游许可证。
+Clatch 使用 Go 管理配置、内核状态和运维操作，使用 C 编写 eBPF 数据包分类器。macOS、Windows 和 Linux 单臂网关的桌面客户端共用 MyGo 界面。项目源码采用 GPL-2.0-only 许可证，依赖项沿用各自的上游许可证。
 
 <a id="requirements"></a>
 
@@ -229,6 +229,50 @@ clatch policy commit /etc/clatch/config.json /root/policy-tx
    clatch tproxy stop
    ```
 
+<a id="desktop"></a>
+
+## 使用桌面端
+
+在 **防护概览** 查看上次读取时间和防护范围。**核验规则** 读取系统状态。**检查连接** 单独发起 DNS 和 HTTPS 请求，默认目标为 `www.baidu.com` 和 `ip.fm`，部分平台支持配置其他目标。策略可能按预期阻断直连测试，代理访问也可能因缺少出口证据而显示“未检查”。请结合常用应用的实际表现判断。
+
+在 **诊断** 输入单个 IPv4。Mac 和 Linux 对照当前规则及配置，Windows 使用含未应用改动的草稿。若显示阻止直连，点 **前往直连名单** 只会填入地址。放行范围覆盖所有应用和端口，Linux 上也会影响网关后的设备。Mac 和 Windows 只在打开日志窗口时收集拦截记录，关闭即清空。Linux 显示当前网关可提供的累计拦截数据包数量。
+
+点齿轮设置语言、外观、登录启动、异常通知和暂停分钟数。默认暂停 15 分钟。登录启动只打开客户端，Mac 的后台守护另行管理。
+
+默认显示两个图标。在**设置**中可分别隐藏 Dock 图标或关闭菜单栏图标，改动立即生效并在下次启动时保留。Windows 对应任务栏和系统托盘。Ubuntu 仅在 X11 下支持隐藏 Dock 图标，Wayland 下该选项不生效。顶栏图标需要桌面环境支持 AppIndicator 或其他系统托盘实现。
+
+从菜单栏或托盘可检查连接、暂停或恢复防护、打开名单和设置。托盘图标关闭或不可用时，登录启动会显示主窗口，关闭主窗口会退出客户端。Linux 需要先使用一次托盘菜单，关闭窗口后才会留在托盘。若两个图标都已隐藏，可再次启动 Clatch 恢复最小化的窗口。
+
+| 操作 | macOS | Windows / Linux |
+| --- | --- | --- |
+| 概览、名单、诊断 | ⌘1、⌘2、⌘3 | Ctrl+1、Ctrl+2、Ctrl+3 |
+| 设置 | ⌘, | Ctrl+, |
+| 搜索名单，或在诊断页聚焦 IP 输入框 | ⌘F | Ctrl+F |
+| 核验规则 | ⌘R | Ctrl+R |
+| 取消确认或返回概览 | Esc | Esc |
+
+[诊断](./assets/desktop/diagnostics-zh.png) · [设置](./assets/desktop/settings-zh.png) · [暂停](./assets/desktop/paused-zh.png) · [启用向导](./assets/desktop/setup-zh.png)均使用示例数据，原生窗口按钮由系统绘制。
+
+<a id="linux-desktop"></a>
+
+### Linux 网关桌面端
+
+适用于本机运行的 systemd 单臂网关。需要 GTK 4.14 或更高版本、Vulkan 驱动或软件渲染器、`pkexec` 和桌面 polkit 授权代理。根据架构选择 `clatch-desktop-linux-amd64.tar.gz` 或 `clatch-desktop-linux-arm64.tar.gz`，先根据同版 `SHA256SUMS` 核验文件，或在仓库运行 `make linux-desktop`。以下示例使用 amd64 包。
+
+```sh
+tar -xzf clatch-desktop-linux-amd64.tar.gz
+cd clatch-desktop-linux-amd64
+./install.sh --check
+sudo ./install.sh
+clatch-desktop
+```
+
+用普通账户启动桌面端。安装脚本只安装客户端、应用入口、图标、受限辅助程序和首次安装专用 CLI，保留现有网关和配置。已有网关请点 **授权核验**，进入名单后点 **刷新**。读取规则、查询地址、检查连接和变更均需按系统提示授权。名单变更确认后直接应用。
+
+首次安装前，请管理员按[网关准备步骤](#linux)生成并检查 `/root/gateway-profile.json`、直连策略和代理配置。文件和上级目录须由 root 持有，禁止组用户和其他用户写入。请保留 `/usr/local/sbin/clatch` 和 `/root/clatch-install` 路径空闲。仅在本机控制台打开 **启用向导**，预览网络、接口和代理设置后再确认试用。试用 10 分钟，未确认时系统会尝试自动回滚。先检查连接，再实测网关后的设备。核验通过且有探测结果后，点 **保留防护…** 并确认，或点 **立即回滚…**。回滚会保留备份，也可能保留应急防护。重试前请管理员核对恢复结果和备份目录。外部工具发起的其他试用请用原安装工具处理。
+
+[查看 Linux 网关界面](./assets/desktop/linux-zh.png)
+
 <a id="macos"></a>
 
 ## macOS 主机防护（PF）
@@ -277,20 +321,20 @@ TUN 放行规则将新建的 PF 连接状态绑定到创建它的接口。如果
 
 ```sh
 make macos-upgrade-plan   # 构建到 dist/macos-local，核对签名和版本，不提权、不安装
-# 退出旧版 ClatchMenu，并结束自己在前台运行的 clatch watch
+# 退出 Clatch（旧版名为 ClatchMenu），并结束自己在前台运行的 clatch watch
 make macos-upgrade        # 依次完成终端和系统授权，成功后打开新菜单
 sudo /usr/local/bin/clatch guard verify
 ```
 
 只构建时用 `make macos-local-build`。这三个目标都使用当前工作区源码，包含未提交的修改。CLI 版本默认取自 `git describe --tags --always --dirty`，可用 `VERSION` 覆盖。构建不会提交 Apple 公证。
 
-升级会重新构建，调用 `clatch upgrade --from` 备份并核验 CLI，再用应用内的安装脚本更新只读服务，最后整体替换 `~/Applications/ClatchMenu.app`。其他位置的应用副本会保留。若只读服务授权取消或安装失败，CLI 已升级，原菜单保留，处理提示后可重试。升级保留现有配置、PF 锚点和运行中的后台守护。需要迁移时见下方第 4 步。
+升级会重新构建，调用 `clatch upgrade --from` 备份并核验 CLI，再用应用内的安装脚本更新只读服务，最后安装到 `~/Applications/Clatch.app`。如果该目录中只有旧版 `ClatchMenu.app`，升级会用 `Clatch.app` 替换它。如果两个名称都存在，只更新 `Clatch.app`。其他位置的应用副本会保留。若只读服务授权取消或安装失败，CLI 已升级，原菜单保留，处理提示后可重试。升级保留现有配置、PF 锚点和运行中的后台守护。需要迁移时见下方第 4 步。
 
 #### 手动升级与可选的标识迁移
 
 1. 备份配置和策略，退出旧菜单应用，更新 `/usr/local/bin/clatch` 并整体替换应用包。保留本机控制台。如有自己在前台运行的 `clatch watch`，请先结束该进程。
-2. 在已核验的应用所在目录，用原登录账户运行 `bash ClatchMenu.app/Contents/Resources/install-reader.sh`。授权后，安装脚本会以该账户通过套接字查询 `work.ontology.clatch.reader`，成功后才移除匹配的 `org.3craft.clatch.reader`。账户不符或安装文件被改动时会停止。新服务的 plist 和套接字均不存在时，新菜单仍能查询旧服务。
-3. 打开 ClatchMenu。新偏好域 `work.ontology.clatch.menu` 中缺少的语言和暂停时长会从 `org.3craft.clatch.menu` 逐项继承。已有值和旧偏好域均保留。
+2. 在已核验的应用所在目录，用原登录账户运行 `bash Clatch.app/Contents/Resources/install-reader.sh`。授权后，安装脚本会以该账户通过套接字查询 `work.ontology.clatch.reader`，成功后才移除匹配的 `org.3craft.clatch.reader`。账户不符或安装文件被改动时会停止。新服务的 plist 和套接字均不存在时，新菜单仍能查询旧服务。
+3. 打开 Clatch。新偏好域 `work.ontology.clatch.menu` 中缺少的语言和暂停时长会从 `org.3craft.clatch.menu` 逐项继承。已有值和旧偏好域均保留。
 4. 按需迁移 PF 锚点和后台守护。此命令仅处理 `/etc/clatch/config.json`。请先确认试用安装、恢复暂停的防护并完成核验。查看预览后再加 `--yes` 执行。
 
 ```sh
@@ -305,36 +349,36 @@ sudo /usr/local/bin/clatch status --json
 
 <a id="macos-menu"></a>
 
-### 使用菜单栏客户端
+### 使用 Mac 桌面客户端
 
-先安装并核验 [Mac 主机防护](#macos)。菜单栏客户端需要 macOS 13 或更高版本，修改防护或白名单时调用 `/usr/local/bin/clatch`。执行修改前会检查 `version --json` 返回的 `cli_schema_version` 是否为 1。可执行文件、`/usr/local` 和 `/usr/local/bin` 均须归 root 所有，均不得是符号链接、带有扩展 ACL 或允许组用户和其他用户写入。
+请先按 [Mac 主机防护](#macos) 安装配套 CLI。已有防护可直接核验，首次启用可使用向导。桌面端需要 macOS 13 或更高版本，修改防护或白名单时调用 `/usr/local/bin/clatch`。执行修改前会检查 `version --json` 返回的 `cli_schema_version` 是否为 1。可执行文件、`/usr/local` 和 `/usr/local/bin` 均须归 root 所有，均不得是符号链接、带有扩展 ACL 或允许组用户和其他用户写入。
 
 在 Mac 上安装 Go 1.27.3 或更高版本和 Apple 命令行工具后，在仓库根目录运行以下命令。
 
 ```sh
 make macos-menu
-bash dist/ClatchMenu.app/Contents/Resources/install-reader.sh
-open dist/ClatchMenu.app
+bash dist/Clatch.app/Contents/Resources/install-reader.sh
+open dist/Clatch.app
 ```
 
 如[发行版](https://github.com/3Craft/Clatch/releases)提供对应的桌面 ZIP 包，Apple 芯片机型选择 `clatch-desktop-darwin-arm64`，Intel 机型选择 `clatch-desktop-darwin-amd64`。解压前用 `shasum -a 256` 计算 ZIP 的校验值，并与同版 `SHA256SUMS` 核对。以 `-adhoc.zip` 结尾的包只使用临时签名，缺少 Developer ID 签名和 Apple 公证。也可以按上面的步骤从可信源码在本机构建。详见[打包与签名](../apps/desktop/README.md#zh-cn)。
 
-首次使用时，用日常登录账户运行应用内的 `bash ClatchMenu.app/Contents/Resources/install-reader.sh`（按实际路径调整，不加 `sudo`）。上面的构建步骤已包含这一步。系统会请求一次管理员授权。更新应用时可再次运行同一脚本来更新服务。
+首次使用时，用日常登录账户运行应用内的 `bash Clatch.app/Contents/Resources/install-reader.sh`（按实际路径调整，不加 `sudo`）。上面的构建步骤已包含这一步。系统会请求一次管理员授权。更新应用时可再次运行同一脚本来更新服务。
 
 服务由系统按需启动，空闲后退出。该账户下的本地进程均可通过 Unix 套接字读取防护状态、白名单和本机 Clatch 的实时拦截记录，包括其他账户的出站拦截信息。服务不监听网络端口，不支持修改，也不会启动自动修复。服务不可用时，查询会提示失败，不会弹窗要求提权。
 
-1. 点开菜单栏图标会自动核验防护，显示核验时间、PF 状态、代理接口和直连网段数。查询失败时点**重试**。如在其他地方改过规则，重新打开面板即可。
-2. 在**后台守护**一行点**启用…**，确认并授权后注册。**已加载**表示系统已加载守护任务，实际防护结果看面板顶部。点**停用…**只会取消后台守护。升级时请配套更新 CLI、菜单应用和只读服务。
-3. 点**管理白名单…**，即可查看、刷新和搜索网段，无需管理员授权。可以添加一个 IPv4 地址或对齐的 CIDR 网段，也可以选中要移除的精确条目。**确认并授权后立即生效**，至少保留一个条目。移除代理节点可能导致断连。如果已有网段覆盖目标地址，客户端会提示。改动后重新打开面板即可核验。
-4. 如需临时允许直连，输入正整数分钟数，确认**暂停防护**。默认时长为 15 分钟。退出客户端会保留当前防护和暂停计划。面板保持打开时，到期后会自动核验恢复结果。暂停期间如需编辑白名单，先点**立即恢复**。若恢复失败，运行 `sudo /usr/local/bin/clatch resume`，再用 `sudo /usr/local/bin/clatch status` 核验。
+1. 启动时自动核验防护。**防护概览** 显示核验时间和直连网段数，**诊断** 显示 PF 状态和代理接口。查询失败可重试。首次启用请连接 TUN 代理，在 **启用向导** 输入远端代理服务器 IPv4，已有配置则沿用配置。预览后确认开始 10 分钟试用。先检查连接并实测应用，核验通过后确认保留防护，也可立即回滚。未确认的试用到期会尝试自动回滚。请同时升级 CLI、应用和只读服务，旧版本可能无法预览或查询 IP。
+2. 在**设置**的**后台守护**一行点**启用…**，确认并授权后注册。**已加载**表示系统已加载守护任务，实际防护结果看面板顶部。点**停用…**只会取消后台守护。升级时请配套更新 CLI、菜单应用和只读服务。
+3. 点**直连名单**，即可查看、刷新和搜索网段，无需管理员授权。可以添加一个 IPv4 地址或对齐的 CIDR 网段，也可以选中要移除的精确条目。**确认并授权后立即生效**，至少保留一个条目。移除代理节点可能导致断连。如果已有网段覆盖目标地址，客户端会提示。改动后重新打开面板即可核验。
+4. 如需临时允许直连，在设置中输入正整数分钟数，确认**暂停防护**。默认时长为 15 分钟。退出客户端会保留当前防护和暂停计划。面板保持打开时，到期后会自动核验恢复结果。暂停期间如需编辑白名单，先点**立即恢复**。若恢复失败，运行 `sudo /usr/local/bin/clatch resume`，再用 `sudo /usr/local/bin/clatch status` 核验。
 
-客户端会记住上次有效的暂停时长和语言偏好。白名单窗口按地区汇总上次导入的 GeoIP 网段。搜索和移除只针对自定义条目，防护面板仍显示全部网段数。缺少有效快照时，窗口会保留完整列表。可用 `clatch whitelist show --all` 查看全部网段。
+客户端会记住上次有效的暂停时长和语言偏好。直连名单页按地区汇总上次导入的 GeoIP 网段。搜索和移除只针对自定义条目，防护面板仍显示全部网段数。缺少有效快照时，窗口会保留完整列表。可用 `clatch whitelist show --all` 查看全部网段。
 
 只导入了 CN 时，点 **GeoIP CN** 行右侧的**更新…**，核对数据源并确认。客户端沿用能识别的 V2Fly 或 Loyalsoldier 来源，无法识别时默认使用 V2Fly。下载和校验 SHA-256 无需提权。只读服务能确认完整快照与下载内容一致时，客户端会提示已是最新。否则，应用时可能需要 Touch ID 或管理员授权。更新会保留自定义条目，并执行与命令行相同的网段安全检查。
 
 请配套更新 CLI、菜单应用和只读服务。旧版只读服务下的分组、其他地区和多地区组合均为只读。下载或授权期间若有其他刷新操作改变了快照，客户端会停止更新。请刷新白名单并核对分组后重试。
 
-如需卸载新版只读服务，请退出菜单应用，在已核验的应用所在目录，用原登录账户运行 `bash ClatchMenu.app/Contents/Resources/install-reader.sh --uninstall`。脚本会核对归属，移除托管的查询服务及套接字，保留 PF 规则、后台守护和策略文件。
+如需卸载新版只读服务，请退出菜单应用，在已核验的应用所在目录，用原登录账户运行 `bash Clatch.app/Contents/Resources/install-reader.sh --uninstall`。脚本会核对归属，移除托管的查询服务及套接字，保留 PF 规则、后台守护和策略文件。
 
 #### 查看实时拦截日志
 
@@ -354,7 +398,7 @@ Clatch 不读取密码或指纹，也不会修改系统认证配置。授权被�
 
 | 防护面板 | 直连白名单 |
 | :---: | :---: |
-| [<img src="./assets/desktop/menu-zh.png" width="260" alt="Mac 菜单栏中的防护状态示例">](./assets/desktop/menu-zh.png) | [<img src="./assets/desktop/whitelist-zh.png" width="360" alt="Mac 白名单编辑器中的 IPv4 示例条目">](./assets/desktop/whitelist-zh.png) |
+| [<img src="./assets/desktop/menu-zh.png" width="360" alt="Mac 后台守护设置示例">](./assets/desktop/menu-zh.png) | [<img src="./assets/desktop/whitelist-zh.png" width="360" alt="Mac 白名单编辑器中的 IPv4 示例条目">](./assets/desktop/whitelist-zh.png) |
 
 <a id="windows"></a>
 
@@ -381,19 +425,19 @@ Intel 或 AMD 电脑选择 `clatch-desktop-windows-amd64.exe`，Windows on Arm �
 
 | 防护面板 | 直连白名单 |
 | :---: | :---: |
-| [<img src="./assets/desktop/windows-zh.png" width="280" alt="Windows 防护状态和暂停选项">](./assets/desktop/windows-zh.png) | [<img src="./assets/desktop/windows-list-zh.png" width="360" alt="Windows 白名单搜索、添加和移除条目">](./assets/desktop/windows-list-zh.png) |
+| [<img src="./assets/desktop/windows-zh.png" width="360" alt="Windows 防护状态和暂停选项">](./assets/desktop/windows-zh.png) | [<img src="./assets/desktop/windows-list-zh.png" width="360" alt="Windows 白名单搜索、添加和移除条目">](./assets/desktop/windows-list-zh.png) |
 
 > [!WARNING]
 > 请在本机应用规则。Windows 没有试用回滚计时器，遗漏例外地址可能立即切断远程连接。空白名单只允许回环流量。
 
 1. 先确认浏览器能通过本机 HTTP 或 SOCKS 代理打开网页。如果只使用 TUN 模式，Clatch 可能在代理接管前拦住发往网站 IP 或 Fake-IP 的数据包。
-2. 点**管理白名单…** 或按 Ctrl+F 打开编辑器。先添加**远端代理服务器的 IPv4 地址**，再添加需要直连的 DNS、DHCP 或局域网服务地址。客户端优先读取 `%LOCALAPPDATA%\Clatch\windows.json`，仅在该文件不存在时才导入可执行文件旁的 `windows.json`。已保存的文件损坏时会提示错误。
-3. 搜索地址或网段，选中一行后点**移除所选条目…**。确认后会移除所有完全匹配的条目。按 Ctrl+E 可批量编辑，每行输入一个 IPv4 地址或对齐的 CIDR 网段。关闭白名单窗口会保留本次修改。
+2. 点**直连名单** 或按 Ctrl+F 打开编辑器。先添加**远端代理服务器的 IPv4 地址**，再添加需要直连的 DNS、DHCP 或局域网服务地址。客户端优先读取 `%LOCALAPPDATA%\Clatch\windows.json`，仅在该文件不存在时才导入可执行文件旁的 `windows.json`。已保存的文件损坏时会提示错误。
+3. 搜索地址或网段，选中一行后点**移除所选条目…**。确认后会移除所有完全匹配的条目。按 Ctrl+E 可批量编辑，每行输入一个 IPv4 地址或对齐的 CIDR 网段。切换页面会保留本次修改。
 4. 如需放行中国大陆 IPv4 网段的直连流量，点 **GeoIP CN** 旁的**更新…**。首次使用显示“未导入”。确认后，客户端从 V2Fly 下载数据并校验 SHA-256。更新只替换 CN 分组，**移除…**也只移除该分组，均保留手填条目。防护开启时，请确保客户端能通过本机代理访问 GitHub，可在启动前设置 `HTTPS_PROXY`。
-5. 修改后点**应用更改…**，核对放行范围并确认。若 Windows 需要提权，客户端会先保存白名单。请在管理员窗口中重新核对列表，再点**启用保护…**并确认。提权本身不会自动应用规则。
-6. 防护面板自动显示核验结果，核验失败时可点**重试**。权限不足时，点**管理员模式…**。白名单窗口的**刷新**会重新读取已保存的列表并核验防护，有未保存的改动时不可用。面板上的直连网段数包含回环网段，已被其他网段覆盖的条目不重复计算。即使应用失败，白名单也可能已保存。请处理错误后重新核验，并测试代理连接。
+5. 修改后点**应用更改…**，核对放行范围并确认。若 Windows 需要提权，客户端会先保存白名单。请在管理员窗口中重新核对列表，再到设置中点**启用保护…**并确认。提权本身不会自动应用规则。
+6. 防护面板自动显示核验结果，核验失败时可点**重试**。权限不足时，在设置中点**管理员模式…**。直连名单页的**刷新**会重新读取已保存的列表并核验防护，有未保存的改动时不可用。面板上的直连网段数包含回环网段，已被其他网段覆盖的条目不重复计算。即使应用失败，白名单也可能已保存。请处理错误后重新核验，并测试代理连接。
 
-托盘图标可用时，关闭或最小化防护面板会将面板收起。单击时钟旁的图标可重新打开面板，右键可选择**管理白名单**、**拦截日志**、**暂停防护**或**退出客户端**。有未保存的草稿或正在暂停时，退出前需要再次确认。客户端会记住语言和暂停时长，默认时长为 15 分钟。
+托盘图标可用时，关闭主窗口后客户端会留在托盘。单击时钟旁的图标可重新打开面板，右键可选择**直连名单**、**拦截日志**、**暂停防护**或**退出客户端**。有未保存的草稿或正在暂停时，退出前需要再次确认。客户端会记住语言和暂停时长，默认时长为 15 分钟。
 
 已核验且无未保存改动时可以暂停防护。确认暂停后临时允许直连，系统的其他防火墙规则仍然有效。收起窗口后计时继续。点**立即恢复**、到期或退出进程都会结束临时 WFP 会话。若提示正在重试恢复，请等待并核对最终状态。
 
@@ -401,7 +445,7 @@ Intel 或 AMD 电脑选择 `clatch-desktop-windows-amd64.exe`，Windows on Arm �
 
 #### 查看 Windows 拦截日志
 
-在防护面板点**拦截日志…**，再复现问题。权限不足时，先在面板点**管理员模式…**，再打开日志。窗口只显示本次订阅期间由 Clatch 筛选器产生的 WFP 拦截事件。用 Ctrl+F 搜索应用、地址、端口或筛选器 ID，选中一行查看详情。系统未提供应用或端口时，窗口显示未知应用或仅显示地址。
+在防护面板点**拦截日志…**，再复现问题。权限不足时，先在面板在设置中点**管理员模式…**，再打开日志。窗口只显示本次订阅期间由 Clatch 筛选器产生的 WFP 拦截事件。用 Ctrl+F 搜索应用、地址、端口或筛选器 ID，选中一行查看详情。系统未提供应用或端口时，窗口显示未知应用或仅显示地址。
 
 窗口仅在内存中保留最近 500 条，**停止记录**保留已有记录，**清空**或关闭窗口会清除记录。若规则已更换，请核验防护后点**重试**。Clatch 不会开启系统级事件收集。Windows 版使用持久 WFP 规则，无需 Mac 版的后台守护开关。
 
@@ -428,6 +472,8 @@ Intel 或 AMD 电脑选择 `clatch-desktop-windows-amd64.exe`，Windows on Arm �
 <a id="desktop-rollback"></a>
 
 ## 升级或回退桌面客户端
+
+Linux 请先结束试用并核实网关状态，再使用目标版本的 [Linux 桌面安装脚本](#linux-desktop)更新桌面端与辅助程序。现有网关 CLI 需单独升级。
 
 Windows 客户端将导入的 CN 网段写入与 `direct_cidrs` 同级的可选字段 `geoip_cn`。旧版不识别这个字段。回退前先移除分组并应用更改，或恢复兼容的配置备份并核验已安装的规则。
 
@@ -466,19 +512,20 @@ make help                 # 列出所有构建目标和可配置变量
 [MyGo 桌面模块](../apps/desktop/README.md#zh-cn)需要 Go 1.27.3 或更高版本。在仓库根目录使用 Unix shell 执行 Make 命令。Mac 打包需要 macOS 和 Apple 命令行工具。
 
 ```sh
+make linux-desktop        # Linux 网关桌面端，支持 amd64、arm64
 make windows-desktop      # Windows 图形客户端，支持 amd64、arm64
 make windows              # Windows 命令行和图形客户端
-make macos-menu           # 在本机生成 dist/ClatchMenu.app
+make macos-menu           # 在本机生成 dist/Clatch.app
 make macos-packages       # 两个 Mac 桌面 ZIP 包，默认使用临时签名
 make -j4 release          # 八个命令行程序、两个 Windows 图形程序和中间清单 SHA256SUMS
 ```
 
-签名要求和包含全部 12 个文件的最终校验清单见[发布与打包指南](../apps/desktop/README.md#zh-cn)。
+签名要求和包含全部 14 个文件的最终校验清单见[发布与打包指南](../apps/desktop/README.md#zh-cn)。
 
 <a id="verification"></a>
 
 ## 验证与底层工具
 
 - `make verify` 检查根模块，包括代码格式、跨平台 `go vet` 和构建、数据竞争检测、Shell 脚本语法和 CLI JSON 契约。
-- `make desktop-verify` 检查桌面模块，包括测试和 macOS、Windows 两个平台在 amd64 和 arm64 上的交叉构建。`make verify-all` 运行上述两组检查。`make desktop-preview` 在 `dist/previews` 中生成示例界面。这些检查无法证明内核实际拦截效果。
+- `make desktop-verify` 检查桌面模块，包括测试和 macOS、Windows、Linux 三个平台在 amd64 和 arm64 上的交叉构建。`make verify-all` 运行上述两组检查。`make desktop-preview` 在 `dist/previews` 中生成示例界面。这些检查无法证明内核实际拦截效果。
 - `bpf`、`nft render`、`pf`、`tproxy` 和 `managed-tun` 等底层子命令可用于高级诊断和自定义网络配置。使用 `clatch bpf` 时，对象路径传入 `-` 即可选择内嵌的 eBPF 对象。

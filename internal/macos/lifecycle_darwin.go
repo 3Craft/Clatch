@@ -4,6 +4,8 @@ package macos
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -45,6 +47,16 @@ func requireRoot(action string) error {
 	return nil
 }
 
+// Bind a preview to the effective rules (including every direct prefix and
+// tunnel) and the resolved configuration, including all output paths.
+func planSHA256(cfg policy.MacOSConfig, inlineRules string) (string, error) {
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(append(raw, inlineRules...))), nil
+}
+
 func InstallPlan(cfgPath string) (PlanReport, error) {
 	cfg, err := policy.ReadMacOSConfig(cfgPath)
 	if err != nil {
@@ -65,8 +77,13 @@ func InstallPlan(cfgPath string) (PlanReport, error) {
 		return PlanReport{}, fmt.Errorf("rendered PF main wrapper failed syntax check: %w", err)
 	}
 	count := cfg.DirectCount()
+	digest, err := planSHA256(cfg, inlineRules)
+	if err != nil {
+		return PlanReport{}, err
+	}
 	report := PlanReport{
-		Mode: ModeName, GuardMode: GuardModeName, Config: cfgPath, Policy: cfg.Policy,
+		PlanSHA256: digest,
+		Mode:       ModeName, GuardMode: GuardModeName, Config: cfgPath, Policy: cfg.Policy,
 		Anchor: cfg.Anchor, MainPF: cfg.MainPF, AnchorFile: cfg.AnchorFile, TableFile: cfg.TableFile,
 		StateDir: cfg.StateDir, DirectNetworks: count, TUNDevices: nonNilStrings(tuns), SyntaxValid: true,
 		Actions: []string{
@@ -83,7 +100,35 @@ func InstallPlan(cfgPath string) (PlanReport, error) {
 	return report, nil
 }
 
-func InstallApply(cfgPath string, trialSeconds int) (ApplyReport, error) {
+// Check under the PF lock, after authorization. A second session may have
+// paused, installed or confirmed the guard while a prompt was on screen.
+func requireInactiveGuard(cfgPath string, cfg policy.MacOSConfig, attached func(string) (bool, error)) error {
+	if _, ok, err := pendingForRollback(cfg.StateDir); err != nil {
+		return err
+	} else if ok {
+		return errors.New("a pending PF installation already exists")
+	}
+	if _, err := os.Lstat(filepath.Join(cfg.StateDir, tokenFileName)); !errors.Is(err, os.ErrNotExist) {
+		return errors.New("cannot confirm absence of an existing PF token")
+	}
+	lease, err := pause.Inspect(pause.LocationsFor(policy.ModeMacOS, cfgPath, cfg.StateDir), time.Now())
+	if err != nil {
+		return err
+	}
+	if lease.Active || lease.Expired {
+		return pause.ErrPaused
+	}
+	active, err := attached(cfg.Anchor)
+	if err != nil {
+		return err
+	}
+	if active {
+		return errors.New("PF guard already attached")
+	}
+	return nil
+}
+
+func InstallApply(cfgPath string, trialSeconds int, requireInactive bool, expectedPlan string) (ApplyReport, error) {
 	if err := requireRoot("modify macOS PF rules"); err != nil {
 		return ApplyReport{}, err
 	}
@@ -100,11 +145,29 @@ func InstallApply(cfgPath string, trialSeconds int) (ApplyReport, error) {
 		if err != nil {
 			return err
 		}
-		clearPauseLocked(cfgPath, cfg.StateDir)
+		if requireInactive {
+			if err := requireInactiveGuard(cfgPath, cfg, HasMainAnchor); err != nil {
+				return err
+			}
+		}
 		tuns, err := DetectTUNDevices(cfg)
 		if err != nil {
 			return err
 		}
+		if expectedPlan != "" {
+			rules, err := firewall.RenderMacOSPF(cfg, tuns, "")
+			if err != nil {
+				return err
+			}
+			digest, err := planSHA256(cfg, rules)
+			if err != nil {
+				return err
+			}
+			if digest != expectedPlan {
+				return errors.New("PF installation plan changed; preview again")
+			}
+		}
+		clearPauseLocked(cfgPath, cfg.StateDir)
 		if err := os.MkdirAll(cfg.StateDir, 0700); err != nil {
 			return fmt.Errorf("create state dir %s: %w", cfg.StateDir, err)
 		}
@@ -182,7 +245,21 @@ func ensurePFTokenLocked(cfg policy.MacOSConfig, forceReenable bool) (string, er
 	return token, nil
 }
 
-func InstallConfirm(cfgPath string) (ConfirmReport, error) {
+func checkTrial(pending PendingInstall, present bool, until string, confirm bool) error {
+	if until == "" {
+		return nil // Unrestricted CLI operations retain their original behavior.
+	}
+	deadline, err := time.Parse(time.RFC3339, until)
+	if !present || err != nil || pending.RollbackAt != until {
+		return errors.New("pending PF trial changed or ended")
+	}
+	if confirm && !deadline.After(time.Now()) {
+		return errors.New("pending PF trial expired")
+	}
+	return nil
+}
+
+func InstallConfirm(cfgPath, pendingUntil string) (ConfirmReport, error) {
 	if err := requireRoot("confirm macOS PF guard installation"); err != nil {
 		return ConfirmReport{}, err
 	}
@@ -198,6 +275,9 @@ func InstallConfirm(cfgPath string) (ConfirmReport, error) {
 		}
 		pending, ok, err := pendingForRollback(cfg.StateDir)
 		if err != nil {
+			return err
+		}
+		if err := checkTrial(pending, ok, pendingUntil, true); err != nil {
 			return err
 		}
 		if !ok {
@@ -219,7 +299,7 @@ func InstallConfirm(cfgPath string) (ConfirmReport, error) {
 	return report, err
 }
 
-func InstallRollback(cfgPath string) (RollbackReport, error) {
+func InstallRollback(cfgPath, pendingUntil string) (RollbackReport, error) {
 	if err := requireRoot("roll back macOS PF rules"); err != nil {
 		return RollbackReport{}, err
 	}
@@ -233,6 +313,9 @@ func InstallRollback(cfgPath string) (RollbackReport, error) {
 		anchor := cfg.Anchor
 		pending, ok, err := pendingForRollback(stateDir)
 		if err != nil {
+			return err
+		}
+		if err := checkTrial(pending, ok, pendingUntil, false); err != nil {
 			return err
 		}
 		if ok {

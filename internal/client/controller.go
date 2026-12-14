@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,11 +31,20 @@ const (
 	UpdateGeoIP
 	ApplyGeoIP // authorization phase of UpdateGeoIP, never requested directly
 	RemoveGeoIP
+	AuthorizeStatus
+	CheckConnection
+	ExplainAddress
+	PlanInstall
+	StartTrial
+	KeepTrial
+	RollbackTrial
 )
 
 type Confirmation struct {
 	Action  Action
 	CIDR    string
+	Address netip.Addr
+	Summary string
 	GeoIP   GeoIPSelection
 	Minutes int
 	Save    bool
@@ -42,15 +52,19 @@ type Confirmation struct {
 
 type State struct {
 	Preferences
-	Mac, Admin       bool
-	Status           Status
-	Updated          time.Time
-	Busy             Action
-	Prompt           *Confirmation
-	Problem          error
-	Covered, Changed string
-	LastAction       Action
-	MinutesText      string
+	Mac, Linux, Admin      bool
+	Diagnostics, Installer bool
+	Health                 Health
+	CheckedAt              time.Time
+	Explanation            *Explanation
+	Status                 Status
+	Updated                time.Time
+	Busy                   Action
+	Prompt                 *Confirmation
+	Problem                error
+	Covered, Changed       string
+	LastAction             Action
+	MinutesText            string
 
 	// Windows keeps a draft independent of the last saved and verified versions.
 	Draft, Saved, Source string
@@ -67,52 +81,64 @@ type State struct {
 	GeoIPResult *GeoIPResult
 }
 
+func (s State) Windows() bool     { return !s.Mac && !s.Linux }
 func (s State) LastNetwork() bool { return len(s.Networks) <= 1 && len(s.GeoIPCodes) == 0 }
 func (s State) HasGeoIPUpdate() bool {
-	return len(s.GeoIPCodes) == 1 && s.GeoIPCodes[0] == "CN" && (!s.Mac || s.GeoIP.StateSHA256 != "")
+	return len(s.GeoIPCodes) == 1 && s.GeoIPCodes[0] == "CN" && (s.Windows() || s.GeoIP.StateSHA256 != "")
 }
 
 func (s State) IsChinese() bool { return s.Language == "zh" || s.Language == "system" && s.Chinese }
 func (s State) Edited() bool    { return s.Draft != s.Saved || !slices.Equal(s.WindowsCN, s.savedCN) }
 func (s State) Locked() bool    { return s.Busy != Idle || s.Prompt != nil || s.Exit }
-func (s State) CanEdit() bool   { return !s.Locked() && (s.Mac || !s.Status.CanResume) }
+func (s State) CanEdit() bool   { return !s.Locked() && (!s.Windows() || !s.Status.CanResume) }
 
 func (s State) Can(a Action) bool {
 	if s.Locked() {
 		return false
 	}
 	if a == ConfirmQuit {
-		return !s.Mac && (s.Status.CanResume || s.Edited())
+		return s.Windows() && (s.Status.CanResume || s.Edited())
 	}
-	if !s.Mac && s.Status.CanResume {
+	if s.Windows() && s.Status.CanResume {
 		return a == Resume && !s.Retrying
 	}
 	switch a {
 	case Refresh:
 		return true
+	case AuthorizeStatus:
+		return s.Linux
+	case PlanInstall:
+		return s.Installer && !s.Status.CanResume && (s.Status.State == "" || s.Status.State == "unconfigured" || s.Status.State == "inactive")
+	case KeepTrial:
+		end, err := time.Parse(time.RFC3339, s.Status.ExpiresAt)
+		return s.Installer && !s.Status.ExternalTrial && s.Status.State == "pending" && err == nil && end.After(time.Now()) && s.Status.Verify != nil && (!s.Mac || s.Status.Verify.PFEnabled) && !s.CheckedAt.IsZero() && !s.CheckedAt.Before(s.Updated)
+	case RollbackTrial:
+		return s.Installer && !s.Status.ExternalTrial && s.Status.State == "pending"
+	case CheckConnection, ExplainAddress:
+		return s.Diagnostics && !s.Status.CanResume
 	case List:
 		// Reloading the Windows file must never replace an unsaved edit.
-		return s.Mac || !s.Edited()
+		return !s.Windows() || !s.Edited()
 	case UpdateGeoIP:
-		return (!s.Mac || s.Networks != nil) && s.HasGeoIPUpdate() && !s.Status.CanResume
+		return (s.Windows() || s.Networks != nil) && s.HasGeoIPUpdate() && !s.Status.CanResume && s.Status.State != "pending"
 	case RemoveGeoIP:
-		return !s.Mac && len(s.WindowsCN) > 0
+		return s.Windows() && len(s.WindowsCN) > 0
 	case EnableWatch:
 		return s.Mac && s.Status.State == "healthy" && !s.Status.CanResume &&
 			(s.Status.WatchService == "absent" || s.Status.WatchService == "unloaded")
 	case DisableWatch:
-		return s.Mac && (s.Status.WatchService == "loaded" || s.Status.WatchService == "unloaded")
+		return s.Mac && s.Status.State != "pending" && (s.Status.WatchService == "loaded" || s.Status.WatchService == "unloaded")
 	case Add, Delete:
-		return !s.Mac || s.Networks != nil && !s.Status.CanResume
+		return s.Windows() || s.Networks != nil && !s.Status.CanResume && s.Status.State != "pending"
 	case Apply, Disable:
-		return !s.Mac
+		return s.Windows()
 	case Elevate:
-		return !s.Mac && !s.Admin
+		return s.Windows() && !s.Admin
 	case Pause:
 		if s.Status.CanResume || s.Edited() {
 			return false
 		}
-		return s.Status.State == "healthy" || s.Mac && s.Status.State == "degraded"
+		return s.Status.State == "healthy" || !s.Windows() && s.Status.State == "degraded"
 	case Resume:
 		return s.Status.CanResume
 	}
@@ -125,7 +151,8 @@ func (s State) Can(a Action) bool {
 type Controller struct {
 	state       State
 	settings    Settings
-	mac         Mac
+	unix        Unix
+	cancelCheck context.CancelFunc
 	win         Windows
 	dispatch    func(func())
 	changed     func(State)
@@ -136,14 +163,26 @@ type Controller struct {
 
 func NewMac(h Mac, dispatch func(func())) *Controller {
 	c := newController(h, dispatch)
-	c.mac = h
+	c.unix = h
+	_, c.state.Diagnostics = h.(Diagnoser)
+	_, c.state.Installer = h.(Installer)
 	c.state.Mac = true
+	return c
+}
+
+func NewLinux(h Linux, dispatch func(func())) *Controller {
+	c := newController(h, dispatch)
+	c.unix = h
+	_, c.state.Diagnostics = h.(Diagnoser)
+	_, c.state.Installer = h.(Installer)
+	c.state.Linux = true
 	return c
 }
 
 func NewWindows(h Windows, dispatch func(func())) *Controller {
 	c := newController(h, dispatch)
 	c.win = h
+	_, c.state.Diagnostics = h.(DraftDiagnoser)
 	c.state.Admin = h.IsElevated()
 	draft, path, err := h.LoadEntries()
 	c.state.loadWindows(draft, path)
@@ -188,6 +227,9 @@ func (c *Controller) publish() {
 }
 func (c *Controller) Close() {
 	c.closed = true
+	if c.cancelCheck != nil {
+		c.cancelCheck()
+	}
 	if c.cancelPause != nil {
 		c.cancelPause()
 	}
@@ -235,7 +277,7 @@ func (c *Controller) SetMinutes(text string) {
 
 func (c *Controller) Edit(text string) {
 	s := &c.state
-	if c.closed || s.Mac || !s.CanEdit() || text == s.Draft {
+	if c.closed || !s.Windows() || !s.CanEdit() || text == s.Draft {
 		return
 	}
 	s.Draft = text
@@ -250,6 +292,7 @@ func (s *State) draftChanged() {
 }
 
 func (s *State) setWhitelist(w Whitelist) {
+	s.Explanation = nil
 	s.Networks, s.GeoIPCodes = w.Networks, w.GeoIPCodes
 	s.GeoIP = GeoIPSelection{Preset: w.UpdatePreset(), StateSHA256: w.GeoIPStateSHA256}
 }
@@ -258,8 +301,21 @@ func (s *State) clearFeedback() {
 	s.Problem, s.GeoIPResult = nil, nil
 	s.Covered, s.Changed, s.LastAction = "", "", Idle
 }
-func (s *State) invalidate()             { s.Status = Status{}; s.Updated = time.Time{} }
-func (s *State) setStatus(status Status) { s.Status = status; s.Updated = time.Now() }
+func (s *State) resetDiagnostics() {
+	s.Explanation = nil
+	s.Health, s.CheckedAt = Health{}, time.Time{}
+}
+
+func (s *State) invalidate() {
+	s.resetDiagnostics()
+	s.Status = Status{}
+	s.Updated = time.Time{}
+}
+func (s *State) setStatus(status Status) {
+	s.resetDiagnostics()
+	s.Status = status
+	s.Updated = time.Now()
+}
 
 // Request never performs a privileged mutation on the initial click. The UI
 // renders Prompt and passes the exact pointer back after explicit confirmation.
@@ -292,7 +348,7 @@ func (c *Controller) Request(a Action, value string) {
 			return
 		}
 		p.CIDR = cidr
-		if s.Mac && a == Delete {
+		if !s.Windows() && a == Delete {
 			if !slices.Contains(s.Networks, cidr) {
 				s.Problem = ErrNotFound
 				c.publish()
@@ -304,7 +360,7 @@ func (c *Controller) Request(a Action, value string) {
 				return
 			}
 		}
-		if !s.Mac {
+		if s.Windows() {
 			next, cover, err := editDraft(s.Draft, cidr, a == Delete)
 			if err == nil && cover == "" {
 				_, err = c.win.PreviewEntries(WindowsDraft{Text: next, GeoIPCN: s.WindowsCN, ExcludedInterface: s.WindowsInterface})
@@ -328,11 +384,34 @@ func (c *Controller) Request(a Action, value string) {
 			return
 		}
 		p.Minutes = minutes
-	case Resume, Refresh, List:
+	case PlanInstall:
+		if s.Mac && strings.TrimSpace(value) != "" {
+			ip, err := netip.ParseAddr(strings.TrimSpace(value))
+			if err != nil || !ip.Is4() || !ip.IsGlobalUnicast() {
+				s.Problem = ErrInput
+				c.publish()
+				return
+			}
+			p.Address = ip
+		}
+		c.execute(*p)
+		return
+	case ExplainAddress:
+		ip, err := netip.ParseAddr(strings.TrimSpace(value))
+		s.Explanation = nil
+		if err != nil || !ip.Is4() {
+			s.Problem = ErrInput
+			c.publish()
+			return
+		}
+		p.Address = ip
+		c.execute(*p)
+		return
+	case CheckConnection, AuthorizeStatus, Resume, Refresh, List:
 		c.execute(*p)
 		return
 	}
-	if !s.Mac && !s.Admin && (a == Apply || a == Disable || a == Pause || a == Elevate) {
+	if s.Windows() && !s.Admin && (a == Apply || a == Disable || a == Pause || a == Elevate) {
 		p.Action = Elevate
 		p.Save = a == Apply || a == Elevate && s.Edited()
 	}
@@ -352,7 +431,7 @@ func (c *Controller) Confirm(p *Confirmation) {
 		return
 	}
 	c.state.Prompt = nil
-	if !c.state.Can(p.Action) {
+	if !(p.Action == StartTrial && c.state.Can(PlanInstall) && p.Summary != "") && !c.state.Can(p.Action) {
 		c.publish()
 		return
 	}
@@ -361,7 +440,7 @@ func (c *Controller) Confirm(p *Confirmation) {
 		c.publish()
 		return
 	}
-	if !c.state.Mac && p.Action == Delete {
+	if c.state.Windows() && p.Action == Delete {
 		next, _, err := editDraft(c.state.Draft, p.CIDR, true)
 		if err != nil {
 			c.state.Problem = err
@@ -403,21 +482,32 @@ func (c *Controller) execute(p Confirmation) {
 	}
 	c.generation++
 	id, draft := c.generation, s.windowsDraft()
+	switch p.Action {
+	case PlanInstall, StartTrial, KeepTrial, RollbackTrial:
+		c.install(id, p)
+		return
+	case CheckConnection, ExplainAddress:
+		c.diagnose(id, p, draft)
+		return
+	}
+	if p.Action != List && p.Action != Refresh && p.Action != AuthorizeStatus && p.Action != UpdateGeoIP {
+		s.resetDiagnostics()
+	}
 	if c.win != nil && p.Action == Pause {
 		c.startSession(id, draft, p.Minutes)
 		return
 	}
 	go func() {
 		var r response
-		if c.mac != nil {
-			r = c.macRequest(id, p)
+		if c.unix != nil {
+			r = c.unixRequest(id, p)
 		} else {
 			r = c.winRequest(p, draft)
 		}
 		c.post(id, func() {
 			c.state.Busy = Idle
-			if c.mac != nil {
-				c.finishMac(p, r)
+			if c.unix != nil {
+				c.finishUnix(p, r)
 			} else {
 				c.finishWindows(p, r)
 			}
@@ -434,25 +524,27 @@ func (c *Controller) post(id uint64, fn func()) {
 	})
 }
 
-func (c *Controller) macRequest(id uint64, p Confirmation) (r response) {
+func (c *Controller) unixRequest(id uint64, p Confirmation) (r response) {
 	ctx := context.Background()
 	switch p.Action {
 	case Refresh:
-		r.status, r.err = c.mac.Status(ctx)
+		r.status, r.err = c.unix.Status(ctx)
+	case AuthorizeStatus:
+		r.status, r.err = c.unix.(Linux).AuthorizedStatus(ctx)
 	case EnableWatch, DisableWatch:
-		r.status, r.err = c.mac.SetWatchService(ctx, p.Action == EnableWatch)
+		r.status, r.err = c.unix.(Mac).SetWatchService(ctx, p.Action == EnableWatch)
 	case Pause:
-		r.status, r.err = c.mac.Pause(ctx, time.Duration(p.Minutes)*time.Minute)
+		r.status, r.err = c.unix.Pause(ctx, time.Duration(p.Minutes)*time.Minute)
 	case Resume:
-		r.status, r.err = c.mac.Resume(ctx)
+		r.status, r.err = c.unix.Resume(ctx)
 	case List:
-		r.list, r.err = c.mac.List(ctx)
+		r.list, r.err = c.unix.List(ctx)
 	case Add:
-		r.list, r.err = c.mac.Add(ctx, p.CIDR)
+		r.list, r.err = c.unix.Add(ctx, p.CIDR)
 	case Delete:
-		r.list, r.err = c.mac.Remove(ctx, p.CIDR)
+		r.list, r.err = c.unix.Remove(ctx, p.CIDR)
 	case UpdateGeoIP:
-		result, err := c.mac.UpdateGeoIP(ctx, p.GeoIP, func() {
+		result, err := c.unix.UpdateGeoIP(ctx, p.GeoIP, func() {
 			r.applyStarted = true
 			c.post(id, func() {
 				c.state.Busy = ApplyGeoIP
@@ -464,23 +556,39 @@ func (c *Controller) macRequest(id uint64, p Confirmation) (r response) {
 			return r
 		}
 		r.geoIP = &result
-		r.list, r.err = c.mac.List(ctx)
+		// Linux returns the post-operation reads with the authorized request.
+		// Never open a second authorization dialog as an automatic side effect.
+		if _, ok := c.unix.(Linux); ok {
+			if result.List != nil {
+				r.list = *result.List
+			}
+			if result.Verified != nil {
+				r.status = *result.Verified
+			}
+			return r
+		}
+		r.list, r.err = c.unix.List(ctx)
 		if result.Applied {
 			var statusErr error
-			r.status, statusErr = c.mac.Status(ctx)
+			r.status, statusErr = c.unix.Status(ctx)
 			r.err = errors.Join(r.err, statusErr)
 		}
 	}
 	return r
 }
 
-func (c *Controller) finishMac(p Confirmation, r response) {
+func (c *Controller) finishUnix(p Confirmation, r response) {
 	s := &c.state
 	s.Problem = r.err
 	if p.Action == UpdateGeoIP {
 		s.GeoIPResult = r.geoIP
 		if r.geoIP != nil {
-			s.setWhitelist(r.list)
+			if !s.Linux || r.list.Networks != nil || r.geoIP.Applied {
+				s.setWhitelist(r.list)
+			}
+			if r.geoIP.Applied {
+				s.resetDiagnostics()
+			}
 			if r.status.State != "" {
 				s.setStatus(r.status)
 			} else if r.geoIP.Applied {
@@ -503,7 +611,7 @@ func (c *Controller) finishMac(p Confirmation, r response) {
 		}
 		if p.Action != List && !(s.Status.CanResume && unauthorized) {
 			// A failed check provides no evidence of health or of recovery.
-			canResume := (p.Action == Refresh || watchChange) && s.Status.CanResume
+			canResume := (p.Action == Refresh || p.Action == AuthorizeStatus || watchChange) && s.Status.CanResume
 			s.invalidate()
 			s.Status.CanResume = canResume
 		}
@@ -521,6 +629,9 @@ func (c *Controller) finishMac(p Confirmation, r response) {
 		s.setWhitelist(r.list)
 		if r.list.Applied {
 			s.invalidate()
+			if r.list.Verified != nil {
+				s.setStatus(*r.list.Verified)
+			}
 			s.LastAction = p.Action
 			s.Changed = p.CIDR
 		}
