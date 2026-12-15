@@ -56,12 +56,24 @@ type Result struct {
 	Abuse, Risk                                                     *int
 	Checked, Fetched                                                time.Time
 	Grade                                                           Grade
-	Complete, Unexpected, WrongCountry, Direct, Changed, Conflict   bool
+	Coverage                                                        int // Percentage of the 100-point rubric supported by this result.
+	Unexpected, WrongCountry, Direct, Changed, Conflict             bool
 	IPPoints, CountryPoints, AbusePoints, RiskPoints, NetworkPoints int
 }
 
-func (r Result) Total() int {
+// Earned is the unscaled sum of the checks included in the score.
+func (r Result) Earned() int {
+	if r.Coverage == 0 {
+		return 0
+	}
 	return r.IPPoints + r.CountryPoints + r.AbusePoints + r.RiskPoints + r.NetworkPoints
+}
+
+func (r Result) Total() int {
+	if r.Coverage == 0 {
+		return 0
+	}
+	return (r.Earned()*100 + r.Coverage/2) / r.Coverage
 }
 
 func validScore(n *int) bool { return n != nil && *n >= 0 && *n <= 100 }
@@ -82,22 +94,27 @@ func networkPoints(kind string) int {
 }
 
 func evaluate(s Settings, r Result, last string) Result {
-	r.IPPoints, r.CountryPoints = 0, 0
+	r.Coverage, r.IPPoints, r.CountryPoints, r.AbusePoints, r.RiskPoints = 0, 0, 0, 0, 0
 	r.Changed = last != "" && r.IP != "" && last != r.IP
 	r.Unexpected = r.IP != "" && r.IP != s.ExpectedIP
 	r.Direct = r.Unexpected && r.IP == s.DirectIP
 	r.WrongCountry = country(r.Country) && r.Country != s.Country
 	r.NetworkPoints = networkPoints(r.Network)
-	r.Complete = public(r.IP) && country(r.Country) && !r.Conflict && validScore(r.Abuse) && validScore(r.Risk) && r.NetworkPoints >= 0
 	r.Grade = Unknown
-	if r.Complete {
+	// A basic score still needs all four independent baseline checks.
+	// Do not award a high score from the exit address and country alone.
+	if public(r.IP) && country(r.Country) && !r.Conflict && validScore(r.Risk) && r.NetworkPoints >= 0 {
+		r.Coverage = 70
 		if !r.Unexpected {
 			r.IPPoints = 30
 		}
 		if !r.WrongCountry {
 			r.CountryPoints = 15
 		}
-		r.AbusePoints = (30*(100-*r.Abuse) + 50) / 100
+		if validScore(r.Abuse) {
+			r.Coverage = 100
+			r.AbusePoints = (30*(100-*r.Abuse) + 50) / 100
+		}
 		r.RiskPoints = (15*(100-*r.Risk) + 50) / 100
 		switch {
 		case r.Total() < 50:
@@ -116,7 +133,7 @@ func evaluate(s Settings, r Result, last string) Result {
 }
 
 func (r Result) ScoreText() string {
-	if !r.Complete {
+	if r.Coverage == 0 {
 		return "—"
 	}
 	return strconv.Itoa(r.Total()) + "/100"

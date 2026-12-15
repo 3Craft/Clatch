@@ -9,13 +9,14 @@ import (
 
 // Login is owned by the OS. Only UI preferences use appearance.json.
 type Options struct {
-	Recovery      client.RecoveryOptions
-	ScoreSettings client.ScoreSettings
-	Theme         string
-	HideDockIcon  bool
-	ShowTrayIcon  bool
-	Notify        bool
-	Login         bool `json:"-"`
+	Recovery          client.RecoveryOptions
+	ScoreSettings     client.ScoreSettings
+	RememberScoreKeys bool `json:",omitempty"`
+	Theme             string
+	HideDockIcon      bool
+	ShowTrayIcon      bool
+	Notify            bool
+	Login             bool `json:"-"`
 }
 
 func DefaultOptions() Options {

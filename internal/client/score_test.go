@@ -47,7 +47,7 @@ func TestScoreUsesLocalProxyAndDiscardsSupersededResult(t *testing.T) {
 		}
 		q.next(t)
 		st := c.State()
-		if st.Scoring || st.Score.Checked.IsZero() != (i == 0) || st.Score.IP != "" || st.Score.Complete {
+		if st.Scoring || st.Score.Checked.IsZero() != (i == 0) || st.Score.IP != "" || st.Score.Coverage != 0 {
 			t.Fatalf("unexpected result %+v", st.Score)
 		}
 	}

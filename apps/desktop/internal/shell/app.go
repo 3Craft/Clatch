@@ -73,6 +73,11 @@ func Run(c *client.Controller) error {
 	})
 	app.OnBeforeQuit(func(e *mygo.QuitEvent) {
 		st := c.State()
+		if a.model.SavingScoreKeys() {
+			e.PreventDefault()
+			a.show()
+			return
+		}
 		if st.Busy != client.Idle || st.Prompt != nil {
 			e.PreventDefault()
 			c.Cancel()
@@ -119,6 +124,7 @@ func Run(c *client.Controller) error {
 				app.Quit()
 			}
 		})
+		a.bindScoreKeychain()
 		if c.State().Problem == nil {
 			c.Request(client.Refresh, "")
 		}

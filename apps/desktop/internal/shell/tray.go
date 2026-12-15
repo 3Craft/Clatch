@@ -14,7 +14,7 @@ func trayMenu(s client.State, l i18n.Locale) wintray.Menu {
 	_, err := client.Minutes(s.MinutesText)
 	title := l.Open() + " · " + l.Status(s)
 	if !s.Score.Checked.IsZero() {
-		title += " · IP " + l.ScoreLabel(s.Score) + " " + s.Score.ScoreText()
+		title += " · IP " + l.ScoreSummary(s.Score)
 	}
 	if s.Recovery != nil && s.Recovery.Alert {
 		title += l.Text(" · Network warning", " · 网络警告")

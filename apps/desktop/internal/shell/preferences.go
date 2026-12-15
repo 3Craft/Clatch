@@ -156,7 +156,7 @@ func (a *application) notify(st client.State, l i18n.Locale) {
 	case a.lastNetworkAlert != "" && a.lastNetworkAlert != lastNetwork:
 		body = l.Recovery(st.Recovery) + l.Text(" · Open Network recovery", " · 请查看网络自愈")
 	case a.lastScoreAlert != "" && previousAlert != a.lastScoreAlert:
-		body = l.Text("Exit IP · ", "出口 IP · ") + a.lastScoreAlert + l.Text(". See Diagnostics for details.", "，请查看诊断详情。")
+		body = l.Text("Exit IP · ", "出口 IP · ") + l.ScoreSummary(st.Score) + l.Text(". See Diagnostics for details.", "，请查看诊断详情。")
 	default:
 		return
 	}
