@@ -39,9 +39,12 @@ type Model struct {
 	Options                       *ui.Signal[Options]
 	OptionsError                  *ui.Signal[string]
 	SaveOptions                   func(Options) error
-	scoreKeys                     client.ScoreKeys
-	autoScore                     bool
-	Reveal                        func()
+
+	ScoreKeychain                     func(*client.ScoreKeys, func(client.ScoreKeys, bool))
+	scoreKeys                         client.ScoreKeys
+	loadingKeys, savingKeys, keyError *ui.Signal[bool]
+	autoScore                         bool
+	Reveal                            func()
 }
 
 func New(c *client.Controller) *Model {
@@ -50,6 +53,7 @@ func New(c *client.Controller) *Model {
 		Control: c, state: ui.NewSignal(&state), page: ui.NewSignal(Overview),
 		proxy: ui.NewSignal(""), address: ui.NewSignal(""), entry: ui.NewSignal(""), search: ui.NewSignal(""),
 		selected: ui.NewSignal(whitelistRow{}), bulk: ui.NewSignal(false),
+		loadingKeys: ui.NewSignal(false), savingKeys: ui.NewSignal(false), keyError: ui.NewSignal(false),
 		Options: ui.NewSignal(DefaultOptions()), OptionsError: ui.NewSignal(""),
 	}
 	m.Blocks = NewBlockView(m)

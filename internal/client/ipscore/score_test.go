@@ -51,7 +51,7 @@ func TestGrades(t *testing.T) {
 		{"9.9.9.9", "US", "Residential", 0, 0, 70, Danger},
 	} {
 		r := evaluate(testSettings, Result{IP: v.ip, Country: v.region, Network: v.kind, Abuse: &v.abuse, Risk: &v.risk}, "")
-		if !r.Complete || r.Total() != v.total || r.Grade != v.grade {
+		if r.Coverage != 100 || r.Total() != v.total || r.Grade != v.grade {
 			t.Errorf("%+v got %+v", v, r)
 		}
 	}
@@ -104,11 +104,11 @@ func TestLookup(t *testing.T) {
 	}
 	r.Fetched = time.Now().Add(-TTL)
 	r = check(r)
-	if calls != 7 || !r.Complete {
+	if calls != 7 || r.Coverage != 100 {
 		t.Fatal("cache did not expire")
 	}
 	exit = "IP: 9.9.9.9"
-	if d := check(r); calls != 8 || !d.Changed || !d.Direct || d.Grade != Danger || d.Complete {
+	if d := check(r); calls != 8 || !d.Changed || !d.Direct || d.Grade != Danger || d.Coverage != 0 {
 		t.Fatal("direct override", d)
 	}
 	exit = "198.18.0.1"
@@ -126,7 +126,7 @@ func TestLookup(t *testing.T) {
 		t.Fatal("missing data", d)
 	}
 	proxy = `{"status":"denied","1.1.1.1":{"risk":0,"type":"Residential"}}`
-	if d := check(Result{}); d.Risk != nil || d.Complete {
+	if d := check(Result{}); d.Risk != nil || d.Coverage != 0 {
 		t.Fatal("denied result accepted", d)
 	}
 }
@@ -146,5 +146,80 @@ func TestProbeFailureStopsLookup(t *testing.T) {
 		if count != 1 || r.IP != "" || r.Grade != Unknown {
 			t.Fatal(status, r)
 		}
+	}
+}
+
+func TestBasicScore(t *testing.T) {
+	zero, hundred := 0, 100
+	for _, v := range []struct {
+		name, ip, region, network string
+		risk                      *int
+		conflict                  bool
+		score                     string
+		grade                     Grade
+	}{
+		{"business", "1.1.1.1", "US", "Business", &zero, false, "97/100", Safe},
+		{"mismatched country", "1.1.1.1", "JP", "Business", &zero, false, "76/100", Warning},
+		{"changed exit", "8.8.8.8", "US", "Business", &zero, false, "54/100", Warning},
+		{"both mismatch", "8.8.8.8", "JP", "Business", &zero, false, "33/100", Danger},
+		{"high risk", "1.1.1.1", "US", "Business", &hundred, false, "76/100", Warning},
+		{"no risk", "1.1.1.1", "US", "Business", nil, false, "—", Unknown},
+		{"no type", "1.1.1.1", "US", "", &zero, false, "—", Unknown},
+		{"conflict", "1.1.1.1", "US", "Business", &zero, true, "—", Unknown},
+		{"no country", "1.1.1.1", "", "Business", &zero, false, "—", Unknown},
+		{"direct override", "9.9.9.9", "", "", nil, false, "—", Danger},
+	} {
+		t.Run(v.name, func(t *testing.T) {
+			r := evaluate(testSettings, Result{IP: v.ip, Country: v.region, Network: v.network, Risk: v.risk, Conflict: v.conflict, AbusePoints: 30}, "")
+			weight := 70
+			if v.score == "—" {
+				weight = 0
+			}
+			if r.ScoreText() != v.score || r.Coverage != weight || r.Grade != v.grade || r.AbusePoints != 0 {
+				t.Fatalf("unexpected score %+v", r)
+			}
+		})
+	}
+}
+
+func TestBasicCacheAndKeyedRetry(t *testing.T) {
+	var proxyCalls, abuseCalls int
+	c := &http.Client{Transport: responder(func(req *http.Request) (*http.Response, error) {
+		var body string
+		status := 200
+		switch req.URL.Host {
+		case "ip.fm":
+			body = "1.1.1.1"
+		case "proxycheck.io":
+			proxyCalls++
+			body = `{"status":"ok","1.1.1.1":{"type":"Business","isocode":"US","risk":0}}`
+		case "api.abuseipdb.com":
+			abuseCalls++
+			if abuseCalls == 1 {
+				status = 429
+			}
+			body = `{"data":{"ipAddress":"1.1.1.1","abuseConfidenceScore":0,"countryCode":"US"}}`
+		default:
+			t.Fatal("unexpected host")
+		}
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	r := lookup(t.Context(), c, testSettings, Keys{}, Result{})
+	r = lookup(t.Context(), c, testSettings, Keys{}, r)
+	if r.ScoreText() != "97/100" || r.Coverage != 70 || proxyCalls != 1 || abuseCalls != 0 {
+		t.Fatal(r, proxyCalls, abuseCalls)
+	}
+	keys := Keys{Abuse: "fixture"}
+	r = lookup(t.Context(), c, testSettings, keys, r)
+	if r.ScoreText() != "97/100" || r.Coverage != 70 || abuseCalls != 1 {
+		t.Fatal("rate-limited check", r)
+	}
+	r = lookup(t.Context(), c, testSettings, keys, r)
+	if r.ScoreText() != "98/100" || r.Coverage != 100 || abuseCalls != 2 {
+		t.Fatal("full score", r)
+	}
+	r = lookup(t.Context(), c, testSettings, Keys{}, r)
+	if r.Coverage != 70 || r.Abuse != nil || r.ScoreText() != "97/100" {
+		t.Fatal("stale keyed result", r)
 	}
 }

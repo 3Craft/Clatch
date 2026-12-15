@@ -12,7 +12,7 @@ import (
 	"clatch-gateway/internal/health"
 )
 
-// Keys stay in the desktop process and never enter a report or settings file.
+// Keys never enter a report or preferences file. Desktop storage is opt-in.
 type Keys struct{ Abuse, ProxyCheck string }
 
 func Check(ctx context.Context, s Settings, keys Keys, previous Result) Result {
@@ -65,7 +65,12 @@ func lookup(ctx context.Context, c *http.Client, s Settings, keys Keys, previous
 	if ip == s.DirectIP {
 		return evaluate(s, r, previous.IP)
 	}
-	if age := now.Sub(previous.Fetched); previous.IP == ip && previous.Complete && age >= 0 && age < TTL {
+	// Never let a failed keyed lookup hide a later recovery behind the basic cache.
+	expectedCoverage := 70
+	if keys.Abuse != "" {
+		expectedCoverage = 100
+	}
+	if age := now.Sub(previous.Fetched); previous.IP == ip && previous.Coverage == expectedCoverage && age >= 0 && age < TTL {
 		previous.Checked = now
 		return evaluate(s, previous, previous.IP)
 	}

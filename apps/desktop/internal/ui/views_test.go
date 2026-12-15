@@ -150,15 +150,18 @@ func setup(t *testing.T, view, lang string, n int) (*Model, *ui.Tester) {
 		state.Status = client.Status{State: "healthy", Interface: "eth0", Backend: "sing-box", Denied: &n}
 	case "score-settings":
 		m.page.Set(ScoreSettings)
-	case "score", "score-home", "score-warning", "score-danger":
+	case "score", "score-basic", "score-home", "score-warning", "score-danger":
 		if view != "score-home" {
 			m.page.Set(Diagnostics)
 		}
 		cfg := client.ScoreSettings{ExpectedIP: "192.0.2.42", DirectIP: "203.0.113.7", Country: "US", Proxy: "127.0.0.1:7890"}
-		m.saveScore(cfg, client.ScoreKeys{}, false)
+		m.saveScore(cfg, client.ScoreKeys{}, false, false)
 		zero := 0
-		state.Score = client.ScoreResult{IP: cfg.ExpectedIP, Country: "US", Network: "Hosting", ASN: "AS64500", Checked: state.Updated, Fetched: state.Updated, Grade: client.ScoreSafe, Complete: true, Abuse: &zero, Risk: &zero, IPPoints: 30, CountryPoints: 15, AbusePoints: 30, RiskPoints: 15, NetworkPoints: 5}
-		if view == "score-warning" {
+		state.Score = client.ScoreResult{IP: cfg.ExpectedIP, Country: "US", Network: "Hosting", ASN: "AS64500", Checked: state.Updated, Fetched: state.Updated, Grade: client.ScoreSafe, Coverage: 100, Abuse: &zero, Risk: &zero, IPPoints: 30, CountryPoints: 15, AbusePoints: 30, RiskPoints: 15, NetworkPoints: 5}
+		if view == "score-basic" {
+			state.Score.Network, state.Score.NetworkPoints = "Business", 8
+			state.Score.Abuse, state.Score.AbusePoints, state.Score.Coverage = nil, 0, 70
+		} else if view == "score-warning" {
 			state.Score.IP = "198.51.100.9"
 			state.Score.IPPoints = 0
 			state.Score.Unexpected = true
@@ -235,7 +238,7 @@ func click(t *testing.T, tt *ui.Tester, name string) {
 }
 
 func TestRenderPreviews(t *testing.T) {
-	for _, view := range []string{"windows", "windows-list", "menu", "whitelist", "blocks", "macos", "linux", "diagnostics", "settings", "setup", "paused", "score", "score-settings", "score-home", "score-warning", "score-danger"} {
+	for _, view := range []string{"windows", "windows-list", "menu", "whitelist", "blocks", "macos", "linux", "diagnostics", "settings", "setup", "paused", "score", "score-basic", "score-settings", "score-home", "score-warning", "score-danger"} {
 		for _, lang := range []string{"en", "zh"} {
 			t.Run(view+"-"+lang, func(t *testing.T) {
 				_, tt := setup(t, view, lang, 3)
