@@ -29,10 +29,14 @@ type statusReport struct {
 	Warnings []string `json:"warnings"`
 	Details  struct {
 		WatchService string `json:"watch_service"`
+		PFTokenSet   *bool  `json:"pf_token_set"`
 		Verify       *struct {
-			PFEnabled        *bool    `json:"pf_enabled"`
-			TUNDevices       []string `json:"detected_tun_devices"`
-			ExpectedNetworks *int     `json:"expected_networks"`
+			PFEnabled          *bool    `json:"pf_enabled"`
+			MainAnchorChecked  bool     `json:"main_anchor_checked"`
+			MainAnchorAttached *bool    `json:"main_anchor_attached"`
+			AnchorRuleCount    *int     `json:"anchor_rule_count"`
+			TUNDevices         []string `json:"detected_tun_devices"`
+			ExpectedNetworks   *int     `json:"expected_networks"`
 		} `json:"verify"`
 		Pause *struct {
 			ExpiresAt string `json:"expires_at"`
@@ -118,6 +122,19 @@ func decodeStatus(data []byte) (client.Status, error) {
 	if failedTrial {
 		out.State = "pending"
 		out.Verify = nil
+	}
+	// A failed PF read also leaves main_anchor_attached false. Only offer
+	// recovery after a successful inspection, outside a lease or trial.
+	v := report.Details.Verify
+	if out.State == "degraded" && !out.CanResume && v != nil && *v.PFEnabled &&
+		v.MainAnchorChecked && v.MainAnchorAttached != nil && !*v.MainAnchorAttached && report.Details.PFTokenSet != nil {
+		if *report.Details.PFTokenSet {
+			out.Verify.AnchorDetached = true
+		} else if v.AnchorRuleCount != nil && *v.AnchorRuleCount == 0 {
+			// PF may already be enabled by macOS before Clatch's first install.
+			// Keep the guarded preview and trial in that case.
+			out.State = "inactive"
+		}
 	}
 	return out, nil
 }

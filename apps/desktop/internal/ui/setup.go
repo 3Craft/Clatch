@@ -10,6 +10,105 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func (m *Model) installComponentsButton(l i18n.Locale) {
+	ui.Show(func() bool { return !m.state.Get().Components.HasUpdate() }, func() {
+		ui.PrimaryButton(l.Text("Install CLI and service…", "安装 CLI 和只读服务…")).Disabled(m.blocked(client.InstallComponents)).OnClick(m.action(client.InstallComponents))
+	}, func() {
+		ui.PrimaryButton(l.Text("Update components…", "升级组件…")).Disabled(m.blocked(client.UpdateComponents)).OnClick(m.action(client.UpdateComponents))
+	})
+}
+
+func (m *Model) componentVersions(l i18n.Locale, settings bool) {
+	t := l.Text
+	ui.Show(func() bool {
+		c := m.state.Get().Components
+		return c.Failed || c.HasUpdate() || settings && c.Target != ""
+	}, func() {
+		ui.Column().Style(s.Background(faint), s.Radius(10), s.Padding(14, 16), s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Gap(10)).Children(func() {
+				ui.Text(func() string {
+					c := m.state.Get().Components
+					if c.Failed {
+						return t("Could not verify local components", "无法核验本机组件")
+					}
+					if c.HasUpdate() {
+						return t("Component update available", "有可用的组件更新")
+					}
+					return t("Local components", "本机组件")
+				}).Style(heading)
+				ui.Spacer()
+				ui.Show(func() bool {
+					st := m.state.Get()
+					return st.Components.HasUpdate() && !st.NeedsComponents() || settings && st.NeedsComponents() && !st.Components.Failed
+				}, func() { m.installComponentsButton(l) })
+				if settings {
+					ui.Button(t("Recheck", "重新核验")).Disabled(m.locked).OnClick(m.verify)
+				}
+			})
+			ui.Text(func() string {
+				st := m.state.Get()
+				c := st.Components
+				if c.Failed {
+					return t("Check the signatures and permissions of the CLI and reader, then recheck.", "请检查 CLI 和只读服务的签名与文件权限，再重新核验。")
+				}
+				display := func(part client.Component) string {
+					v := part.Version
+					switch v {
+					case "":
+						v = t("Not installed", "未安装")
+					case "legacy":
+						v = t("Legacy", "旧版")
+					}
+					if part.Update || part.Version == "" && c.HasUpdate() {
+						v += " → " + c.Target
+					}
+					return v
+				}
+				return "CLI  " + display(c.CLI) + t("     ·     Read-only service  ", "     ·     只读服务  ") + display(c.Reader)
+			}).Selectable()
+			ui.Show(func() bool { return m.state.Get().Components.HasUpdate() }, func() {
+				ui.Text(func() string {
+					st := m.state.Get()
+					if !st.Locked() && !st.Can(client.UpdateComponents) {
+						return t("Finish the trial or restore and verify protection before updating.", "请先结束试用或恢复并核验防护，再升级组件。")
+					}
+					return t("Use the versions bundled with this app. One administrator approval keeps your settings and rules intact.", "使用此 App 随附的版本。只需一次管理员授权，现有配置和防护规则保持不变。")
+				}).Style(caption)
+			})
+		})
+	})
+}
+
+func (m *Model) macFirstRun(l i18n.Locale, step string) {
+	t := l.Text
+	if step == "components" {
+		ui.Text(t("Command-line tool (CLI)", "命令行工具（CLI）")).Style(heading)
+		ui.Text(t("Clatch uses /usr/local/bin/clatch to apply changes you approve. The same or a newer version is kept.", "Clatch 通过 /usr/local/bin/clatch 执行你授权的更改。已安装的相同或更高版本会保留。")).Selectable()
+		ui.Divider()
+		ui.Text(t("Local read-only service", "本机只读服务")).Style(heading)
+		ui.Text(t("The service runs on demand. Apps under your login can read the protection status, direct list and blocked connections without another prompt.", "服务按需启动。当前账户下的应用可读取防护状态、直连名单和拦截记录，查询时无需再次授权。"))
+		ui.Text(t("Installation leaves your settings and network rules unchanged. Enabling protection is a separate step.", "安装不会改动现有配置和网络规则。启用防护时会另行征求确认。")).Style(caption)
+		ui.Show(func() bool {
+			state := m.state.Get().Status.State
+			return m.page.Get() == Setup || state == "healthy" || state == "degraded"
+		}, func() { m.installComponentsButton(l) })
+		return
+	}
+	ui.Text(t("Before enabling protection", "启用前须知")).Style(heading)
+	if step == "inactive" {
+		ui.Text(t("The setup preview uses the direct list already saved on this Mac.", "向导将预览本机已保存的直连名单。"))
+	} else {
+		ui.Text(t("Use the server address from your proxy settings. The local port and 127.0.0.1 won’t work.", "请在代理配置中查找服务器地址。本机端口或 127.0.0.1 都不能用作远端地址。"))
+	}
+	ui.Divider()
+	ui.Text(t("Try the rules for 10 minutes", "试用防护 10 分钟")).Style(heading)
+	ui.Text(t("Previewing makes no changes. Start the trial at this Mac, check your apps, then keep the rules or roll back. Unconfirmed trials are scheduled to roll back.", "预览不会修改系统。请在这台 Mac 上开始试用，检查常用应用后选择保留或回滚。若未确认，到期后将尝试自动回滚。"))
+}
+
+func (m *Model) repairButton(l i18n.Locale) {
+	ui.PrimaryButton(l.Text("Restore protection…", "恢复防护…")).Disabled(m.blocked(client.RepairRules)).OnClick(m.action(client.RepairRules))
+}
+
 func (m *Model) setup(l i18n.Locale) {
 	t := l.Text
 	st := m.state.Peek()
@@ -20,16 +119,35 @@ func (m *Model) setup(l i18n.Locale) {
 			ui.Button(t("Verify rules", "核验规则")).OnClick(m.verify).Disabled(m.blocked(client.Refresh))
 		})
 		ui.Divider()
-		ui.DynamicOn(func() string { return m.state.Get().Status.State }, func(state string) {
+		ui.DynamicOn(func() string {
+			if m.state.Get().NeedsComponents() {
+				return "components"
+			}
+			return m.state.Get().Status.State
+		}, func(state string) {
+			if state == "components" {
+				m.macFirstRun(l, state)
+				return
+			}
+			if st.Mac && state == "" {
+				ui.Text(t("Verify the current rules before setup.", "请先核验当前规则，再启用防护。")).Style(heading)
+				ui.Button(t("Back to overview", "返回概览")).OnClick(func() { m.Navigate(Overview) })
+				return
+			}
 			switch state {
 			case "pending":
 				m.trial(l)
 			case "degraded", "healthy", "paused":
 				ui.Text(func() string { return l.Status(*m.state.Get()) }).Style(heading)
-				ui.Text(t("Review existing protection before making changes.", "已检测到现有防护，请先查看当前规则。")).Style(caption)
-				ui.Row().Style(s.Gap(10)).Children(func() {
-					ui.PrimaryButton(t("Back to overview", "返回概览")).OnClick(func() { m.Navigate(Overview) })
-					ui.Button(t("Diagnostics", "诊断")).OnClick(func() { m.Navigate(Diagnostics) })
+				ui.Show(func() bool { return m.state.Get().DetachedGuard() }, func() {
+					ui.Text(t("Your saved rules are not active. Connect your TUN proxy before restoring them.", "已有配置未生效，请先连接 TUN 代理再恢复防护。")).Style(caption)
+					m.repairButton(l)
+				}, func() {
+					ui.Text(t("Review existing protection before making changes.", "已检测到现有防护，请先查看当前规则。")).Style(caption)
+					ui.Row().Style(s.Gap(10)).Children(func() {
+						ui.PrimaryButton(t("Back to overview", "返回概览")).OnClick(func() { m.Navigate(Overview) })
+						ui.Button(t("Diagnostics", "诊断")).OnClick(func() { m.Navigate(Diagnostics) })
+					})
 				})
 			default:
 				ui.Text(t("1   Prepare the connection", "1   准备网络连接")).Style(heading)
@@ -38,8 +156,10 @@ func (m *Model) setup(l i18n.Locale) {
 					ui.Text(t("Ask the gateway administrator to prepare /root/gateway-profile.json. The installer uses /root/clatch-install for recovery. The preview requests system permission.", "请网关管理员准备 /root/gateway-profile.json。安装器使用 /root/clatch-install 保存恢复资料，预览时需要系统授权。")).Selectable()
 				case st.Windows():
 					ui.Text(t("Use a local HTTP or SOCKS proxy. Add its remote server IPv4 address to the draft first. Include any DNS and LAN addresses you need.", "请使用本机 HTTP 或 SOCKS 代理。先把代理服务器的远端 IPv4 加入草稿，并补齐所需的 DNS 和局域网地址。"))
+				case state == "inactive":
+					ui.Text(t("Connect your TUN proxy. The preview uses your saved configuration and direct list.", "请先连接 TUN 代理。预览会沿用本机已有配置和直连名单。"))
 				default:
-					ui.Text(t("Install the matching Clatch command line tool and read-only service. Connect your TUN proxy. For a new policy, enter its remote IPv4. Leave blank to use an existing configuration.", "请先安装配套的 Clatch 命令行工具和只读服务，连接 TUN 代理。新建策略时填写代理服务器的远端 IPv4，已有配置可留空。"))
+					ui.Text(t("Connect your TUN proxy. Enter its remote server IPv4 address, without a port or subnet mask.", "连接 TUN 代理，填写代理服务器的远端 IPv4 地址，无需端口或网段掩码。"))
 				}
 				if !st.Linux && !(st.Mac && state == "inactive") {
 					ui.Row().Style(s.Gap(8)).Children(func() {
@@ -56,6 +176,14 @@ func (m *Model) setup(l i18n.Locale) {
 							})
 						}
 					})
+					if st.Mac {
+						ui.Show(func() bool {
+							ip := strings.TrimSpace(m.proxy.Get())
+							return ip != "" && !client.ProxyIPv4(ip).IsValid()
+						}, func() {
+							ui.Text(t("Enter one server IPv4 address. Loopback and Fake-IP addresses cannot be used.", "请输入单个服务器 IPv4 地址，不能使用回环地址或 Fake-IP。")).Style(s.TextColor(s.Palette.Danger))
+						})
+					}
 				}
 				ui.Text(t("2   Review before enabling", "2   核对生效范围")).Style(heading)
 				if st.Windows() {
@@ -71,7 +199,9 @@ func (m *Model) setup(l i18n.Locale) {
 				} else {
 					ui.Text(t("Preview the changes, then start a 10-minute trial. Check connectivity and confirm before the deadline to keep protection.", "先预览变更，确认后试用 10 分钟。检查连接和常用应用，在到期前确认保留。")).Style(caption)
 					ui.Row().Children(func() {
-						ui.PrimaryButton(t("Preview changes", "预览变更")).Disabled(m.blocked(client.PlanInstall)).OnClick(func() {
+						ui.PrimaryButton(t("Preview changes", "预览变更")).Disabled(func() bool {
+							return !m.state.Get().Can(client.PlanInstall) || st.Mac && state == "unconfigured" && !client.ProxyIPv4(strings.TrimSpace(m.proxy.Get())).IsValid()
+						}).OnClick(func() {
 							value := m.proxy.Peek()
 							if st.Linux || state == "inactive" {
 								value = ""

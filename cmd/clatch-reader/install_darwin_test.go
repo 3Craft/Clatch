@@ -17,6 +17,14 @@ import (
 // Keep actual Unix sockets and plist linting. No service is loaded and no
 // command in the test may request privileges.
 const readerFixture = `
+simulate_upgrade() {
+    [ "$1" = upgrade ] && [ "$2" = --from ] && [ "$3" = "$stage/cli" ] || exit 1
+    [ "$4" = --target ] && [ "$5" = "$cli" ] && [ "$6" = --backup-dir ] && [ -d "$7" ] || exit 1
+    [ "$8" = --config ] && [ "$9" = "$base/config.json" ] && [ "$#" = 9 ] || exit 1
+    echo upgrade >> "$run/events"
+    [ "$fault" != upgrade ] || return 1
+    cp "$3" "$cli"
+}
 stat() {
     if [ "$2" = %u ]; then
         case "$3" in
@@ -29,6 +37,10 @@ stat() {
 }
 codesign() {
     if [ "$1" = --verify ]; then
+        if [ "$3" = '-R=identifier "work.ontology.clatch.cli"' ]; then
+            [ "$(cat "$4")" = cli ] || [ "$(cat "$4")" = existing ]
+            return
+        fi
         [ "$(cat "$3")" != tampered ]
     elif [ "$2" = "$dir/$legacy" ]; then
         echo Identifier=clatch-reader-555549441c4f8d457eb53107af64934a952fb40a
@@ -59,6 +71,10 @@ launchctl() (
     esac
 )
 sudo() {
+    if [ "$*" = "-n -u #501 -- $base/usr/local/bin/clatch version --json" ]; then
+        if [ "$fault" = schema ]; then echo '{}'; else echo '{"cli_schema_version":1}'; fi
+        return 0
+    fi
     if [ "$*" = "-n -u #501 -- $bin --check-stale $existing" ]; then
         echo stale >> "$run/events"
         case "$fault" in
@@ -84,6 +100,10 @@ func TestReaderInstaller(t *testing.T) {
 		t.Fatal("missing reader authorization payload")
 	}
 	root = readerFixture + strings.NewReplacer("/Library", "$base/Library", "/private/var/run", "$base/run",
+		"/private/var/tmp", "$base", "/etc/clatch/config.json", "$base/config.json",
+		`"$stage/cli" "$@"`, `simulate_upgrade "$@"`,
+		"/usr/local", "$base/usr/local", "trusted /usr", "trusted \"$base/usr\"",
+		"install -d -o root -g wheel", "install -d",
 		"install -o root -g wheel", "install").Replace(root)
 	setup, _, found := strings.Cut(root, "\nstage=")
 	if !found {
@@ -129,7 +149,7 @@ fi
 			}
 			t.Cleanup(func() { _ = os.RemoveAll(base) })
 			dir, jobs, run := base+"/Library/PrivilegedHelperTools", base+"/Library/LaunchDaemons", base+"/run"
-			for _, path := range []string{dir, jobs, run} {
+			for _, path := range []string{dir, jobs, run, base + "/usr"} {
 				if err := os.MkdirAll(path, 0755); err != nil {
 					t.Fatal(err)
 				}
@@ -167,6 +187,116 @@ fi
 				}
 			}
 			execute(setup, account, true)
+			cli := base + "/usr/local/bin/clatch"
+			if tc.name == "fresh" {
+				bundled := base + "/bundled cli"
+				if err := os.WriteFile(bundled, []byte("cli"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				digest := fmt.Sprintf("%x", sha256.Sum256([]byte("cli")))
+				checkCLI := func(want string) {
+					t.Helper()
+					got, err := os.ReadFile(cli)
+					if want == "" && os.IsNotExist(err) {
+						return
+					}
+					if err != nil || string(got) != want {
+						t.Fatalf("CLI = %q, want %q (%v)", got, want, err)
+					}
+				}
+				execute(root, "501", false, "components", bundled, "wrong", "absent", "absent")
+				checkCLI("")
+				// Do not follow an alias to an otherwise valid executable, or
+				// change permissions to take over a shared bin directory.
+				if err := os.Symlink(bundled, cli); err != nil {
+					t.Fatal(err)
+				}
+				execute(root, "501", false, "components", bundled, digest, "absent", "absent")
+				if target, err := os.Readlink(cli); err != nil || target != bundled {
+					t.Fatal("CLI symlink changed", target, err)
+				}
+				if err := os.Remove(cli); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(filepath.Dir(cli), 0775); err != nil {
+					t.Fatal(err)
+				}
+				execute(root, "501", false, "components", bundled, digest, "absent", "absent")
+				checkCLI("")
+				if dir, err := os.Stat(filepath.Dir(cli)); err != nil || dir.Mode().Perm() != 0775 {
+					t.Fatal("CLI directory permissions changed", err)
+				}
+				if err := os.Chmod(filepath.Dir(cli), 0755); err != nil {
+					t.Fatal(err)
+				}
+				tc.fault = "schema"
+				execute(root, "501", false, "components", bundled, digest, "absent", "absent")
+				checkCLI("")
+				tc.fault = "check"
+				execute(root, "501", false, "components", bundled, digest, "absent", "absent")
+				checkCLI("")
+				tc.fault = ""
+				if err := os.WriteFile(cli, []byte("unknown"), 0755); err != nil {
+					t.Fatal(err)
+				}
+				execute(root, "501", false, "components", bundled, digest, "keep", "absent")
+				checkCLI("unknown")
+				if err := os.WriteFile(cli, []byte("existing"), 0755); err != nil {
+					t.Fatal(err)
+				}
+				execute(root, "501", true, "components", bundled, digest, "keep", "absent")
+				checkCLI("existing")
+				oldCLI := fmt.Sprintf("%x", sha256.Sum256([]byte("existing")))
+				oldReader := fmt.Sprintf("%x", sha256.Sum256([]byte("old reader")))
+				installedReader := dir + "/" + current
+				if err := os.WriteFile(installedReader, []byte("old reader"), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(base+"/config.json", []byte("{}"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				for _, fault := range []string{"changed", "check", "upgrade", ""} {
+					tc.fault = fault
+					expected := oldCLI
+					if fault == "changed" {
+						expected = strings.Repeat("0", 64)
+					}
+					execute(root, "501", fault == "", "components", bundled, digest, expected, oldReader)
+					want := "old reader"
+					if fault == "" {
+						checkCLI("cli")
+						want = next
+					} else {
+						checkCLI("existing")
+					}
+					if got, err := os.ReadFile(installedReader); err != nil || string(got) != want {
+						t.Fatalf("reader after %q: %q, want %q (%v)", fault, got, want, err)
+					}
+				}
+				events, err := os.ReadFile(run + "/events")
+				if err != nil || strings.Count(string(events), "check\nupgrade\n") != 2 {
+					t.Fatal(string(events), err)
+				}
+				// A CLI-only upgrade verifies the existing reader without restarting it.
+				if err := os.WriteFile(cli, []byte("existing"), 0755); err != nil {
+					t.Fatal(err)
+				}
+				execute(root, "501", true, "components", bundled, digest, oldCLI, "keep")
+				if got, err := os.ReadFile(run + "/events"); err != nil || string(got) != string(events)+"check\nupgrade\n" {
+					t.Fatal(string(got), err)
+				}
+				checkCLI("cli")
+				execute(root, "501", true, "uninstall")
+				checkCLI("cli")
+				if err := os.Remove(cli); err != nil {
+					t.Fatal(err)
+				}
+				execute(root, "501", true, "components", bundled, digest, "absent", "absent")
+				checkCLI("cli")
+				execute(root, "501", true, "uninstall")
+				checkCLI("cli")
+				execute(setup, account, true)
+			}
 			success := tc.fault == "" || tc.fault == "stale"
 			execute(root, "501", success)
 			if events, err := os.ReadFile(run + "/events"); err != nil || string(events) != tc.events {

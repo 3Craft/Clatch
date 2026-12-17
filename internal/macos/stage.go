@@ -74,9 +74,16 @@ func stageAndWritePFFiles(cfg policy.MacOSConfig, tuns []string, writeMain bool,
 	return nil
 }
 
+func noTUNWarning(verified bool) string {
+	if !verified {
+		return "No active proxy utun detected. PF verification failed. Do not rely on egress protection."
+	}
+	return "No active proxy utun detected; non-direct traffic is currently blocked (fail-closed)."
+}
+
 func classifyStatus(verify VerifyReport, hasPending bool) string {
 	switch {
-	case !verify.PFEnabled && !verify.MainAnchorAttached:
+	case !verify.PFEnabled && verify.MainAnchorChecked && !verify.MainAnchorAttached:
 		return "inactive"
 	case !verify.Passed:
 		return "degraded"

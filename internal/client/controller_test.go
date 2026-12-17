@@ -856,3 +856,126 @@ func TestWindowsGeoIPElevation(t *testing.T) {
 		t.Fatal(h.calls, c.State())
 	}
 }
+
+type componentHost struct {
+	*testHost
+	missing bool
+	result  error
+}
+
+func (h *componentHost) CheckComponents(context.Context) client.Components {
+	c := client.Components{Target: "v1.0.0", Reader: client.Component{Version: "v1.0.0"}}
+	if !h.missing {
+		c.CLI.Version = c.Target
+	}
+	return c
+}
+func (h *componentHost) InstallComponents(context.Context, client.Components) error {
+	h.record(client.InstallComponents, "")
+	return h.result
+}
+
+func TestMacInstallComponents(t *testing.T) {
+	for _, missingCLI := range []bool{false, true} {
+		q := make(queue, 2)
+		h := &componentHost{testHost: &testHost{err: client.ErrReaderUnavailable}, missing: missingCLI}
+		if missingCLI {
+			h.err, h.status.State = nil, "unconfigured"
+		}
+		c := client.NewMac(h, q.post)
+		c.Request(client.InstallComponents, "")
+		c.Request(client.Refresh, "")
+		q.next(t)
+		if !slices.Equal(h.calls, []client.Action{client.Refresh}) || !c.State().Can(client.InstallComponents) {
+			t.Fatal(h.calls, c.State())
+		}
+		for _, err := range []error{client.ErrCancelled, client.ErrComponentConflict, nil} {
+			h.calls, h.result = nil, err
+			if err == nil {
+				h.missing, h.err, h.status.State = false, nil, "unconfigured"
+			}
+			c.Request(client.InstallComponents, "")
+			c.Request(client.InstallComponents, "")
+			if s := c.State(); s.Busy != client.InstallComponents || s.Prompt != nil || s.Can(client.Refresh) {
+				t.Fatal(s)
+			}
+			q.next(t)
+			want := []client.Action{client.InstallComponents}
+			if err == nil {
+				want = append(want, client.Refresh)
+			}
+			s := c.State()
+			if !slices.Equal(want, h.calls) || !errors.Is(s.Problem, err) || s.Can(client.InstallComponents) != (err != nil) {
+				t.Fatal(h.calls, s)
+			}
+		}
+		if s := c.State(); s.Status.State != "unconfigured" || s.LastAction != client.InstallComponents || s.Updated.IsZero() {
+			t.Fatal(s)
+		}
+		c.Close()
+	}
+	for _, s := range []client.State{
+		{ComponentsMissing: true, Linux: true}, {ComponentsMissing: true},
+		{Mac: true, ComponentsMissing: true, Status: client.Status{CanResume: true}},
+		{Mac: true, ComponentsMissing: true, Status: client.Status{State: "pending"}},
+		{Mac: true, ComponentsMissing: true, Status: client.Status{ExternalTrial: true}},
+	} {
+		if s.Can(client.InstallComponents) {
+			t.Fatal(s)
+		}
+	}
+}
+
+type updatingMac struct {
+	*testHost
+	components client.Components
+	cancel     bool
+}
+
+func (h *updatingMac) CheckComponents(context.Context) client.Components { return h.components }
+func (h *updatingMac) InstallComponents(_ context.Context, plan client.Components) error {
+	h.record(client.UpdateComponents, "")
+	if plan != h.components {
+		return client.ErrComponentChanged
+	}
+	if h.cancel {
+		return client.ErrCancelled
+	}
+	h.components.CLI = client.Component{Version: plan.Target}
+	h.components.Reader = client.Component{Version: plan.Target}
+	return nil
+}
+
+func TestMacUpdateComponents(t *testing.T) {
+	q := make(queue, 2)
+	h := &updatingMac{testHost: &testHost{status: client.Status{State: "healthy"}}, cancel: true,
+		components: client.Components{Target: "v1.1.0", CLI: client.Component{Version: "v1.0.0", Update: true},
+			Reader: client.Component{Version: "legacy", Update: true}}}
+	c := client.NewMac(h, q.post)
+	defer c.Close()
+	c.Request(client.Refresh, "")
+	q.next(t)
+	s := c.State()
+	if !s.Can(client.UpdateComponents) || s.Can(client.InstallComponents) || !slices.Equal(h.calls, []client.Action{client.Refresh}) {
+		t.Fatal(s, h.calls)
+	}
+	for _, state := range []client.Status{{State: "pending"}, {State: "paused", CanResume: true}, {State: "healthy", ExternalTrial: true}, {State: "degraded"}, {State: "inactive"}} {
+		s.Status = state
+		if s.Can(client.UpdateComponents) {
+			t.Fatal(state)
+		}
+	}
+	c.Request(client.UpdateComponents, "")
+	c.Request(client.UpdateComponents, "")
+	q.next(t)
+	if s := c.State(); !s.Can(client.UpdateComponents) || !errors.Is(s.Problem, client.ErrCancelled) || s.Status.State != "healthy" || !slices.Equal(h.calls, []client.Action{client.Refresh, client.UpdateComponents}) {
+		t.Fatal(s, h.calls)
+	}
+	h.cancel = false
+	c.Request(client.UpdateComponents, "")
+	q.next(t)
+	if s := c.State(); s.Problem != nil || s.Can(client.UpdateComponents) || s.LastAction != client.UpdateComponents || s.Components.CLI.Version != "v1.1.0" ||
+		!slices.Equal(h.calls, []client.Action{client.Refresh, client.UpdateComponents, client.UpdateComponents, client.Refresh}) {
+		t.Fatal(s, h.calls)
+	}
+}

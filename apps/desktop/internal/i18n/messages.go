@@ -52,6 +52,9 @@ func (l Locale) Status(s client.State) string {
 	case "paused":
 		return t("Paused", "已暂停")
 	case "degraded":
+		if s.DetachedGuard() {
+			return t("Protection is off", "防护未生效")
+		}
 		return t("Needs attention", "需要处理")
 	case "pending":
 		return t("Pending", "待确认")
@@ -64,6 +67,12 @@ func (l Locale) Status(s client.State) string {
 func (l Locale) Feedback(s client.State) string {
 	t := l.Text
 	switch s.Busy {
+	case client.UpdateComponents:
+		return t("Authorizing and verifying the component update…", "正在请求授权、升级并核验组件…")
+	case client.InstallComponents:
+		return t("Authorizing, installing and checking the components…", "正在请求授权、安装并核验组件…")
+	case client.RepairRules:
+		return t("Reloading and verifying saved rules…", "正在重新加载并核验已有规则…")
 	case client.PlanInstall:
 		return t("Preparing a preview…", "正在预览变更…")
 	case client.StartTrial:
@@ -104,8 +113,18 @@ func (l Locale) Feedback(s client.State) string {
 			return t("Reopen as administrator to verify protection. You can still edit the whitelist.", "请进入管理员模式核验防护。当前仍可编辑白名单。")
 		case errors.Is(err, client.ErrAppliedUnverified):
 			return t("List applied. Verify the current rules before making further changes.", "名单已写入，尚未核验。请重新核验防护后再修改。")
+		case errors.Is(err, client.ErrComponentBundle):
+			return t("Open the complete Clatch.app from a trusted build and try again.", "请从可信来源获取完整的 Clatch.app，重新打开后再试。")
+		case errors.Is(err, client.ErrComponentConflict):
+			return t("Check the existing CLI, its directory permissions and the service owner. Clatch cannot replace a conflicting installation.", "检测到安装冲突。请检查已有 CLI、目录权限和只读服务所属账户，再重试。")
+		case errors.Is(err, client.ErrComponentChanged):
+			return t("The installed components changed. Recheck before continuing.", "本机组件已发生变化，请重新核验后再操作。")
+		case errors.Is(err, client.ErrComponentUpgrade):
+			return t("CLI update failed. Check protection and the installed versions before retrying.", "CLI 升级失败。请重新核验防护状态和组件版本后重试。")
+		case errors.Is(err, client.ErrComponentInstall):
+			return t("Could not verify installation. Recheck the status or see the setup guide.", "未能确认组件安装成功。请重新核验，或查看安装指南。")
 		case errors.Is(err, client.ErrReaderUnavailable):
-			return t("Read-only service unavailable. Check the Clatch desktop setup guide.", "无法连接只读服务。请按桌面端安装指南检查服务。")
+			return t("Read-only service unavailable. Open Overview to install the components or recheck.", "无法连接只读服务。请到防护概览安装组件或重新核验。")
 		case errors.Is(err, client.ErrReaderQuery):
 			return t("Could not read Clatch data. Check the configuration and try again.", "读取失败，请检查 Clatch 配置后重试。")
 		case errors.Is(err, client.ErrTouchID):
@@ -117,6 +136,9 @@ func (l Locale) Feedback(s client.State) string {
 		default:
 			return err.Error()
 		}
+	}
+	if s.LastAction == client.InstallComponents && s.Status.State == "unconfigured" {
+		return t("The CLI and read-only service are ready. Protection is still off.", "CLI 和只读服务已就绪，尚未启用防护。")
 	}
 	if result := s.GeoIPResult; result != nil {
 		if !result.Applied {
@@ -134,6 +156,9 @@ func (l Locale) Feedback(s client.State) string {
 		return t("Added ", "已添加 ") + s.Changed
 	}
 	var lines []string
+	if s.LastAction == client.UpdateComponents {
+		lines = append(lines, t("Components updated and verified.", "组件已升级并通过核验。"))
+	}
 	if until := s.Status.ExpiresAt; until != "" {
 		if end, err := time.Parse(time.RFC3339, until); err == nil {
 			until = end.Local().Format("2006-01-02 15:04:05")
@@ -174,6 +199,12 @@ func (l Locale) Confirm(s client.State) Prompt {
 	case client.UnfollowNode:
 		return Prompt{t("Stop following this domain?", "停止同步此域名？"), t("Remove only its dynamic addresses. This may disconnect the proxy.", "仅撤销该域名的动态地址，可能导致代理断开。"), p.Summary, t("Stop sync", "停止同步")}
 	case client.RepairRules:
+		if s.DetachedGuard() {
+			return Prompt{t("Restore protection?", "恢复已有防护？"),
+				t("Clatch will reload the main PF ruleset using your saved policy, then verify it. This may interrupt connections or replace other live PF rules. Connect your TUN proxy first.",
+					"Clatch 将按已有配置重载系统 PF 主规则集并重新核验。此操作可能中断网络或替换其他正在生效的 PF 规则。请先连接 TUN 代理。"),
+				"", t("Restore protection", "恢复防护")}
+		}
 		return Prompt{t("Reload saved PF rules?", "重新加载已保存的 PF 规则？"), t("Recheck trusted TUN interfaces and reapply the saved policy. Existing connections may be interrupted.", "重新识别可信 TUN 并应用已保存的规则，可能短暂影响现有连接。"), "", t("Reload rules", "重新加载")}
 	case client.StartTrial:
 		scope := t("This changes system filtering and may interrupt network access.", "将更改系统过滤规则，可能导致网络中断。")

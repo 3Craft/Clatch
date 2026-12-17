@@ -372,11 +372,16 @@ $(LINUX_DESKTOP_PACKAGES): $(DIST_DIR)/clatch-desktop-linux-%.tar.gz: $(DIST_DIR
 
 $(DIST_DIR)/clatch-reader-darwin-%: force-desktop
 	@mkdir -p "$(dir $@)"
-	CGO_ENABLED=0 GOOS=darwin GOARCH=$* $(GO) build -trimpath -ldflags='-s -w' -o "$@" ./cmd/clatch-reader
+	CGO_ENABLED=0 GOOS=darwin GOARCH=$* $(GO) build -trimpath -ldflags='-s -w -X main.version=$(VERSION)' -o "$@" ./cmd/clatch-reader
+	@bash $(DESKTOP_DIR)/packaging/macos/package.sh reader "$@" "$(@D)" "$(VERSION)"
 
-$(DIST_DIR)/clatch-desktop-darwin-%: force-desktop $(DIST_DIR)/clatch-reader-darwin-%
+# Bind the installer and both signed payloads to this exact desktop build.
+$(DIST_DIR)/clatch-desktop-darwin-%: force-desktop $(DIST_DIR)/clatch-reader-darwin-% $(DIST_DIR)/clatch-darwin-%
 	@mkdir -p "$(dir $@)"
-	cd $(DESKTOP_DIR) && CGO_ENABLED=0 GOOS=darwin GOARCH=$* $(GO) build $(DESKTOP_BUILD_FLAGS) -ldflags='$(DESKTOP_LDFLAGS)' -o "$(abspath $@)" .
+	@set -e; hashes="$$(shasum -a 256 $(DESKTOP_DIR)/packaging/macos/install-reader.sh "$(@D)/clatch-reader-darwin-$*" "$(@D)/clatch-darwin-$*")"; \
+	pins="$$(printf '%s\n' "$$hashes" | cut -d ' ' -f 1 | paste -sd, -)"; \
+	cd $(DESKTOP_DIR) && CGO_ENABLED=0 GOOS=darwin GOARCH=$* $(GO) build $(DESKTOP_BUILD_FLAGS) \
+		-ldflags="$(DESKTOP_LDFLAGS) -X clatch-gateway/internal/client/maccli.componentVersion=$(VERSION) -X clatch-gateway/internal/client/maccli.componentDigests=$$pins" -o "$(abspath $@)" .
 
 desktop-verify: ## Check desktop formatting, native tests, vet and all desktop targets
 	@set -e; cd $(DESKTOP_DIR); \

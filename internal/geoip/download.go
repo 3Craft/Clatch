@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"path/filepath"
 	"strconv"
@@ -19,6 +20,10 @@ import (
 )
 
 const MaxBytes = 32 << 20
+
+// FakeIPPool is the Mihomo / Clash Verge synthetic IPv4 range. Neither an
+// imported direct list nor a proxy server address should use it.
+var FakeIPPool = netip.MustParsePrefix("198.18.0.0/15")
 
 // preset describes a well-known upstream HTTPS geoip.dat release with paired SHA-256 verification.
 type preset struct {

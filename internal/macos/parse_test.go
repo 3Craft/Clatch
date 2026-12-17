@@ -3,6 +3,7 @@ package macos
 import (
 	"net/netip"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -80,7 +81,13 @@ func TestPFOutputParsersAndStatusClassifier(t *testing.T) {
 		t.Fatalf("parseRouteDefault = (%q, %q), want (en0, 192.168.1.1)", iface, gw)
 	}
 
-	if got := classifyStatus(VerifyReport{PFEnabled: false, MainAnchorAttached: false}, false); got != "inactive" {
+	if strings.Contains(noTUNWarning(false), "blocked") || !strings.Contains(noTUNWarning(true), "fail-closed") {
+		t.Fatal("only verified rules may claim that non-direct traffic is blocked")
+	}
+	if got := classifyStatus(VerifyReport{}, false); got != "degraded" {
+		t.Fatalf("failed PF inspection classified as %q", got)
+	}
+	if got := classifyStatus(VerifyReport{PFEnabled: false, MainAnchorChecked: true, MainAnchorAttached: false}, false); got != "inactive" {
 		t.Fatalf("classifyStatus inactive = %q", got)
 	}
 	if got := classifyStatus(VerifyReport{PFEnabled: true, Passed: false}, false); got != "degraded" {

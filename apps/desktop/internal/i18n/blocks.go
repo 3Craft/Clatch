@@ -30,7 +30,7 @@ func (l Locale) BlockError(err error, mac bool) string {
 	case errors.Is(err, client.ErrLogInactive):
 		return t("No active logging rules. Check Clatch protection and try again.", "未找到生效中的日志规则。请检查 Clatch 防护状态后重试。")
 	case errors.Is(err, client.ErrLogReader):
-		return t("Update the read-only service with install-reader.sh in the new app, then retry.", "请用新版应用内的 install-reader.sh 更新只读服务后重试。")
+		return t("Open Settings in the latest app, recheck local components and update the read-only service.", "请在新版 App 的设置中重新核验本机组件，升级只读服务后重试。")
 	case errors.Is(err, client.ErrReaderUnavailable), errors.Is(err, client.ErrCancelled), errors.Is(err, client.ErrTouchID):
 		return l.Feedback(client.State{Problem: err})
 	default:

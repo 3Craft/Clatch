@@ -7,10 +7,12 @@ import (
 	"os"
 	"slices"
 	"strings"
+
+	"clatch-gateway/internal/geoip"
 )
 
 // FakeIPPool is the standard Mihomo / Clash Verge Fake-IP IPv4 pool (RFC 2544 benchmark range).
-var FakeIPPool = netip.MustParsePrefix("198.18.0.0/15")
+var FakeIPPool = geoip.FakeIPPool
 
 // GeoIPDecodeOptions controls filtering and validation when decoding geoip.dat.
 type GeoIPDecodeOptions struct {

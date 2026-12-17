@@ -18,8 +18,24 @@ func detail(label string, value func() string) {
 	})
 }
 
+func protectedWithoutTUN(st client.Status) bool {
+	v := st.Verify
+	return (st.State == "healthy" || st.State == "pending") && v != nil && v.PFEnabled &&
+		v.TUNDevices != nil && len(v.TUNDevices) == 0
+}
+
+func showPFReport(st client.Status) bool {
+	return !st.CanResume && (st.State == "inactive" || st.State == "degraded" || protectedWithoutTUN(st))
+}
+
 func (m *Model) macDetails(l i18n.Locale) {
 	t := l.Text
+	ui.Show(func() bool { return m.state.Get().DetachedGuard() }, func() {
+		ui.Row().Style(s.Gap(10)).Children(func() {
+			ui.Text(t("The Clatch rules are missing from the main PF ruleset.", "系统 PF 主规则集未挂载 Clatch 规则。")).Style(grow)
+			m.repairButton(l)
+		})
+	})
 	detail(t("Packet filter", "包过滤器"), func() string {
 		v := m.state.Get().Status.Verify
 		if v == nil {
@@ -45,6 +61,18 @@ func (m *Model) macDetails(l i18n.Locale) {
 			return strconv.Itoa(v.ExpectedNetworks)
 		}
 		return "—"
+	})
+	report := ui.NewMemo(func() string {
+		st := m.state.Get().Status
+		if !showPFReport(st) {
+			return ""
+		}
+		lines := append([]string{}, st.Issues...)
+		return strings.Join(append(lines, st.Warnings...), "\n")
+	})
+	ui.Show(func() bool { return report.Get() != "" }, func() {
+		ui.Text(t("PF verification details", "PF 核验详情")).Style(heading)
+		ui.Text(report.Get).Selectable().Style(caption)
 	})
 }
 

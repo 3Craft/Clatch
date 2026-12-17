@@ -101,7 +101,7 @@ jobs:
           esac
           cat >> macos-release.md <<'NOTES'
 
-          **Mac upgrades** — Update the CLI, Clatch.app and its bundled reader together. Existing PF anchors and watch jobs keep their names until you opt in. Run `sudo clatch install migrate-identity` to preview the migration.
+          **Mac upgrades** — Open the new Clatch.app and choose **Update components…** in Overview to update the CLI and reader with one administrator prompt. Existing PF anchors and watch jobs keep their names until you opt in. Run `sudo clatch install migrate-identity` to preview the migration.
 
           **Linux desktop** — On a systemd gateway with GTK 4.14+, pkexec and a graphical polkit agent, extract the desktop archive for your CPU. Run `./install.sh --check` and then `sudo ./install.sh` inside the extracted directory. Start `clatch-desktop` as your regular user. The desktop installer leaves existing gateway installations untouched. For first-time setup, prepare a root-owned `/root/gateway-profile.json` for the bundled CLI.
           NOTES

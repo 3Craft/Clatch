@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/netip"
 	"strings"
 	"time"
 
@@ -49,11 +48,6 @@ func planReply(data []byte) (reply, error) {
 	return reply{Plan: &installPreview{Summary: summary, Digest: plan.Digest}}, nil
 }
 
-func validProxy(raw string) bool {
-	ip, err := netip.ParseAddr(raw)
-	return err == nil && ip.Is4() && ip.IsGlobalUnicast() && !policy.FakeIPPool.Contains(ip) && ip.String() == raw
-}
-
 func (h *Host) Setup(ctx context.Context, step client.Action, argument string) (client.InstallResult, error) {
 	h.setupMu.Lock()
 	defer h.setupMu.Unlock()
@@ -67,7 +61,7 @@ func (h *Host) Setup(ctx context.Context, step client.Action, argument string) (
 	switch step {
 	case client.PlanInstall, client.StartTrial:
 		proxyIP = argument
-		if proxyIP != "" && !validProxy(proxyIP) {
+		if proxyIP != "" && !client.ProxyIPv4(proxyIP).IsValid() {
 			return result, client.ErrInput
 		}
 		if step == client.StartTrial && (preview == nil || preview.proxyIP != proxyIP) {
@@ -186,7 +180,7 @@ func (r request) trialCommand() (string, error) {
 	case "start-trial":
 		script := trialSupport
 		if r.proxyIP != "" {
-			if !validProxy(r.proxyIP) {
+			if !client.ProxyIPv4(r.proxyIP).IsValid() {
 				return "", client.ErrInput
 			}
 			script += checkNewConfig + fmt.Sprintf(`"$cli" init policy --networks %s/32 --output /etc/clatch/policy.json >/dev/null

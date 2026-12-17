@@ -397,6 +397,14 @@ clears the floating state table entries and can interrupt existing connections.
 
 New configurations created by `clatch init macos` explicitly use `work.ontology.clatch.guard`. Schema 1 files with an omitted or empty `anchor` continue to use `com.clatch.guard`. Upgrading the binaries alone keeps the current anchor and any managed job under its old label.
 
+#### Update components in the app
+
+Open the verified new `Clatch.app`. At startup the app checks the local CLI and reader versions without asking for permission. **Overview** shows installed and bundled versions when updates are available. Choose **Update components…** and approve one administrator prompt. You can cancel and retry. Open **Settings → Local components** to see both versions and recheck them.
+
+The app compares each component separately, upgrades older versions and installs missing tools. Early readers without version metadata appear as “Legacy”. Equal and newer versions stay in place. This check does not contact a release server or replace the app. Finish the trial or resume protection before updating. Resolve protection issues in Overview and Diagnostics if guard verification blocks a CLI update.
+
+The installer checks the reader as the desktop user before running the bundled CLI’s local upgrade. With an existing configuration, the CLI verifies protection before and after replacement. If the CLI upgrade fails, the installer attempts to restore the previous reader. The app checks both versions and protection again upon completion. The PF anchor and watch job keep their names. See the manual upgrade steps below for optional migration.
+
 #### Upgrade from a local checkout
 
 For an existing installation using `/usr/local/bin/clatch` and `/etc/clatch/config.json`, back up the configuration and policy and keep a local console available. Run these commands at the root of a trusted checkout as the original desktop user, **without sudo on make**. The build requires Go 1.27.3 or later and the Apple Command Line Tools.
@@ -433,21 +441,24 @@ Migration changes only the old default PF name and Clatch-managed watch labels. 
 
 ### Mac desktop app
 
-Install the matching CLI from [Mac host guard](#macos) first. Verify existing protection or use Setup for a new installation. The desktop app requires macOS 13 or later and a compatible CLI at `/usr/local/bin/clatch`. It checks for `cli_schema_version` 1 in `version --json`. The executable, `/usr/local` and `/usr/local/bin` must be root-owned, free of symlinks and extended ACLs, and unwritable by group and others.
+On macOS 13 or later, open the verified `Clatch.app`. On first use, choose **Install CLI and service…** in **Overview** and approve one macOS administrator prompt. Both components are bundled with the app. You can cancel and retry at any time.
 
-On macOS, build the app with Go 1.27.3 or newer and the Apple Command Line Tools. Run these commands at the repository root.
+Clatch checks the reader as the current desktop user and refreshes protection status automatically. Installation leaves protection, PF configuration and the watch job unchanged. Choose **Open setup** to preview and try protection separately.
+
+If a [release](https://github.com/3Craft/Clatch/releases) includes a desktop ZIP for your Mac, select `clatch-desktop-darwin-arm64` for Apple silicon or `clatch-desktop-darwin-amd64` for Intel. Compare `shasum -a 256` on that ZIP with the matching line in `SHA256SUMS` before extracting it. Archives ending in `-adhoc.zip` lack a Developer ID signature and Apple notarization. For a trusted local build, use the source instructions below. See [signing and packaging](../apps/desktop/README.md).
+
+To build from source, install Go 1.27.3 or newer and the Apple Command Line Tools, then run these commands at the repository root.
 
 ```sh
 make macos-menu
-bash dist/Clatch.app/Contents/Resources/install-reader.sh
 open dist/Clatch.app
 ```
 
-If a [release](https://github.com/3Craft/Clatch/releases) includes a desktop ZIP for your Mac, select `clatch-desktop-darwin-arm64` for Apple silicon or `clatch-desktop-darwin-amd64` for Intel. Compare `shasum -a 256` on that ZIP with the matching line in `SHA256SUMS` before extracting it. Archives ending in `-adhoc.zip` lack a Developer ID signature and Apple notarization. For a trusted local build, use the source instructions above. See [signing and packaging](../apps/desktop/README.md).
-
-For first-time setup, run `bash Clatch.app/Contents/Resources/install-reader.sh` as the desktop user without `sudo`. Adjust the path to the verified app. The build steps above already include this command. Approve one administrator prompt. Run the same script again to update the reader after an upgrade.
+The installer places the CLI at `/usr/local/bin/clatch`. An existing CLI must have the expected signing identifier and `cli_schema_version` 1 in `version --json`. The executable, `/usr/local` and `/usr/local/bin` must be root-owned, free of symlinks and extended ACLs, and unwritable by group and others. Conflicts require review by the original installer. Clatch will not overwrite conflicting files or take over another account’s service. For updates, see [Upgrade an existing Mac](#macos-identity).
 
 The reader starts on demand and exits when idle. Local processes running as this account can query protection and the whitelist and stream host-wide Clatch blocks through a Unix socket. This includes blocked traffic from other accounts. The reader opens no network port, supports no changes and never starts automatic repairs. If the reader is unavailable, queries report an error without asking for elevation.
+
+**Protection is off** at startup means PF is running but its main ruleset no longer calls the installed Clatch anchor. Apps may connect directly. At the Mac, connect your TUN proxy and choose **Recheck**. If protection is still off, choose **Restore protection…**. After confirmation and authorization, Clatch reloads PF from the saved configuration and verifies the result, keeping the direct list intact. Reloading may interrupt connections or replace other live PF rules. If you use other PF tools, review **Diagnostics → PF verification details** first. During a pause or trial, use the existing resume or rollback controls.
 
 1. Startup verifies protection. **Overview** shows the last read and direct network count. **Diagnostics** shows PF status and proxy interfaces. For first use, connect your TUN proxy, choose **Open setup** and enter the remote proxy IPv4 for a new policy, or use your existing configuration. Review the preview and confirm a 10-minute trial. Check connectivity and test your apps, then confirm verified protection or roll back. Unconfirmed trials are scheduled to roll back at expiry. Upgrade the CLI, app and reader together for preview and IP lookup.
 2. In **Settings**, under **Watch service**, choose **Enable…**, confirm and authorize registration. **Loaded** describes the system job. Check protection separately at the top of the panel. **Disable…** removes only the watch service. Upgrade the CLI, menu app and reader together.
@@ -468,7 +479,7 @@ Open **Block log…** before reproducing a connection problem. Each row represen
 
 The app name and PID come from a live socket lookup. Clatch requires a unique process matching the protocol and both IP addresses and ports. Short-lived connections, shared sockets and unconnected UDP can show **Unknown**. Connections made through a proxy may show the proxy process.
 
-The window keeps the latest 500 records in memory and saves no payloads. **Stop logging** retains the list and leaves protection running. **Clear** or close the window to discard the records. Upgrade the reader with the new app's `install-reader.sh`. If you turned off `log_denied` (enabled by default), enable it and reapply the rules. If `pflog0` is missing, choose **Enable interface…** and authorize the change. The interface stays up and firewall rules stay unchanged. To see raw PF logs, including possible entries from other rules, use `sudo clatch pf log --limit 20`.
+The window keeps the latest 500 records in memory and saves no payloads. **Stop logging** retains the list and leaves protection running. **Clear** or close the window to discard the records. In the new app, choose **Settings → Local components → Update components…** to upgrade the reader. If you turned off `log_denied` (enabled by default), enable it and reapply the rules. If `pflog0` is missing, choose **Enable interface…** and authorize the change. The interface stays up and firewall rules stay unchanged. To see raw PF logs, including possible entries from other rules, use `sudo clatch pf log --limit 20`.
 
 [<img src="./assets/desktop/blocks-en.png" width="640" alt="Sample Mac block log with app, destination, port and selected rule">](./assets/desktop/blocks-en.png)
 

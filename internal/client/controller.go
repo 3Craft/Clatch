@@ -41,22 +41,27 @@ const (
 	FollowNode
 	UnfollowNode
 	RepairRules
+	InstallComponents
+	UpdateComponents
 )
 
 type Confirmation struct {
-	Action  Action
-	CIDR    string
-	Address netip.Addr
-	Summary string
-	GeoIP   GeoIPSelection
-	Minutes int
-	Save    bool
+	Action     Action
+	CIDR       string
+	Address    netip.Addr
+	Summary    string
+	GeoIP      GeoIPSelection
+	Minutes    int
+	Save       bool
+	components Components
 }
 
 type State struct {
 	Preferences
 	Mac, Linux, Admin      bool
 	Diagnostics, Installer bool
+	ComponentsMissing      bool
+	Components             Components
 	Health                 Health
 	Recovery               *RecoveryReport
 	Inspecting             bool
@@ -88,7 +93,14 @@ type State struct {
 	GeoIPResult *GeoIPResult
 }
 
-func (s State) Windows() bool     { return !s.Mac && !s.Linux }
+func (s State) Windows() bool { return !s.Mac && !s.Linux }
+func (s State) NeedsComponents() bool {
+	return s.Mac && s.ComponentsMissing && !s.Status.CanResume && !s.Status.ExternalTrial && s.Status.State != "pending"
+}
+func (s State) DetachedGuard() bool {
+	return s.Mac && s.Status.State == "degraded" && !s.Status.CanResume && !s.Status.ExternalTrial &&
+		s.Status.Verify != nil && s.Status.Verify.PFEnabled && s.Status.Verify.AnchorDetached
+}
 func (s State) LastNetwork() bool { return len(s.Networks) <= 1 && len(s.GeoIPCodes) == 0 }
 func (s State) HasGeoIPUpdate() bool {
 	return len(s.GeoIPCodes) == 1 && s.GeoIPCodes[0] == "CN" && (s.Windows() || s.GeoIP.StateSHA256 != "")
@@ -110,6 +122,11 @@ func (s State) Can(a Action) bool {
 		return a == Resume && !s.Retrying
 	}
 	switch a {
+	case InstallComponents:
+		return s.NeedsComponents() && !s.Inspecting && !s.Components.Failed && !s.Components.HasUpdate()
+	case UpdateComponents:
+		return s.Mac && s.Components.HasUpdate() && !s.Inspecting && !s.Status.CanResume && !s.Status.ExternalTrial &&
+			s.Status.State != "pending" && (!s.Components.CLI.Update || s.Status.State == "healthy" || s.Status.State == "unconfigured" || s.Status.State == "" && s.ComponentsMissing)
 	case FollowNode, UnfollowNode, RepairRules:
 		return s.Mac && !s.Inspecting && !s.Status.CanResume && !s.Status.ExternalTrial && (s.Status.State == "healthy" || s.Status.State == "degraded")
 	case Refresh:
@@ -117,7 +134,7 @@ func (s State) Can(a Action) bool {
 	case AuthorizeStatus:
 		return s.Linux
 	case PlanInstall:
-		return s.Installer && !s.Status.CanResume && (s.Status.State == "" || s.Status.State == "unconfigured" || s.Status.State == "inactive")
+		return s.Installer && !s.NeedsComponents() && !s.Status.CanResume && (s.Status.State == "" || s.Status.State == "unconfigured" || s.Status.State == "inactive")
 	case KeepTrial:
 		end, err := time.Parse(time.RFC3339, s.Status.ExpiresAt)
 		return s.Installer && !s.Status.ExternalTrial && s.Status.State == "pending" && err == nil && end.After(time.Now()) && s.Status.Verify != nil && (!s.Mac || s.Status.Verify.PFEnabled) && !s.CheckedAt.IsZero() && !s.CheckedAt.Before(s.Updated)
@@ -333,8 +350,8 @@ func (s *State) setStatus(status Status) {
 	s.Updated = time.Now()
 }
 
-// Request never performs a privileged mutation on the initial click. The UI
-// renders Prompt and passes the exact pointer back after explicit confirmation.
+// Protection changes use a confirmation tied to the exact request. Installing
+// the bundled tools uses the system administrator prompt as its confirmation.
 func (c *Controller) Request(a Action, value string) {
 	s := &c.state
 	if c.closed || !s.Can(a) {
@@ -345,6 +362,10 @@ func (c *Controller) Request(a Action, value string) {
 	}
 	p := &Confirmation{Action: a}
 	switch a {
+	case InstallComponents, UpdateComponents:
+		p.components = s.Components
+		c.execute(*p)
+		return
 	case FollowNode, UnfollowNode, RepairRules:
 		if _, ok := c.unix.(RecoveryHost); !ok {
 			return
@@ -419,14 +440,13 @@ func (c *Controller) Request(a Action, value string) {
 		}
 		p.Minutes = minutes
 	case PlanInstall:
-		if s.Mac && strings.TrimSpace(value) != "" {
-			ip, err := netip.ParseAddr(strings.TrimSpace(value))
-			if err != nil || !ip.Is4() || !ip.IsGlobalUnicast() {
+		if value = strings.TrimSpace(value); s.Mac && value != "" {
+			p.Address = ProxyIPv4(value)
+			if !p.Address.IsValid() {
 				s.Problem = ErrInput
 				c.publish()
 				return
 			}
-			p.Address = ip
 		}
 		c.execute(*p)
 		return
@@ -495,6 +515,7 @@ func (c *Controller) Confirm(p *Confirmation) {
 
 type response struct {
 	status       Status
+	components   *Components
 	list         Whitelist
 	geoIP        *GeoIPResult
 	applyStarted bool
@@ -571,8 +592,18 @@ func (c *Controller) post(id uint64, fn func()) {
 func (c *Controller) unixRequest(id uint64, p Confirmation) (r response) {
 	ctx := context.Background()
 	switch p.Action {
+	case InstallComponents, UpdateComponents:
+		installer := c.unix.(ComponentInstaller)
+		if r.err = installer.InstallComponents(ctx, p.components); r.err != nil {
+			return r
+		}
+		fallthrough
 	case Refresh:
 		r.status, r.err = c.unix.Status(ctx)
+		if installer, ok := c.unix.(ComponentInstaller); ok {
+			check := installer.CheckComponents(ctx)
+			r.components = &check
+		}
 	case FollowNode, UnfollowNode:
 		r.list, r.err = c.unix.(RecoveryHost).SetFollow(ctx, p.Summary, p.Action == FollowNode)
 	case RepairRules:
@@ -628,6 +659,22 @@ func (c *Controller) unixRequest(id uint64, p Confirmation) (r response) {
 func (c *Controller) finishUnix(p Confirmation, r response) {
 	s := &c.state
 	s.Problem = r.err
+	installing := p.Action == InstallComponents || p.Action == UpdateComponents
+	if installing && r.components == nil {
+		// Keep the install action available after cancellation or failure.
+		return
+	}
+	if s.Mac && r.components != nil {
+		s.Components = *r.components
+		s.ComponentsMissing = errors.Is(r.err, ErrReaderUnavailable) || !s.Components.Failed && (s.Components.CLI.Version == "" || s.Components.Reader.Version == "")
+		if installing && r.err == nil {
+			if s.ComponentsMissing || s.Components.HasUpdate() || s.Components.Failed {
+				s.Problem = ErrComponentInstall
+			} else {
+				s.LastAction = p.Action
+			}
+		}
+	}
 	if p.Action == UpdateGeoIP {
 		s.GeoIPResult = r.geoIP
 		if r.geoIP != nil {
@@ -654,7 +701,7 @@ func (c *Controller) finishUnix(p Confirmation, r response) {
 	if r.err != nil {
 		unauthorized := errors.Is(r.err, ErrCancelled) || errors.Is(r.err, ErrTouchID)
 		watchChange := p.Action == EnableWatch || p.Action == DisableWatch
-		if watchChange && unauthorized {
+		if (watchChange || p.Action == RepairRules) && unauthorized {
 			return
 		}
 		if p.Action != List && !(s.Status.CanResume && unauthorized) {

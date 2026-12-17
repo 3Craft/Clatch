@@ -42,6 +42,7 @@ func glyph(key string, n int) {
 var (
 	verifiedShield = shield("#39d9bb", "#009e9a", "#006269", "M-29-3l20 20 38-41")
 	waitingShield  = shield("#ffca76", "#de8623", "#a05513", "M-13-22v41m26-41v41")
+	warningShield  = shield("#ffca76", "#de8623", "#a05513", "M0-26V2m0 20v.5")
 	unknownShield  = shield("#99b5d4", "#647fa2", "#365472", "M0-26V2m0 20v.5")
 )
 

@@ -112,6 +112,7 @@ func (m *Model) settings(l i18n.Locale) {
 		if st.Mac {
 			m.watchService(l)
 			m.recoveryLink(l)
+			m.componentVersions(l, true)
 		}
 		if st.Windows() {
 			m.windowsControls(l)
