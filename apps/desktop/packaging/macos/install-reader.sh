@@ -1,23 +1,53 @@
 #!/bin/bash
-# Run as the desktop user from the verified Clatch.app. Pin the helper
-# bytes before the prompt and verify the root-owned copy before activating it.
+# The app supplies build-time hashes when installing both components. Manual
+# reader maintenance remains independent of the installed CLI.
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
-if [[ $EUID == 0 || $# -gt 1 || ( $# == 1 && $1 != --uninstall ) ]]; then
-    echo "Usage: bash install-reader.sh [--uninstall] (run as the desktop account without sudo)" >&2
+if [[ $EUID == 0 ]]; then
+    echo "Run as the desktop account without sudo." >&2
     exit 2
 fi
 action=install
-prompt="Clatch · 安装本机只读查询服务 / Install local read-only service"
-if [[ ${1:-} == --uninstall ]]; then
-    action=uninstall
-    prompt="Clatch · 卸载本机只读查询服务 / Uninstall local read-only service"
+cli=
+cli_digest=
+expected_cli=
+expected_reader=
+if [[ $# == 6 && $1 == --components ]]; then
+    action=components
+    app=$2
+    digest=$3
+    cli_digest=$4
+    expected_cli=$5
+    expected_reader=$6
+    for expected in "$expected_cli" "$expected_reader"; do
+        [[ $expected == absent || $expected == keep || $expected =~ ^[0-9a-f]{64}$ ]]
+    done
+    cli="$app/Contents/Helpers/clatch"
+    prompt="Clatch · 安装 CLI 和只读服务 / Install CLI and read-only service"
+    if [[ $expected_cli =~ ^[0-9a-f]{64}$ || $expected_reader =~ ^[0-9a-f]{64}$ ]]; then
+        prompt="Clatch · 更新本机组件 / Update local components"
+    fi
+elif [[ $# == 0 || ( $# == 1 && $1 == --uninstall ) ]]; then
+    app=$(cd "$(dirname "$0")/../.." && pwd -P)
+    prompt="Clatch · 安装本机只读查询服务 / Install local read-only service"
+    if [[ ${1:-} == --uninstall ]]; then
+        action=uninstall
+        prompt="Clatch · 卸载本机只读查询服务 / Uninstall local read-only service"
+    fi
+else
+    echo "Usage: bash install-reader.sh [--uninstall] (run as the desktop account without sudo)" >&2
+    exit 2
 fi
-app=$(cd "$(dirname "$0")/../.." && pwd -P)
 helper="$app/Contents/Helpers/clatch-reader"
 codesign --verify --strict --deep "$app"
-digest=$(shasum -a 256 < "$helper")
-digest=${digest%% *}
+actual=$(shasum -a 256 < "$helper")
+if [[ $action == components ]]; then
+    [[ ${actual%% *} == "$digest" && $cli_digest =~ ^[0-9a-f]{64}$ ]]
+    actual=$(shasum -a 256 < "$cli")
+    [[ ${actual%% *} == "$cli_digest" ]]
+else
+    digest=${actual%% *}
+fi
 [[ $digest =~ ^[0-9a-f]{64}$ ]]
 
 # Pass the program as data to AppleScript. The source path is a separately
@@ -30,7 +60,7 @@ src=$1
 sha=$2
 uid=$3
 action=${4:-install}
-case "$action" in install|uninstall) ;; *) exit 2 ;; esac
+case "$action" in install|uninstall|components) ;; *) exit 2 ;; esac
 case "$uid" in ''|0|*[!0-9]*) exit 2 ;; esac
 label=work.ontology.clatch.reader
 legacy=org.3craft.clatch.reader
@@ -150,6 +180,19 @@ phase=initial
 active=
 retiring=
 committed=no
+cli=/usr/local/bin/clatch
+upgrade_cli=no
+keep_reader=no
+# Bind the authorized operation to the installed bytes shown in the app.
+check_expected() {
+    case "$2" in
+        absent) [ ! -e "$1" ] && [ ! -L "$1" ] || fail "Component changed: $1" ;;
+        keep) [ -f "$1" ] || fail "Component changed: $1" ;;
+        *)
+            actual=$(shasum -a 256 < "$1") || fail "Component changed: $1"
+            [ "${actual%% *}" = "$2" ] || fail "Component changed: $1" ;;
+    esac
+}
 ensure_loaded() {
     if launchctl print "system/$1" >/dev/null 2>&1; then return 0; fi
     clear_socket "$1" "$2" || return 1
@@ -165,6 +208,10 @@ retire() {
     mv "$dir/$retiring" "$stage/retired"
 }
 recover() {
+    # Never remove a pre-existing CLI or a replacement from another installer.
+    if [ -f "$stage/cli" ] && [ "$cli" -ef "$stage/cli" ]; then
+        rm "$cli" || return 1
+    fi
     if [ -n "$retiring" ]; then
         if [ -f "$stage/retired" ]; then mv "$stage/retired" "$dir/$retiring" || return 1; fi
         if [ -f "$stage/retired.plist" ]; then mv "$stage/retired.plist" "$jobs/$retiring.plist" || return 1; fi
@@ -196,7 +243,7 @@ cleanup() {
         echo "Reader recovery incomplete, preserved backup: $stage" >&2
         return 1
     fi
-    rm -f "$stage/helper" "$stage/reader.plist" "$stage/previous" "$stage/retired" "$stage/retired.plist"
+    rm -f "$stage/cli" "$stage/helper" "$stage/reader.plist" "$stage/previous" "$stage/retired" "$stage/retired.plist"
     rmdir "$stage"
 }
 trap cleanup EXIT
@@ -218,40 +265,105 @@ if [ "$action" = uninstall ]; then
     echo "Clatch reader is uninstalled for UID $uid"
     exit 0
 fi
-if [ "$before_new" != absent ]; then
-    cp -p "$bin" "$stage/previous"
-    if [ "${before_new%%:*}" = loaded ]; then
-        phase=stopping
-        launchctl bootout system "$job"
-        clear_socket "$label" "$before_new"
+if [ "$action" = components ]; then
+    expected_cli=$7
+    expected_reader=$8
+    installed_reader=$bin
+    if [ "$before_new" = absent ] && [ "$before_old" != absent ]; then installed_reader=$dir/$legacy; fi
+    check_expected "$installed_reader" "$expected_reader"
+    if [ "$expected_reader" = keep ]; then keep_reader=yes; fi
+    trusted /usr
+    for path in /usr/local /usr/local/bin; do
+        if [ ! -e "$path" ] && [ ! -L "$path" ]; then
+            install -d -o root -g wheel -m 0755 "$path"
+        fi
+        [ -d "$path" ] || fail "Unsafe path: $path"
+        trusted "$path"
+    done
+    if [ "$expected_cli" != absent ]; then
+        trusted "$cli"
+        [ -f "$cli" ] || fail "Incompatible CLI: $cli"
     fi
+    check_expected "$cli" "$expected_cli"
+    if [ "$expected_cli" != keep ]; then
+        install -o root -g wheel -m 0755 "$5" "$stage/cli"
+        actual=$(shasum -a 256 < "$stage/cli")
+        [ "${actual%% *}" = "$6" ] || fail "CLI changed during installation"
+        codesign --verify --strict -R='identifier "work.ontology.clatch.cli"' "$stage/cli" || fail "Invalid bundled CLI"
+        if [ "$expected_cli" = absent ]; then
+            ln "$stage/cli" "$cli"
+        else
+            upgrade_cli=yes
+        fi
+    fi
+    trusted "$cli"
+    [ -f "$cli" ] && [ -x "$cli" ] || fail "Incompatible CLI: $cli"
+    codesign --verify --strict -R='identifier "work.ontology.clatch.cli"' "$cli" || fail "Incompatible CLI: $cli"
+    version=$(sudo -n -u "#$uid" -- "$cli" version --json) || fail "Incompatible CLI: $cli"
+    schema=$(printf '%s' "$version" | plutil -extract cli_schema_version raw -expect integer -o - -) || fail "Incompatible CLI: $cli"
+    [ "$schema" = 1 ] || fail "Incompatible CLI: $cli"
 fi
-phase=publishing
-if [ "$before_new" = absent ]; then
-    # Never overwrite a file that appeared after inspection.
-    ln "$stage/helper" "$bin"
-    ln "$stage/reader.plist" "$job"
+if [ "$keep_reader" = yes ]; then
+    [ "$before_new" != absent ] || fail "Different reader installation: $label"
+    ensure_loaded "$label" "$before_new" || fail "Reader is unavailable: $label"
+    sudo -n -u "#$uid" -- "$bin" --check || fail "Existing reader did not return status"
 else
-    mv -f "$stage/helper" "$bin"
-    if [ "${before_new%%:*}" = unloaded ]; then clear_socket "$label" "$before_new"; fi
-fi
-phase=starting
-launchctl bootstrap system "$job"
-active=$(inspect "$label")
-[ "${active%%:*}" = loaded ] || fail "Reader did not load: $label"
-# Test through the real desktop protocol, never as root. The probe accepts
-# only the new socket and validates the server UID before sending status.
-sudo -n -u "#$uid" -- "$bin" --check || fail "New reader did not return status for UID $uid"
+    if [ "$before_new" != absent ]; then
+        cp -p "$bin" "$stage/previous"
+        if [ "${before_new%%:*}" = loaded ]; then
+            phase=stopping
+            launchctl bootout system "$job"
+            clear_socket "$label" "$before_new"
+        fi
+    fi
+    phase=publishing
+    if [ "$before_new" = absent ]; then
+        # Never overwrite a file that appeared after inspection.
+        ln "$stage/helper" "$bin"
+        ln "$stage/reader.plist" "$job"
+    else
+        mv -f "$stage/helper" "$bin"
+        if [ "${before_new%%:*}" = unloaded ]; then clear_socket "$label" "$before_new"; fi
+    fi
+    phase=starting
+    launchctl bootstrap system "$job"
+    active=$(inspect "$label")
+    [ "${active%%:*}" = loaded ] || fail "Reader did not load: $label"
+    # Test through the real desktop protocol, never as root. The probe accepts
+    # only the new socket and validates the server UID before sending status.
+    sudo -n -u "#$uid" -- "$bin" --check || fail "New reader did not return status for UID $uid"
 
-if [ "$before_old" != absent ]; then retire "$legacy" "$before_old"; fi
+    if [ "$before_old" != absent ]; then retire "$legacy" "$before_old"; fi
+fi
+
+# Upgrade last. The pinned CLI owns the guard lock, backup, atomic replacement
+# and post-upgrade verification. A refusal also rolls back the reader above.
+if [ "$upgrade_cli" = yes ]; then
+    check_expected "$cli" "$expected_cli"
+    backup=$(mktemp -d /private/var/tmp/clatch-upgrade.XXXXXXXX)
+    set -- upgrade --from "$stage/cli" --target "$cli" --backup-dir "$backup"
+    if [ -e /etc/clatch/config.json ] || [ -L /etc/clatch/config.json ]; then
+        set -- "$@" --config /etc/clatch/config.json
+    fi
+    "$stage/cli" "$@" || fail "CLI upgrade failed"
+fi
 committed=yes
 echo "Installed Clatch reader for UID $uid"
 ROOT
-/usr/bin/osascript - "$program" "$helper" "$digest" "$EUID" "$action" "$prompt" <<'APPLESCRIPT'
+# Keep Clatch as the calling app in the system authorization dialog.
+exec /usr/bin/osascript - "$program" "$helper" "$digest" "$EUID" "$action" "$cli" "$cli_digest" "$expected_cli" "$expected_reader" "$prompt" <<'APPLESCRIPT'
 on run argv
-    set cmd to "/bin/sh -c " & quoted form of item 1 of argv & " reader " & quoted form of item 2 of argv & " " & quoted form of item 3 of argv & " " & quoted form of item 4 of argv & " " & quoted form of item 5 of argv
+    set cmd to "/bin/sh -c " & quoted form of item 1 of argv & " reader"
+    repeat with i from 2 to 9
+        set cmd to cmd & " " & quoted form of item i of argv
+    end repeat
     with timeout of 240 seconds
-        return do shell script cmd with administrator privileges with prompt (item 6 of argv)
+        try
+            return do shell script cmd with administrator privileges with prompt (item 10 of argv)
+        on error msg number n
+            if item 5 of argv is "components" and (n is -128 or n is -60006) then return "clatch.cancelled"
+            error msg number n
+        end try
     end timeout
 end run
 APPLESCRIPT

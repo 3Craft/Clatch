@@ -23,6 +23,7 @@ type fixture struct {
 	lang     string
 	admin    bool
 	networks []string
+	status   *client.Status
 }
 
 func (f *fixture) Preferences() client.Preferences {
@@ -31,6 +32,9 @@ func (f *fixture) Preferences() client.Preferences {
 func (f *fixture) SetMinutes(int) error          { return nil }
 func (f *fixture) SetLanguage(lang string) error { f.lang = lang; return nil }
 func (f *fixture) Status(context.Context) (client.Status, error) {
+	if f.status != nil {
+		return *f.status, nil
+	}
 	return client.Status{State: "healthy", WatchService: "absent", Verify: &client.Verification{PFEnabled: true, TUNDevices: []string{"utun2"}, ExpectedNetworks: 128}}, nil
 }
 func (f *fixture) List(context.Context) (client.Whitelist, error) {
@@ -180,6 +184,17 @@ func setup(t *testing.T, view, lang string, n int) (*Model, *ui.Tester) {
 		m.page.Set(Setup)
 		state.Status = client.Status{State: "unconfigured"}
 		m.proxy.Set("192.0.2.42")
+	case "first-run", "missing-reader", "detached":
+		state.Health, state.CheckedAt = client.Health{}, time.Time{}
+		switch view {
+		case "first-run":
+			state.Status = client.Status{State: "unconfigured"}
+		case "missing-reader":
+			state.Status, state.Problem = client.Status{}, client.ErrReaderUnavailable
+			state.ComponentsMissing = true
+		case "detached":
+			state.Status = detachedStatus()
+		}
 	case "paused":
 		state.Status = client.Status{State: "paused", CanResume: true}
 		state.Health = client.Health{}
@@ -238,7 +253,7 @@ func click(t *testing.T, tt *ui.Tester, name string) {
 }
 
 func TestRenderPreviews(t *testing.T) {
-	for _, view := range []string{"windows", "windows-list", "menu", "whitelist", "blocks", "macos", "linux", "diagnostics", "settings", "setup", "paused", "score", "score-basic", "score-settings", "score-home", "score-warning", "score-danger"} {
+	for _, view := range []string{"windows", "windows-list", "menu", "whitelist", "blocks", "macos", "linux", "diagnostics", "settings", "setup", "paused", "score", "score-basic", "score-settings", "score-home", "score-warning", "score-danger", "first-run", "missing-reader", "detached"} {
 		for _, lang := range []string{"en", "zh"} {
 			t.Run(view+"-"+lang, func(t *testing.T) {
 				_, tt := setup(t, view, lang, 3)

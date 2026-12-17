@@ -53,6 +53,7 @@ func verifyConfig(cfgPath string, cfg policy.MacOSConfig, checkTable bool) (Veri
 	if attached, err := HasMainAnchor(cfg.Anchor); err != nil {
 		report.Issues = append(report.Issues, fmt.Sprintf("unable to inspect main PF ruleset: %v", err))
 	} else {
+		report.MainAnchorChecked = true
 		report.MainAnchorAttached = attached
 		if !attached {
 			report.Issues = append(report.Issues, fmt.Sprintf("anchor %q is not attached in main PF ruleset", cfg.Anchor))
@@ -94,10 +95,10 @@ func verifyConfig(cfgPath string, cfg policy.MacOSConfig, checkTable bool) (Veri
 		report.Issues = append(report.Issues, fmt.Sprintf("active proxy utun %v differs from PF anchor utun %v; run `sudo clatch reload`",
 			report.DetectedTUNDevices, report.AnchorTUNDevices))
 	}
-	if len(report.DetectedTUNDevices) == 0 {
-		report.Warnings = append(report.Warnings, "No active proxy utun detected; non-direct traffic is currently blocked (fail-closed).")
-	}
 	report.Passed = len(report.Issues) == 0
+	if len(report.DetectedTUNDevices) == 0 {
+		report.Warnings = append(report.Warnings, noTUNWarning(report.Passed))
+	}
 	return report, nil
 }
 

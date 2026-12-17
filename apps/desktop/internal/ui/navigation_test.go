@@ -156,14 +156,67 @@ func TestLookupPrefillNeverEditsPolicy(t *testing.T) {
 	}
 }
 
+func TestMacStartupGuidance(t *testing.T) {
+	m, tt := setup(t, "missing-reader", "zh", 3)
+	tt.Resize(760, 580)
+	tt.Frame()
+	if !tt.HasText("安装 CLI 和只读服务…") || tt.HasText("install-reader.sh") || tt.HasText("出口 IP 评分") || tt.HasText("打开启用向导") {
+		t.Fatal(tt.Texts())
+	}
+	m.Navigate(Setup)
+	tt.Frame()
+	if tt.HasText("预览变更") || !tt.HasText("安装 CLI 和只读服务…") {
+		t.Fatal(tt.Texts())
+	}
+	m.Navigate(Overview)
+	st := m.Control.State()
+	st.Status = client.Status{State: "inactive", Issues: []string{"pfctl: Table does not exist."}}
+	m.Update(st)
+	tt.Frame()
+	if !tt.HasText("已有配置") || tt.HasText("pfctl") {
+		t.Fatal(tt.Texts())
+	}
+	click(t, tt, "打开启用向导")
+	if tt.HasText("代理服务器 IPv4") || !tt.HasText("预览变更") || tt.HasText("pfctl") {
+		t.Fatal(tt.Texts())
+	}
+	st.Status = client.Status{State: "pending", Verify: &client.Verification{PFEnabled: true, TUNDevices: []string{}},
+		Warnings: []string{"No active proxy utun detected"}, ExpiresAt: "2099-01-02T03:04:05Z"}
+	m.Update(st)
+	tt.Frame()
+	if !tt.HasText("未检测到 TUN 代理") || !tt.HasText("预计结束时间") || tt.HasText("No active proxy") {
+		t.Fatal(tt.Texts())
+	}
+	m.Navigate(Diagnostics)
+	tt.Frame()
+	if !tt.HasText("No active proxy") || len(tt.Untracked()) != 0 {
+		t.Fatal(tt.Texts(), tt.Untracked())
+	}
+}
+
 func TestSetupPreviewAndSafeCancellation(t *testing.T) {
 	queue := make(chan func(), 1)
-	c := client.NewMac(testMac{&fixture{lang: "zh"}}, func(fn func()) { queue <- fn })
+	c := client.NewMac(testMac{&fixture{lang: "zh", status: &client.Status{State: "unconfigured"}}}, func(fn func()) { queue <- fn })
 	defer c.Close()
 	m := New(c)
-	m.page.Set(Setup)
 	c.Observe(m.Update)
 	tt := ui.NewTester(m.Panel, 760, 580)
+	c.Request(client.Refresh, "")
+	select {
+	case fn := <-queue:
+		fn()
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing initial status")
+	}
+	click(t, tt, "打开启用向导")
+	for _, ip := range []string{"", "127.0.0.1", "198.18.0.1", "192.0.2.2:8888", "::1", "192.0.2.2/24"} {
+		m.proxy.Set(ip)
+		click(t, tt, "预览变更")
+		if c.State().Locked() || c.State().Problem != nil {
+			t.Fatalf("preview requested for %q", ip)
+		}
+	}
+	m.proxy.Set("")
 	click(t, tt, "代理服务器 IPv4")
 	tt.Type("192.0.2.42")
 	click(t, tt, "预览变更")
@@ -180,5 +233,41 @@ func TestSetupPreviewAndSafeCancellation(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	if c.State().Locked() || m.proxy.Peek() != "192.0.2.42" {
 		t.Fatal("cancel changed input or applied trial")
+	}
+}
+
+func TestComponentUpdateDoesNotMaskGuardState(t *testing.T) {
+	m, tt := setup(t, "macos", "zh", 3)
+	tt.Resize(760, 580)
+	st := m.Control.State()
+	st.Components = client.Components{
+		Target: "v0.11.0",
+		CLI:    client.Component{Version: "v0.10.0", Update: true},
+		Reader: client.Component{Version: "legacy", Update: true},
+	}
+	m.Update(st)
+	tt.Frame()
+	if !tt.HasText("防护已生效") || !tt.HasText("升级组件…") || !tt.HasText("v0.10.0 → v0.11.0") || !tt.HasText("旧版 → v0.11.0") {
+		t.Fatal(tt.Texts())
+	}
+	st.Status = detachedStatus()
+	m.Update(st)
+	tt.Frame()
+	if !tt.HasText("恢复防护…") || !tt.HasText("恢复并核验防护") || st.Can(client.UpdateComponents) {
+		t.Fatal(tt.Texts())
+	}
+	st.Components.CLI = client.Component{Version: "v0.11.0"}
+	st.Components.Reader = st.Components.CLI
+	st.LastAction = client.UpdateComponents
+	st.Status = client.Status{State: "healthy", Verify: &client.Verification{PFEnabled: true, TUNDevices: []string{}}}
+	m.Update(st)
+	tt.Frame()
+	if tt.HasText("升级组件…") || !tt.HasText("组件已升级并通过核验") || !tt.HasText("未检测到 TUN 代理") {
+		t.Fatal(tt.Texts())
+	}
+	m.Navigate(Settings)
+	tt.Frame()
+	if !tt.HasText("本机组件") || !tt.HasText("v0.11.0") || len(tt.Untracked()) != 0 {
+		t.Fatal(tt.Texts(), tt.Untracked())
 	}
 }

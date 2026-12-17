@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strconv"
 
@@ -12,12 +13,18 @@ import (
 	"clatch-gateway/internal/macreader"
 )
 
+var version = "dev"
+
 func main() {
 	os.Exit(run())
 }
 
 func run() int {
 	if os.Geteuid() != 0 {
+		if len(os.Args) == 2 && os.Args[1] == "--version" {
+			fmt.Println(version)
+			return 0
+		}
 		if len(os.Args) == 2 && os.Args[1] == "--check" && maccli.CheckReader(context.Background()) == nil {
 			return 0
 		}

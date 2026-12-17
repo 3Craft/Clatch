@@ -14,6 +14,11 @@ import (
 var (
 	ErrAppliedUnverified = errors.New("whitelist applied but verification failed")
 	ErrReaderUnavailable = errors.New("Clatch read-only service unavailable")
+	ErrComponentBundle   = errors.New("invalid Clatch component bundle")
+	ErrComponentConflict = errors.New("conflicting Clatch installation")
+	ErrComponentInstall  = errors.New("Clatch component installation failed")
+	ErrComponentChanged  = errors.New("installed components changed since the last check")
+	ErrComponentUpgrade  = errors.New("Clatch component upgrade failed")
 	ErrReaderQuery       = errors.New("Clatch read-only query failed")
 	ErrVerifyPermission  = errors.New("administrator access required to verify protection")
 	ErrCancelled         = errors.New("authorization cancelled")
@@ -48,6 +53,7 @@ type Status struct {
 
 type Verification struct {
 	PFEnabled        bool
+	AnchorDetached   bool `json:",omitempty"`
 	TUNDevices       []string
 	ExpectedNetworks int
 }
@@ -100,6 +106,26 @@ type Mac interface {
 	Unix
 	SetWatchService(context.Context, bool) (Status, error)
 }
+
+// ComponentInstaller is independent of the protection trial. Only an explicit
+// desktop action may request authorization. The availability check is passive.
+type ComponentInstaller interface {
+	CheckComponents(context.Context) Components
+	InstallComponents(context.Context, Components) error
+}
+
+type Component struct {
+	Version, SHA256 string
+	Update          bool
+}
+
+type Components struct {
+	Target      string
+	CLI, Reader Component
+	Failed      bool
+}
+
+func (c Components) HasUpdate() bool { return !c.Failed && (c.CLI.Update || c.Reader.Update) }
 
 type Linux interface {
 	Unix

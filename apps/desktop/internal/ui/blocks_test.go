@@ -96,7 +96,7 @@ func TestBlockLogInterfaceConfirmation(t *testing.T) {
 		t.Fatal("Enter did not cancel")
 	}
 	v.state.Set(&client.BlockState{Problem: client.ErrLogReader})
-	if !tt.HasText("install-reader.sh") || tt.HasText("启用日志接口…") {
+	if !tt.HasText("升级只读服务") || tt.HasText("启用日志接口…") {
 		t.Fatal(tt.Texts())
 	}
 	v.state.Set(&client.BlockState{Problem: client.ErrLogDisabled})

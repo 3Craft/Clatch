@@ -28,8 +28,11 @@ func (m *Model) overview(l i18n.Locale) {
 			if (errors.Is(st.Problem, client.ErrVerifyPermission) || st.Windows() && !st.Admin && st.Problem == nil || st.Linux && st.Problem == nil) && st.Status.State == "" {
 				return "permission"
 			}
-			if errors.Is(st.Problem, client.ErrReaderUnavailable) && st.Status.State == "" {
-				return "reader"
+			if st.NeedsComponents() && (st.Status.State == "" || st.Status.State == "unconfigured" || st.Status.State == "inactive") {
+				return "components"
+			}
+			if st.DetachedGuard() {
+				return "detached"
 			}
 			return st.Status.State
 		}, func(mode string) { m.hero(l, mode) })
@@ -40,12 +43,33 @@ func (m *Model) overview(l i18n.Locale) {
 			return s.Of(s.Padding(22, 36, 20), s.Gap(18))
 		})).Children(func() {
 			m.feedback(l, false)
-			m.probes(l)
-			if !m.state.Peek().Linux {
-				m.scoreCard(l, false)
+			if m.state.Peek().Mac {
+				m.componentVersions(l, false)
 			}
-			ui.Show(func() bool { r := m.state.Get().Recovery; return r != nil && r.Alert }, func() { m.recoveryLink(l) })
-			m.protectionSummary(l)
+			ui.DynamicOn(func() string {
+				st := m.state.Get()
+				if st.Mac && !st.Status.CanResume && !st.Status.ExternalTrial {
+					if st.NeedsComponents() {
+						return "components"
+					}
+					switch st.Status.State {
+					case "unconfigured", "inactive":
+						return st.Status.State
+					}
+				}
+				return ""
+			}, func(step string) {
+				if step != "" {
+					m.macFirstRun(l, step)
+					return
+				}
+				m.probes(l)
+				if !m.state.Peek().Linux {
+					m.scoreCard(l, false)
+				}
+				ui.Show(func() bool { r := m.state.Get().Recovery; return r != nil && r.Alert }, func() { m.recoveryLink(l) })
+				m.protectionSummary(l)
+			})
 		})
 	})
 }
@@ -70,9 +94,20 @@ func (m *Model) hero(l i18n.Locale, mode string) {
 		subtitle = t("Apps may connect directly to destinations outside the list.", "应用可能直接连接名单外的地址。")
 	case "draft":
 		subtitle = t("Your draft has not changed the installed rules.", "草稿尚未应用，当前系统规则保持不变。")
-	case "reader":
-		subtitle = t("The Clatch read-only service is unavailable. Check the setup guide.", "无法连接 Clatch 只读服务，请按安装指南检查服务。")
+	case "components":
+		subtitle = t("Install the bundled tools to check protection on this Mac. macOS will ask for administrator permission once.", "安装随 App 提供的组件后，Clatch 会自动核验防护状态。只需一次 macOS 管理员授权。")
+	case "detached":
+		graphic = warningShield
+		end = s.LightDark(s.Hex("#ffedcf"), s.Hex("#493727"))
+		subtitle = t("macOS isn’t using your saved Clatch rules. Apps may connect directly.", "macOS 未加载已保存的 Clatch 规则，应用可能绕过代理直连。")
 	case "unconfigured", "inactive":
+		if st.Mac {
+			subtitle = t("Connect your TUN proxy and have its server IPv4 address ready.", "请先连接 TUN 代理，准备好代理服务器的远端 IPv4 地址。")
+			if mode == "inactive" {
+				subtitle = t("Saved settings found. Preview them before starting a trial.", "检测到已有配置。可直接预览并试用，无需重新填写代理地址。")
+			}
+			break
+		}
 		if st.Linux {
 			subtitle = t("Review the gateway profile before enabling protection.", "先预览网关配置，确认设备和代理服务。")
 			break
@@ -100,10 +135,16 @@ func (m *Model) hero(l i18n.Locale, mode string) {
 	ui.Row().Style(s.Height(heroHeight), s.Padding(0, 0, 0, 36), ui.GradientFill(ui.LinearGradient{From: s.Palette.Background, To: end, Angle: 99})).Children(func() {
 		ui.Column().Style(s.Grow(1), s.Gap(10), s.MinWidth(370)).Children(func() {
 			ui.Text(func() string {
+				if st.Mac && mode == "unconfigured" {
+					return t("Set up this Mac", "为这台 Mac 设置防护")
+				}
 				if mode == "draft" {
 					return t("Changes pending", "更改尚未应用")
 				}
-				if mode == "permission" || mode == "reader" {
+				if mode == "components" {
+					return t("Set up Clatch", "安装 Clatch 组件")
+				}
+				if mode == "permission" {
 					return t("Protection unverified", "无法确认防护状态")
 				}
 				return l.Status(*m.state.Get())
@@ -135,9 +176,14 @@ func (m *Model) hero(l i18n.Locale, mode string) {
 					return
 				case "draft":
 					m.applyButton(l)
-				case "reader":
-					ui.PrimaryButton(t("Setup guide", "安装指南")).OnClick(m.Guide)
-					ui.Button(t("Retry", "重试")).OnClick(m.verify).Disabled(m.locked)
+				case "components":
+					m.installComponentsButton(l)
+					ui.Button(t("Recheck", "重新核验")).OnClick(m.verify).Disabled(m.locked)
+					ui.Button(t("Setup guide", "安装指南")).Style(plain).OnClick(m.Guide)
+					return
+				case "detached":
+					m.repairButton(l)
+					ui.Button(t("Recheck", "重新核验")).OnClick(m.verify).Disabled(m.locked)
 				case "inactive", "unconfigured", "pending":
 					ui.PrimaryButton(t("Open setup", "打开启用向导")).OnClick(func() { m.Navigate(Setup) })
 					ui.Button(t("Retry", "重试")).OnClick(m.verify).Disabled(m.locked)

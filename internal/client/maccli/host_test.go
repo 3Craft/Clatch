@@ -118,6 +118,39 @@ func TestReadsNeverAuthorize(t *testing.T) {
 	}
 }
 
+func TestDetachedAnchorRequiresPositiveEvidence(t *testing.T) {
+	const detached = `{"state":"degraded","mode":"macos","summary":"","issues":["pfctl: Table does not exist."],
+		"details":{"pf_token_set":true,"verify":{"pf_enabled":true,"main_anchor_checked":true,"main_anchor_attached":false,
+		"anchor_rule_count":0,"expected_networks":2,"detected_tun_devices":["utun1024"]}}}`
+	for _, tc := range []struct {
+		name, replace, with, state string
+		repair                     bool
+	}{
+		{"installed", "", "", "degraded", true},
+		{"fresh policy with system PF on", `"pf_token_set":true`, `"pf_token_set":false`, "inactive", false},
+		{"unknown installation", `"pf_token_set":true,`, "", "degraded", false},
+		{"inspection failed or older CLI", `"main_anchor_checked":true,`, "", "degraded", false},
+		{"missing attachment field", `"main_anchor_attached":false,`, "", "degraded", false},
+		{"attached", `"main_anchor_attached":false`, `"main_anchor_attached":true`, "degraded", false},
+		{"disabled", `"pf_enabled":true`, `"pf_enabled":false`, "degraded", false},
+		{"lease", `"details":{`, `"details":{"pause":{},`, "degraded", false},
+		{"trial", `"details":{`, `"details":{"pending":{"rollback_at":"2099-01-01T00:00:00Z"},`, "pending", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := strings.Replace(detached, tc.replace, tc.with, 1)
+			reply, err := statusReply([]byte(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			st := client.State{Mac: true, Installer: true, Status: *reply.Status}
+			if st.Status.State != tc.state || st.DetachedGuard() != tc.repair || st.Can(client.PlanInstall) != (tc.state == "inactive") ||
+				len(st.Status.Issues) != 1 || strings.Contains(string(encode(t, reply)), "pf_token_set") {
+				t.Fatalf("unexpected projection: %+v", st.Status)
+			}
+		})
+	}
+}
+
 func TestStatusAndLeaseContract(t *testing.T) {
 	ctx := t.Context()
 	const read = `exec "$cli" status --json`

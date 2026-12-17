@@ -30,7 +30,7 @@ func TestDesktopPackagingIdentities(t *testing.T) {
 		},
 		"macos/package.sh": {
 			`sign "$binary" ` + identity.CLI,
-			`sign "$helper" ` + identity.Reader,
+			`sign "$binary" ` + identity.Reader,
 		},
 		"macos/install-reader.sh": {
 			"label=" + identity.Reader,

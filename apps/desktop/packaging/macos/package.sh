@@ -2,8 +2,8 @@
 # Sign a staged CLI or app and optionally submit it for notarization.
 set -euo pipefail
 
-if [[ $# != 4 || ( $1 != cli && $1 != app && $1 != zip ) || $(uname -s) != Darwin ]]; then
-    echo "Usage (macOS): package.sh cli|app|zip BINARY OUTPUT_DIRECTORY VERSION" >&2
+if [[ $# != 4 || ( $1 != cli && $1 != reader && $1 != app && $1 != zip ) || $(uname -s) != Darwin ]]; then
+    echo "Usage (macOS): package.sh cli|reader|app|zip BINARY OUTPUT_DIRECTORY VERSION" >&2
     exit 2
 fi
 
@@ -60,7 +60,14 @@ if [[ $mode == cli ]]; then
     exit 0
 fi
 
+if [[ $mode == reader ]]; then
+    sign "$binary" work.ontology.clatch.reader
+    exit 0
+fi
+
+cli="$out/clatch-darwin-${binary##*-}"
 reader="$out/clatch-reader-darwin-${binary##*-}"
+xcrun lipo "$cli" -verify_arch "$arch"
 xcrun lipo "$reader" -verify_arch "$arch"
 
 # CFBundleShortVersionString accepts a dotted numeric version even for CI or prerelease builds.
@@ -70,6 +77,7 @@ app="$work/Clatch.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Helpers"
 helper="$app/Contents/Helpers/clatch-reader"
 cp "$reader" "$helper"
+cp "$cli" "$app/Contents/Helpers/clatch"
 cp "$base/install-reader.sh" "$app/Contents/Resources/"
 cp "$binary" "$app/Contents/MacOS/Clatch"
 cp "$base/Info.plist" "$app/Contents/Info.plist"
@@ -91,8 +99,10 @@ done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/Clatch.icns"
 
 menu_id=$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist")
-sign "$helper" work.ontology.clatch.reader
+codesign --verify --strict -R='identifier "work.ontology.clatch.reader"' "$helper"
+codesign --verify --strict -R='identifier "work.ontology.clatch.cli"' "$app/Contents/Helpers/clatch"
 sign "$app" "$menu_id"
+codesign --verify --strict --deep "$app"
 
 if [[ -n $profile ]]; then
     notarize --keepParent "$app"

@@ -183,6 +183,14 @@ func (m *Model) feedback(l i18n.Locale, list bool) {
 		if list && state.Busy == client.Idle && state.Problem == nil && state.Changed == "" && state.Covered == "" && state.GeoIPResult == nil {
 			return ""
 		}
+		// Keep the complete PF report in Diagnostics. A missing anchor can
+		// also produce table and TUN failures from the same inspection.
+		if state.Mac && showPFReport(state.Status) {
+			state.Status.Issues, state.Status.Warnings = nil, nil
+			if protectedWithoutTUN(state.Status) {
+				state.Status.Warnings = []string{l.Text("No TUN proxy detected. Only permitted direct traffic can get through. Connect your proxy and verify the rules again.", "未检测到 TUN 代理，目前仅允许策略放行的直连流量。请连接代理后重新核验规则。")}
+			}
+		}
 		return l.Feedback(state)
 	})
 	ui.Show(func() bool { return text.Get() != "" }, func() {
@@ -190,7 +198,7 @@ func (m *Model) feedback(l i18n.Locale, list bool) {
 
 		scroll.Children(func() {
 			ui.Text(text.Get).Selectable().Style(s.FontSize(13), s.TextColor(func() s.Color {
-				if m.state.Get().Problem != nil {
+				if err := m.state.Get().Problem; err != nil && !errors.Is(err, client.ErrCancelled) {
 					return s.Palette.Danger
 				}
 				return s.Palette.Text

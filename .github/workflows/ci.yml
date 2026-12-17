@@ -153,7 +153,11 @@ jobs:
           codesign --verify --strict dist/Clatch.app
           for arch in arm64 amd64; do
             ditto -x -k "dist/clatch-desktop-darwin-$arch-adhoc.zip" "$RUNNER_TEMP/$arch"
-            codesign --verify --strict "$RUNNER_TEMP/$arch/Clatch.app"
+            codesign --verify --strict --deep "$RUNNER_TEMP/$arch/Clatch.app"
+            contents="$RUNNER_TEMP/$arch/Clatch.app/Contents"
+            cmp "dist/clatch-darwin-$arch" "$contents/Helpers/clatch"
+            pins=$(shasum -a 256 "$contents/Resources/install-reader.sh" "$contents/Helpers/clatch-reader" "$contents/Helpers/clatch" | cut -d ' ' -f 1 | paste -sd, -)
+            grep -aFq "$pins" "$contents/MacOS/Clatch"
           done
       - uses: actions/upload-artifact@v7
         with:

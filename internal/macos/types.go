@@ -82,6 +82,7 @@ type VerifyReport struct {
 	Config             string   `json:"config"`
 	Anchor             string   `json:"anchor"`
 	PFEnabled          bool     `json:"pf_enabled"`
+	MainAnchorChecked  bool     `json:"main_anchor_checked,omitempty"`
 	MainAnchorAttached bool     `json:"main_anchor_attached"`
 	AnchorRuleCount    int      `json:"anchor_rule_count"`
 	ExpectedNetworks   int      `json:"expected_networks"`
