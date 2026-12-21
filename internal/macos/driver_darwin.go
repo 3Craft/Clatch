@@ -70,6 +70,9 @@ func verifyConfig(cfgPath string, cfg policy.MacOSConfig, checkTable bool) (Veri
 		if hasUnboundTUNStateRule(rules) {
 			report.Issues = append(report.Issues, "live PF has a TUN pass rule without interface-bound state; run `sudo clatch reload`")
 		}
+		if hasUnscopedDHCPRule(rules) {
+			report.Issues = append(report.Issues, "live PF has an unscoped DHCP rule permitting public UDP :68 -> :67 egress; run `sudo clatch reload`")
+		}
 		report.AnchorTUNDevices = extractAnchorTUNs(rules)
 	}
 

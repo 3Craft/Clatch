@@ -405,7 +405,7 @@ func removeDetachedAnchor(anchor string) error {
 		return err
 	}
 	for _, table := range strings.Fields(out) {
-		if table == firewall.PFDirectTable || table == firewall.PFLANTable {
+		if table == firewall.PFDirectTable || table == firewall.PFLANTable || table == firewall.PFDHCPTable {
 			if _, err := pfctl("", "-a", anchor, "-t", table, "-T", "kill"); err != nil {
 				return err
 			}

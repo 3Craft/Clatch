@@ -8,7 +8,10 @@ import (
 	"strings"
 )
 
-const tunRuleLabel = `label "allow_tun"`
+const (
+	tunRuleLabel  = `label "allow_tun"`
+	dhcpRuleLabel = `label "allow_dhcp"`
+)
 
 // LabelCounter aggregates PF rule label evaluations, packets, and bytes.
 type LabelCounter struct {
@@ -171,6 +174,20 @@ func extractAnchorTUNs(rules []string) []string {
 func hasUnboundTUNStateRule(rules []string) bool {
 	return slices.ContainsFunc(rules, func(rule string) bool {
 		return strings.Contains(rule, tunRuleLabel) && !strings.Contains(rule, "keep state (if-bound)")
+	})
+}
+
+func hasUnscopedDHCPRule(rules []string) bool {
+	return slices.ContainsFunc(rules, func(rule string) bool {
+		if !strings.Contains(rule, dhcpRuleLabel) {
+			return false
+		}
+		return strings.Contains(rule, "to any port = 67") ||
+			strings.Contains(rule, "to any port = bootps") ||
+			strings.Contains(rule, "to any port 67") ||
+			strings.Contains(rule, "from any port = 67") ||
+			strings.Contains(rule, "from any port = bootps") ||
+			strings.Contains(rule, "from any port 67")
 	})
 }
 
