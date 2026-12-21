@@ -38,8 +38,11 @@ func TestRenderMacOSPFAndTable(t *testing.T) {
 	for _, want := range []string{
 		`table <clatch_direct4> persist { 198.51.100.10/32, 203.0.113.0/24 }`,
 		`table <clatch_lan4> const { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 }`,
+		`table <clatch_dhcp4> const { 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 255.255.255.255/32 }`,
 		`pass quick on lo0 all label "allow_loopback"`,
 		`pass quick on utun1024 all keep state (if-bound) label "allow_tun"`,
+		`pass out quick inet proto udp from any port 68 to <clatch_dhcp4> port 67 keep state label "allow_dhcp"`,
+		`pass in quick inet proto udp from <clatch_dhcp4> port 67 to any port 68 keep state label "allow_dhcp"`,
 		`block drop out log quick inet proto { tcp udp } to <clatch_lan4> port { 53 853 } label "deny_lan_dns"`,
 		`pass out quick inet to <clatch_direct4> keep state label "allow_direct"`,
 		`block drop out log quick inet6 all label "deny_ipv6"`,
@@ -49,11 +52,29 @@ func TestRenderMacOSPFAndTable(t *testing.T) {
 			t.Errorf("inline PF rules missing %q:\n%s", want, inlineRules)
 		}
 	}
+	for _, forbidden := range []string{
+		`to any port 67`,
+		`from any port 67`,
+	} {
+		if strings.Contains(inlineRules, forbidden) {
+			t.Errorf("inline PF rules must not contain unscoped DHCP rule %q:\n%s", forbidden, inlineRules)
+		}
+	}
 	if strings.Contains(inlineRules, "awdl0") {
 		t.Errorf("expected awdl0 to be excluded when allow_awdl=false:\n%s", inlineRules)
 	}
 	if strings.Contains(inlineRules, `label "allow_dns_upstream"`) {
 		t.Errorf("unexpected DNS upstream rule with no upstreams:\n%s", inlineRules)
+	}
+
+	cfgNoDHCP := cfg
+	cfgNoDHCP.AllowDHCP = policy.BoolPtr(false)
+	noDHCPRules, err := RenderMacOSPF(cfgNoDHCP, []string{"utun1024"}, "")
+	if err != nil {
+		t.Fatalf("RenderMacOSPF allow_dhcp=false: %v", err)
+	}
+	if strings.Contains(noDHCPRules, PFDHCPTable) || strings.Contains(noDHCPRules, `label "allow_dhcp"`) {
+		t.Errorf("expected no DHCP table or rules when allow_dhcp=false:\n%s", noDHCPRules)
 	}
 
 	cfg.DNSUpstreams = []policy.MacOSDNSUpstream{

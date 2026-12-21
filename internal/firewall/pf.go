@@ -12,7 +12,41 @@ import (
 const (
 	PFDirectTable = "clatch_direct4"
 	PFLANTable    = "clatch_lan4"
+	PFDHCPTable   = "clatch_dhcp4"
 )
+
+var defaultDHCPServerPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("10.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("255.255.255.255/32"),
+}
+
+func dhcpServerPrefixes(cfg policy.MacOSConfig) []netip.Prefix {
+	out := slices.Clone(defaultDHCPServerPrefixes)
+	if cfg.AllowLANEnabled() {
+		for _, p := range cfg.LANPrefixes() {
+			if !p.IsValid() || !p.Addr().Is4() {
+				continue
+			}
+			p = p.Masked()
+			if !slices.ContainsFunc(out, func(existing netip.Prefix) bool {
+				return existing == p || (existing.Bits() <= p.Bits() && existing.Contains(p.Addr()))
+			}) {
+				out = append(out, p)
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b netip.Prefix) int {
+		if c := a.Addr().Compare(b.Addr()); c != 0 {
+			return c
+		}
+		return a.Bits() - b.Bits()
+	})
+	return slices.Compact(out)
+}
 
 // RenderPFTable renders canonical IPv4 CIDR prefixes as a newline-delimited PF table file.
 func RenderPFTable(prefixes []netip.Prefix) string {
@@ -106,6 +140,9 @@ func RenderMacOSPF(cfg policy.MacOSConfig, tunDevices []string, tableFile string
 			fmt.Fprintf(&out, "table <%s> const { %s }\n", PFLANTable, policy.Elements(lan, 32))
 		}
 	}
+	if cfg.AllowDHCPEnabled() {
+		fmt.Fprintf(&out, "table <%s> const { %s }\n", PFDHCPTable, policy.Elements(dhcpServerPrefixes(cfg), 32))
+	}
 	out.WriteByte('\n')
 
 	// 1. Loopback must remain unrestricted for local proxy listeners, local DNS, and IPC.
@@ -116,10 +153,11 @@ func RenderMacOSPF(cfg policy.MacOSConfig, tunDevices []string, tableFile string
 		fmt.Fprintf(&out, "pass quick on %s all keep state (if-bound) label \"allow_tun\"\n", dev)
 	}
 
-	// 3. Optional DHCPv4 client traffic so Wi-Fi/Ethernet leases continue working.
+	// 3. Optional DHCPv4 client traffic scoped to broadcast and non-public server prefixes
+	// so Wi-Fi/Ethernet leases continue working without opening public UDP :68 -> :67 egress.
 	if cfg.AllowDHCPEnabled() {
-		out.WriteString("pass out quick inet proto udp from any port 68 to any port 67 keep state label \"allow_dhcp\"\n")
-		out.WriteString("pass in quick inet proto udp from any port 67 to any port 68 keep state label \"allow_dhcp\"\n")
+		fmt.Fprintf(&out, "pass out quick inet proto udp from any port 68 to <%s> port 67 keep state label \"allow_dhcp\"\n", PFDHCPTable)
+		fmt.Fprintf(&out, "pass in quick inet proto udp from <%s> port 67 to any port 68 keep state label \"allow_dhcp\"\n", PFDHCPTable)
 	}
 
 	// 4. Optional Apple Wireless Direct Link (AirDrop / Handoff).

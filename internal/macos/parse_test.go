@@ -99,4 +99,21 @@ func TestPFOutputParsersAndStatusClassifier(t *testing.T) {
 	if got := classifyStatus(VerifyReport{PFEnabled: true, Passed: true}, false); got != "healthy" {
 		t.Fatalf("classifyStatus healthy = %q", got)
 	}
+
+	if !hasUnscopedDHCPRule([]string{
+		`pass out quick inet proto udp from any port = 68 to any port = 67 keep state label "allow_dhcp"`,
+	}) {
+		t.Fatal("expected legacy unscoped DHCP rule (port 67) to be detected")
+	}
+	if !hasUnscopedDHCPRule([]string{
+		`pass out quick inet proto udp from any port = bootpc to any port = bootps keep state label "allow_dhcp"`,
+	}) {
+		t.Fatal("expected legacy unscoped DHCP rule (bootps) to be detected")
+	}
+	if hasUnscopedDHCPRule([]string{
+		`pass out quick inet proto udp from any port = 68 to <clatch_dhcp4> port = 67 keep state label "allow_dhcp"`,
+		`pass in quick inet proto udp from <clatch_dhcp4> port = 67 to any port = 68 keep state label "allow_dhcp"`,
+	}) {
+		t.Fatal("scoped <clatch_dhcp4> rules must not be flagged as unscoped")
+	}
 }
