@@ -110,8 +110,14 @@ func Run(c *client.Controller) error {
 		a.main = mygo.NewWindow(opts)
 		a.icon(a.main)
 		a.interceptClose(a.main, a.hide)
-		a.main.OnHide(a.cancelListFocus)
+		a.main.OnHide(func() {
+			a.cancelListFocus()
+			a.syncDock()
+		})
 		a.main.OnMinimize(a.cancelListFocus)
+		if opts.Hidden {
+			a.syncDock()
+		}
 		app.OnWillQuit(func(*mygo.QuitEvent) {
 			a.closeTray()
 			a.stopExpiryCheck()
@@ -167,7 +173,7 @@ func (a *application) interceptClose(win *mygo.Window, hide func()) {
 	})
 }
 
-func (a *application) show() {
+func (a *application) presentMain() {
 	if a.main == nil || a.quitting {
 		return
 	}
@@ -176,6 +182,14 @@ func (a *application) show() {
 	}
 	a.main.Show()
 	a.main.Focus()
+}
+
+func (a *application) show() {
+	if a.main == nil || a.quitting {
+		return
+	}
+	a.syncDockForShow()
+	a.presentMain()
 }
 
 func (a *application) hide() {
@@ -205,8 +219,12 @@ func (a *application) openLog() {
 		})
 		a.icon(a.logWindow)
 		a.interceptClose(a.logWindow, a.logWindow.Hide)
-		a.logWindow.OnHide(v.Close)
+		a.logWindow.OnHide(func() {
+			v.Close()
+			a.syncDock()
+		})
 	}
+	a.syncDockForShow()
 	if a.logWindow.IsMinimized() {
 		a.logWindow.Restore()
 	}
