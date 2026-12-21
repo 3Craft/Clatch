@@ -297,7 +297,7 @@ Enter one IPv4 address in **Diagnostics**. Mac and Linux compare the live rule w
 
 Open the gear for language, appearance, login, notifications and pause duration (15 minutes by default). Login starts the client. The Mac watch service is managed separately.
 
-Both icons are visible by default. In **Settings**, you can hide the Dock icon and turn off the menu bar icon independently. Changes take effect immediately and persist across launches. On Windows, these options control the taskbar and system tray icons. On Ubuntu, hiding the Dock icon works only on X11 and has no effect on Wayland. The top bar icon requires AppIndicator or another compatible tray host.
+Both icons are visible by default. In **Settings**, you can hide the Dock icon and turn off the menu bar icon independently. Changes take effect immediately and persist across launches. On macOS, closing all windows while the menu bar icon is enabled also hides the Dock icon until you reopen a window. On Windows, these options control the taskbar and system tray icons. On Ubuntu, hiding the Dock icon works only on X11 and has no effect on Wayland. The top bar icon requires AppIndicator or another compatible tray host.
 
 Use the tray or menu bar to check connectivity, pause or resume, and open the list or settings. With the tray icon off or unavailable, Clatch shows its window at login and quits when you close the main window. On Linux, use the tray menu at least once before closing to keep the client running. If both icons are hidden, launch Clatch again to restore a minimized window.
 

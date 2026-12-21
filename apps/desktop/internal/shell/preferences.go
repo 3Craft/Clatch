@@ -82,12 +82,36 @@ func (a *application) bindPreferences() {
 	}
 }
 
+func shouldHideDock(hidePref, hasVisibleWindow, canHide bool) bool {
+	return hidePref || (!hasVisibleWindow && canHide)
+}
+
 func setDockPolicy(hidden bool) {
+	want := mygo.ActivationPolicyRegular
 	if hidden {
-		mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
-	} else {
-		mygo.App.SetActivationPolicy(mygo.ActivationPolicyRegular)
+		want = mygo.ActivationPolicyAccessory
 	}
+	if mygo.App.ActivationPolicy() != want {
+		mygo.App.SetActivationPolicy(want)
+	}
+}
+
+func (a *application) hasVisibleWindow() bool {
+	return (a.main != nil && a.main.IsVisible()) || (a.logWindow != nil && a.logWindow.IsVisible())
+}
+
+func (a *application) syncDock() {
+	if a.quitting || a.model == nil || !a.model.Control.State().Mac {
+		return
+	}
+	setDockPolicy(shouldHideDock(a.model.Options.Peek().HideDockIcon, a.hasVisibleWindow(), a.canHide()))
+}
+
+func (a *application) syncDockForShow() {
+	if a.quitting || a.model == nil || !a.model.Control.State().Mac {
+		return
+	}
+	setDockPolicy(a.model.Options.Peek().HideDockIcon)
 }
 
 func (a *application) saveAppearance(path string, prev, next desktop.Options) error {
@@ -114,7 +138,7 @@ func (a *application) saveAppearance(path string, prev, next desktop.Options) er
 	if prev.HideDockIcon != next.HideDockIcon {
 		if a.model.Control.State().Mac {
 			setDockPolicy(next.HideDockIcon)
-			a.show()
+			a.presentMain()
 		} else {
 			a.main.SetSkipTaskbar(next.HideDockIcon)
 			if a.logWindow != nil && a.logWindow.IsVisible() {

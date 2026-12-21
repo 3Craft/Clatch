@@ -21,6 +21,26 @@ func TestDockActivationPolicy(t *testing.T) {
 	}
 }
 
+func TestShouldHideDock(t *testing.T) {
+	cases := []struct {
+		name                          string
+		hidePref, hasVisible, canHide bool
+		wantHide                      bool
+	}{
+		{"visible window keeps dock icon", false, true, true, false},
+		{"closing all windows hides dock icon when menu bar is shown", false, false, true, true},
+		{"no tray keeps dock icon even without visible window", false, false, false, false},
+		{"hide preference hides dock icon with visible window", true, true, true, true},
+		{"hide preference hides dock icon without tray", true, true, false, true},
+		{"hide preference hides dock icon when hidden without tray", true, false, false, true},
+	}
+	for _, tc := range cases {
+		if got := shouldHideDock(tc.hidePref, tc.hasVisible, tc.canHide); got != tc.wantHide {
+			t.Fatalf("%s: shouldHideDock(%t, %t, %t) = %t, want %t", tc.name, tc.hidePref, tc.hasVisible, tc.canHide, got, tc.wantHide)
+		}
+	}
+}
+
 func TestExpiryCheckOnlyForOutstandingTimedPause(t *testing.T) {
 	end := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
 	s := client.State{Mac: true, Status: client.Status{State: "paused", CanResume: true}}
