@@ -74,10 +74,10 @@ Clatch 配合你现有的代理使用。在 Linux 和 OpenWrt 上，即使 Clatc
 ### 感谢贡献者
 
 <!-- contributors:start -->
-截至 **2026 年 12 月 21 日**，Clatch 已合并 **3 位贡献者**提交的 **[28 个 PR](https://github.com/3Craft/Clatch/pulls?q=is%3Apr+is%3Amerged)**。鼠标悬停在头像上可查看合并数量，点击头像可访问作者的 GitHub 主页。
+截至 **2026 年 12 月 21 日**，Clatch 已合并 **3 位贡献者**提交的 **[29 个 PR](https://github.com/3Craft/Clatch/pulls?q=is%3Apr+is%3Amerged)**。鼠标悬停在头像上可查看合并数量，点击头像可访问作者的 GitHub 主页。
 
 <p>
-  <a href="https://github.com/justdn"><img src="https://avatars.githubusercontent.com/u/8037149?v=4" width="56" height="56" alt="justdn，13 个已合并 PR" title="justdn · 13 个已合并 PR"></a>
+  <a href="https://github.com/justdn"><img src="https://avatars.githubusercontent.com/u/8037149?v=4" width="56" height="56" alt="justdn，14 个已合并 PR" title="justdn · 14 个已合并 PR"></a>
   <a href="https://github.com/ArnonEnbar"><img src="https://avatars.githubusercontent.com/u/283584785?v=4" width="56" height="56" alt="ArnonEnbar，10 个已合并 PR" title="ArnonEnbar · 10 个已合并 PR"></a>
   <a href="https://github.com/ignize9527"><img src="https://avatars.githubusercontent.com/u/37411538?v=4" width="56" height="56" alt="ignize9527，5 个已合并 PR" title="ignize9527 · 5 个已合并 PR"></a>
 </p>
