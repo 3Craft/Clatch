@@ -57,6 +57,7 @@ proto_clatch_static_setup() {
 }
 
 proto_clatch_static_teardown() {
+	/usr/sbin/clatch guard gc --config /etc/clatch/config.json --apply >/dev/null || :
 	return 0
 }
 
@@ -85,7 +86,10 @@ proto_clatch_dhcp_renew() {
 }
 
 proto_clatch_dhcp_teardown() {
-	proto_dhcp_teardown "$@"
+	local rc=0
+	proto_dhcp_teardown "$@" || rc=$?
+	/usr/sbin/clatch guard gc --config /etc/clatch/config.json --apply >/dev/null || :
+	return "$rc"
 }
 
 add_protocol clatch_dhcp

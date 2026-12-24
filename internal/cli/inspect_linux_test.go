@@ -113,3 +113,16 @@ func TestHealthReadsSavedExitAndLocalDNS(t *testing.T) {
 		t.Fatalf("exit %d, report %s, stderr %s (decode: %v)", code, &stdout, &stderr, err)
 	}
 }
+
+func TestGuardGCFlags(t *testing.T) {
+	for _, args := range [][]string{{"--dry-run", "--apply"}, {"a", "--config", "b"}, {"--force"}, {"a", "b"}} {
+		var out, stderr bytes.Buffer
+		if code := execute(append([]string{"guard", "gc", "--json"}, args...), &out, &stderr); code != 2 || !json.Valid(out.Bytes()) {
+			t.Fatalf("%v: %d %s %s", args, code, out.String(), stderr.String())
+		}
+	}
+	spec := commandIndex["guard gc"]
+	if !spec.LinuxOnly || !spec.Mutating || !spec.RequiresRoot || !strings.Contains(commandHelp("guard gc"), "--dry-run") {
+		t.Fatal(spec)
+	}
+}

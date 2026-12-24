@@ -273,6 +273,10 @@ func (RoutedDriver) Status(_ context.Context, cfg policy.LoadedConfig) (engine.S
 	if err != nil {
 		return engine.StatusReport{}, err
 	}
+	var warnings []string
+	if w := status.WANPins.Warning(); w != "" {
+		warnings = append(warnings, w)
+	}
 	return engine.StatusReport{
 		State:     status.State,
 		Healthy:   status.State == "healthy",
@@ -281,7 +285,9 @@ func (RoutedDriver) Status(_ context.Context, cfg policy.LoadedConfig) (engine.S
 		Config:    cfg.Path,
 		Summary:   fmt.Sprintf("Routed WAN gateway (%d uplinks, %d direct CIDRs)", len(status.Uplinks), status.DirectNetworks),
 		Issues:    status.Issues,
+		Warnings:  warnings,
 		Details: map[string]any{
+			"wan_pins":                 status.WANPins,
 			"policy":                   status.Policy,
 			"direct_networks":          status.DirectNetworks,
 			"lan_devices":              status.LANDevices,

@@ -223,6 +223,11 @@ clatch policy commit /etc/clatch/config.json /root/policy-tx
    clatch stats
    clatch health
    ```
+
+   USB 重新接入时，设备名可能不变，接口索引却会变化。Clatch 在上联防护验证成功后（包括 DHCP 续租）及 netifd 拆除上联时，持有路由模式的操作锁检查配置内的 WAN 对象。仅回收已脱离接口、程序与关联 map 均通过校验的 TCX 出口对象。共享、身份不明和当前上联的对象会保留。回收失败不会放宽防护或阻断 DHCP。升级后运行 `clatch install apply` 更新协议脚本，启用拆除上联时的清理。
+
+   使用 `clatch status --json` 查看 `details.wan_pins`，或运行 `clatch doctor`。用 `clatch guard gc --dry-run --json` 查看每套对象的处理结果（默认只预览），用 `clatch guard gc --apply` 重新扫描并回收。中断后，下次清理会重新核实 `clatch-gc-*` 中的对象。遇到跳过项，请先核对路径和原因。
+
 5. 如需接管局域网的 TCP 和 UDP 流量，请安装 `kmod-nft-tproxy`，并将透明代理监听地址设为 `127.0.0.1`。
    ```sh
    clatch tproxy start /etc/clatch/config.json 12345

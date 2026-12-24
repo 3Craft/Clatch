@@ -180,6 +180,8 @@ func runPFLog(args []string, stdout, stderr io.Writer) (inspection, error) {
 	return inspection{}, macos.StreamPFLog(ctx, iface, limit, stdout, stderr)
 }
 
+func doctorRoutedPins(string) []deploy.ProfileCheck { return nil }
+
 func runHostDoctorChecks() []deploy.ProfileCheck {
 	checks := []deploy.ProfileCheck{{ID: "host.os", Status: "pass", Message: "macOS host guard (PF)"}}
 	if _, err := exec.LookPath("/sbin/pfctl"); err != nil {

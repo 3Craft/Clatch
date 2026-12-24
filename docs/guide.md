@@ -280,6 +280,21 @@ policy.
    clatch stats
    clatch health
    ```
+
+   USB reconnects can reuse the device name with a new interface index.
+   After successful guard preparation (including DHCP renew) and on netifd
+   teardown, Clatch checks configured WAN pins under the routed lock. Only
+   detached TCX egress links with verified program and map identities are
+   collected. Shared, unknown and current uplink pins are preserved.
+   Collection errors do not relax the guard or block DHCP. Install the
+   updated protocol scripts with `clatch install apply` to enable teardown GC.
+
+   Check `clatch status --json` under `details.wan_pins` or run `clatch doctor`.
+   Use `clatch guard gc --dry-run --json` to inspect individual decisions
+   (preview is the default). Use `clatch guard gc --apply` to rescan and
+   collect. Interrupted removals under `clatch-gc-*` are revalidated on retry.
+   Inspect skipped paths and reasons before taking further action.
+
 5. For LAN TCP and UDP capture, install `kmod-nft-tproxy` and configure a
    transparent listener on `127.0.0.1`:
    ```sh

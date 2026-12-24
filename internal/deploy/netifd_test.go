@@ -142,3 +142,20 @@ func TestNetifdEmbeddedScriptsMatchDeployOpenWrt(t *testing.T) {
 		t.Fatalf("sh -n failed on spaced dhcp script: %v\n%s", err, string(out))
 	}
 }
+
+func TestTeardownGCIsBestEffort(t *testing.T) {
+	for _, tc := range []struct {
+		body, name string
+		want       int
+	}{{dhcpProtoSuffix, "dhcp", 7}, {staticProtoScript, "static", 0}} {
+		fn := "proto_clatch_" + tc.name + "_teardown"
+		start := strings.Index(tc.body, fn+"()")
+		body := strings.ReplaceAll(tc.body[start:], "/usr/sbin/clatch", "clatch")
+		script := "add_protocol() { :; }\nproto_dhcp_teardown() { return 7; }\nclatch() { echo \"$*\" >&2; return 1; }\n" + body + "\n" + fn + " test eth0"
+		cmd := exec.Command("sh", "-ec", script)
+		output, _ := cmd.CombinedOutput()
+		if cmd.ProcessState.ExitCode() != tc.want || strings.TrimSpace(string(output)) != "guard gc --config /etc/clatch/config.json --apply" {
+			t.Fatalf("%s teardown: %v %s", fn, cmd.ProcessState, output)
+		}
+	}
+}
