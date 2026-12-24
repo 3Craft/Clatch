@@ -22,6 +22,8 @@ On macOS, the packaged app pins the installer and both signed tools at build tim
 
 ## Develop and check
 
+The [archived interaction prototype](../../docs/gui/) (in Chinese) lets you explore connection failures, permission errors and trial rollback offline. For current layouts, use `make desktop-preview`.
+
 Use Go 1.27.3 or newer for the desktop module. In the repository root, use `make desktop-verify` for the desktop module or `make verify-all` for both modules. On macOS, Linux or Windows, run the app for development from this directory with `go run .` and `GOWORK=off`. A development launch can access live system state. Use the fixture tests for offline previews.
 
 From the repository root, `make desktop-preview` renders 22 content-only PNG files under `dist/previews`. Review both languages for `windows`, `windows-list`, `macos`, `linux`, `whitelist`, `blocks`, `diagnostics`, `settings`, `paused`, `setup` and `menu` (watch settings) before updating [the guide images](../../docs/assets/desktop). These views use sample data. Check administrator prompts, tray behavior, pause expiry and actual PF or WFP enforcement separately on isolated target hosts. Keep a local recovery console available.
@@ -81,6 +83,8 @@ Linux 桌面端以普通用户运行，自动读取不触发授权。只有明�
 [产品标识](../../internal/identity/identity.go)统一使用 `work.ontology.clatch` 前缀。菜单应用和偏好域使用 `.menu`，只读服务签名和 launchd 任务使用 `.reader`，独立命令行程序签名使用 `.cli`。后台任务 `.watch` 负责运行 CLI。新配置的 PF 锚点使用 `.guard`。Windows MyGo 打包标识使用 `.desktop`，发布者、配置路径和 WFP 标识保持不变。详见[升级已有 Mac 安装](../../docs/guide.zh_CN.md#macos-identity)。
 
 ### 开发与检查
+
+[早期交互原型](../../docs/gui/)可离线演示连接失败、权限不足和试用回滚。预览当前界面请使用 `make desktop-preview`。
 
 桌面端需要 Go 1.27.3 或更高版本。在仓库根目录运行 `make desktop-verify` 检查桌面模块，或运行 `make verify-all` 检查两个模块。在 macOS、Linux 或 Windows 上开发时，设置 `GOWORK=off` 后可在本目录运行 `go run .`。开发版能访问真实系统状态，离线预览请使用测试样本。
 
