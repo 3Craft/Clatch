@@ -324,9 +324,6 @@ func verifyProgramMaps(prog *ebpf.Program, dir string, legacy bool, name string)
 	if !available || len(ids) != len(mapNames) || !identified || info.Type != ebpf.SchedCLS || info.Name != name {
 		return 0, 0, errors.New("unexpected egress program type, name or map count")
 	}
-	types := [...]ebpf.MapType{ebpf.ArrayOfMaps, ebpf.Array, ebpf.PerCPUArray}
-	values := [...]uint32{MapValueSize, SettingsSize, CounterValueSize}
-	counts := [...]uint32{1, 1, uint32(len(counterNames))}
 	var settingsSize uint32
 	for i, name := range mapNames {
 		m, err := openMap(dir, name)
@@ -339,9 +336,7 @@ func verifyProgramMaps(prog *ebpf.Program, dir string, legacy bool, name string)
 			return 0, 0, err
 		}
 		mapID, present := props.ID()
-		sameSize := props.ValueSize == values[i] || legacy && name == MapSettings && props.ValueSize == LegacySettingsSize
-		if !present || !containsMap(ids, mapID) || props.Type != types[i] ||
-			props.KeySize != MapKeySize || !sameSize || props.MaxEntries != counts[i] {
+		if !present || !containsMap(ids, mapID) || !matchesMapABI(props, i, legacy) {
 			return 0, 0, fmt.Errorf("pinned map %s differs from the egress program", name)
 		}
 		if name == MapSettings {
@@ -349,6 +344,14 @@ func verifyProgramMaps(prog *ebpf.Program, dir string, legacy bool, name string)
 		}
 	}
 	return id, settingsSize, nil
+}
+
+func matchesMapABI(props *ebpf.MapInfo, i int, legacy bool) bool {
+	types := [...]ebpf.MapType{ebpf.ArrayOfMaps, ebpf.Array, ebpf.PerCPUArray}
+	values := [...]uint32{MapValueSize, SettingsSize, CounterValueSize}
+	counts := [...]uint32{1, 1, uint32(len(counterNames))}
+	sameSize := props.ValueSize == values[i] || legacy && mapNames[i] == MapSettings && props.ValueSize == LegacySettingsSize
+	return props.Type == types[i] && props.KeySize == MapKeySize && sameSize && props.MaxEntries == counts[i]
 }
 
 func containsMap(ids []ebpf.MapID, expected ebpf.MapID) bool {

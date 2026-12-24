@@ -45,6 +45,7 @@ proto_clatch_static_setup() {
 }
 
 proto_clatch_static_teardown() {
+	/usr/sbin/clatch guard gc --config /etc/clatch/config.json --apply >/dev/null || :
 	return 0
 }
 

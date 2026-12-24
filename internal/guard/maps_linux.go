@@ -44,6 +44,11 @@ func readSettings(dir string, legacy bool) (Settings, error) {
 	return settings, nil
 }
 
+func matchesPolicyABI(inner *ebpf.Map) bool {
+	return inner.Type() == ebpf.LPMTrie && inner.KeySize() == PrefixKeySize &&
+		inner.ValueSize() == MapValueSize && inner.MaxEntries() == maxEntries
+}
+
 func readPolicy(dir string, legacy bool) (Settings, ebpf.MapID, Policy, error) {
 	settings, err := readSettings(dir, legacy)
 	if err != nil {
@@ -64,8 +69,7 @@ func readPolicy(dir string, legacy bool) (Settings, ebpf.MapID, Policy, error) {
 		return Settings{}, 0, nil, err
 	}
 	defer inner.Close()
-	if inner.Type() != ebpf.LPMTrie || inner.KeySize() != PrefixKeySize ||
-		inner.ValueSize() != MapValueSize || inner.MaxEntries() != maxEntries {
+	if !matchesPolicyABI(inner) {
 		return Settings{}, 0, nil, errors.New("active policy map has an incompatible ABI")
 	}
 

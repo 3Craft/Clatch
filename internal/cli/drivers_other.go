@@ -35,6 +35,8 @@ func runPFLog(_ []string, _, _ io.Writer) (inspection, error) {
 func runPlatformHealth(_ context.Context, _ policy.LoadedConfig, _ health.Request) (health.Report, error) {
 	return health.Report{}, unsupportedPlatformError("health")
 }
+func doctorRoutedPins(string) []deploy.ProfileCheck { return nil }
+
 func runHostDoctorChecks() []deploy.ProfileCheck {
 	if runtime.GOOS == "windows" && (runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64") {
 		return []deploy.ProfileCheck{{ID: "host.os", Status: "pass", Message: "Windows host guard (WFP). Use clatch windows verify --config FILE to check installed filters."}}

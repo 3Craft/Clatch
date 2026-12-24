@@ -80,6 +80,9 @@ func runGuardVerifySingleUplink(fArgs, pos []string) (inspection, error) {
 }
 
 func runLinuxGuardSubcommand(sub string, args []string) (inspection, error) {
+	if sub == "gc" {
+		return runGuardGC(args)
+	}
 	_, pos := splitMixedFlags(args, map[string]bool{"--format": true})
 	if sub == "prepare" {
 		if len(pos) != 3 {

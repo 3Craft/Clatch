@@ -45,6 +45,7 @@ type UplinkStatus struct {
 
 // RoutedStatusReport summarizes local routed-WAN configuration and uplink state.
 type RoutedStatusReport struct {
+	WANPins                WANPinReport   `json:"wan_pins"`
 	State                  string         `json:"state"`
 	Config                 string         `json:"config"`
 	Policy                 string         `json:"policy,omitempty"`
@@ -110,7 +111,15 @@ func prepareRoutedLocked(cfg policy.RoutedConfig, uplink policy.Uplink) (guard.L
 	} else if err != nil {
 		return guard.LinkInfo{}, err
 	}
-	return verifyRoutedUplink(cfg, uplink)
+	info, err := verifyRoutedUplink(cfg, uplink)
+	if err != nil {
+		return guard.LinkInfo{}, err
+	}
+	// GC is best effort. Its failure must neither bypass verification nor block DHCP.
+	if warning := collectPinsLocked(cfg, true).Warning(); warning != "" {
+		fmt.Fprintln(os.Stderr, warning)
+	}
+	return info, nil
 }
 
 // VerifyRoutedUplink checks network prerequisites, TCX program/map state, and nftables for one uplink.
@@ -320,6 +329,7 @@ func RoutedStatus(path string) (RoutedStatusReport, error) {
 	report.ProxyDevice = cfg.ProxyDevice
 	report.UnmanagedEgressDevices = cfg.UnmanagedEgressDevices
 	if err := WithRoutedLock(func() error {
+		report.WANPins = collectPinsLocked(cfg, false)
 		tableErr := verifyRoutedTable(cfg)
 		entries := guard.FromRuleSet(cfg.PolicyEntries())
 		for _, u := range cfg.Uplinks {
@@ -457,7 +467,7 @@ func wanPinsFor(iface string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("/sys/fs/bpf/clatch-wan-%s-%d", iface, device.Index), nil
+	return filepath.Join(wanRoot, fmt.Sprintf("clatch-wan-%s-%d", iface, device.Index)), nil
 }
 
 func hasNetifdUCI() bool {

@@ -125,7 +125,7 @@ func (c Command) runStatus(args []string) (inspection, error) {
 
 func (c Command) runGuard(args []string) (inspection, error) {
 	if len(args) == 0 {
-		return inspection{}, usageError("usage: clatch guard verify|ensure|prepare ...")
+		return inspection{}, usageError("usage: clatch guard verify|ensure|prepare|gc ...")
 	}
 	sub, rest := args[0], args[1:]
 	switch sub {
@@ -153,7 +153,7 @@ func (c Command) runGuard(args []string) (inspection, error) {
 			fmt.Fprintf(&b, "  - %s\n", issue)
 		}
 		return inspection{jsonMode: opts.json, value: rep, text: b.String(), exitCode: 1}, fmt.Errorf("guard verification failed")
-	case "prepare", "ensure":
+	case "prepare", "ensure", "gc":
 		return runLinuxGuardSubcommand(sub, rest)
 	default:
 		return inspection{}, usageError(fmt.Sprintf("unknown guard subcommand %q", sub))
@@ -555,6 +555,7 @@ func runDoctor(args []string) (inspection, error) {
 	}
 	rep := doctorReport{Passed: true, OK: true, HostOS: runtime.GOOS, HostArch: runtime.GOARCH}
 	rep.Checks = append(rep.Checks, runHostDoctorChecks()...)
+	checkedPins := make(map[string]bool)
 	checkCfg := func(id, path string) {
 		cfg, err := policy.LoadConfig(path)
 		if err != nil {
@@ -570,6 +571,10 @@ func runDoctor(args []string) (inspection, error) {
 			ID: id, Status: "pass",
 			Message: fmt.Sprintf("%s (%s, %d direct CIDRs)", path, cfg.Mode, len(prefixes)),
 		})
+		if cfg.Mode == policy.ModeRouted && !checkedPins[path] {
+			checkedPins[path] = true
+			rep.Checks = append(rep.Checks, doctorRoutedPins(path)...)
+		}
 	}
 	if cfgFlag != "" {
 		checkCfg("config.check", cfgFlag)
