@@ -102,6 +102,8 @@ func (c Command) Run(args []string, stdout, stderr io.Writer) int {
 		rep, err = runReconnect(rest, stdout)
 	case "watch":
 		rep, err = c.runWatch(rest, stdout)
+	case "handoff":
+		rep, err = runHandoff(rest, stdout)
 	case "whitelist":
 		rep, err = c.runWhitelist(rest)
 	case "install":

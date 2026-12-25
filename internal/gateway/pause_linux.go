@@ -288,6 +288,7 @@ func PauseRouted(cfg policy.RoutedConfig, cfgPath string, opts engine.PauseOptio
 		} else {
 			actions = append(actions, fmt.Sprintf("deleted nftables table inet %s", firewall.RoutedTableName))
 		}
+		_ = firewall.DeleteTable(firewall.RoutedQuarantineTableName)
 		_ = os.Remove(routedFingerprint)
 		_ = os.Remove(legacyRoutedFingerprint)
 
@@ -362,12 +363,27 @@ func ResumeRouted(cfg policy.RoutedConfig, cfgPath string, opts engine.ResumeOpt
 		}
 
 		var actions []string
+		var warnings []string
 		var errs []error
+		presentCount := 0
 		for _, uplink := range cfg.Uplinks {
+			if _, present := lookupInterfaceIndex(uplink.Device); !present {
+				warnings = append(warnings, fmt.Sprintf("skipped absent uplink %s (%s) during resume", uplink.Network, uplink.Device))
+				continue
+			}
+			presentCount++
 			if _, pErr := prepareRoutedLocked(cfg, uplink); pErr != nil {
 				errs = append(errs, fmt.Errorf("uplink %s (%s): %w", uplink.Network, uplink.Device, pErr))
 			} else {
 				actions = append(actions, fmt.Sprintf("restored WAN TCX and nftables guard on %s (%s)", uplink.Network, uplink.Device))
+			}
+		}
+		if presentCount == 0 {
+			// Ensure shared nftables guard is still restored even if all physical WAN devices are temporarily absent.
+			if tErr := applyRoutedTable(cfg); tErr != nil {
+				errs = append(errs, fmt.Errorf("apply shared nftables guard: %w", tErr))
+			} else {
+				actions = append(actions, "restored shared routed-WAN nftables guard (no physical uplinks currently present)")
 			}
 		}
 		if err := errors.Join(errs...); err != nil {
@@ -380,6 +396,7 @@ func ResumeRouted(cfg policy.RoutedConfig, cfgPath string, opts engine.ResumeOpt
 			Resumed:   true,
 			WasPaused: wasPaused,
 			Actions:   actions,
+			Warnings:  warnings,
 		}
 		return nil
 	})

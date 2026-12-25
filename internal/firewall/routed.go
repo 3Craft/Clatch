@@ -10,6 +10,11 @@ import (
 // RoutedTableName is the inet nftables table enforcing routed-WAN egress policy.
 const RoutedTableName = "clatch_routed_wan"
 
+// RoutedQuarantineTableName is an independent fail-closed inet nftables table used to block
+// all egress on present WAN interfaces whose dual-layer guard cannot be verified, without
+// affecting healthy verified backup uplinks.
+const RoutedQuarantineTableName = "clatch_routed_quarantine"
+
 // QuoteDevices formats interface names as a comma-separated quoted nftables element list.
 func QuoteDevices(list []string) string {
 	quoted := make([]string, 0, len(list))
@@ -17,6 +22,39 @@ func QuoteDevices(list []string) string {
 		quoted = append(quoted, fmt.Sprintf("%q", dev))
 	}
 	return strings.Join(quoted, ", ")
+}
+
+// RenderRoutedQuarantine renders an independent fail-closed drop ruleset for unprotected WAN devices.
+func RenderRoutedQuarantine(devices []string) (string, error) {
+	clean := make([]string, 0, len(devices))
+	seen := make(map[string]bool, len(devices))
+	for _, dev := range devices {
+		if !policy.ValidInterface(dev) {
+			return "", fmt.Errorf("invalid quarantine device %q", dev)
+		}
+		if seen[dev] {
+			continue
+		}
+		seen[dev] = true
+		clean = append(clean, dev)
+	}
+	if len(clean) == 0 {
+		return "", fmt.Errorf("routed quarantine rendering requires at least one device")
+	}
+	return fmt.Sprintf(`add table inet %[1]s
+delete table inet %[1]s
+table inet %[1]s {
+ set quarantined { type ifname; elements = { %[2]s }; }
+ chain forward_quarantine {
+  type filter hook forward priority -20; policy accept;
+  oifname @quarantined counter drop
+ }
+ chain egress_quarantine {
+  type filter hook postrouting priority 100; policy accept;
+  oifname @quarantined counter drop
+ }
+}
+`, RoutedQuarantineTableName, QuoteDevices(clean)), nil
 }
 
 // RenderRoutedGuard renders the deterministic inet nftables ruleset for a routed-WAN gateway.

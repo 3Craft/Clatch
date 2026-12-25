@@ -56,3 +56,22 @@ func TestRenderRoutedGuardUnmanagedEgressDevice(t *testing.T) {
 		t.Fatal("expected RenderRoutedGuard to reject empty config")
 	}
 }
+
+func TestRenderRoutedQuarantine(t *testing.T) {
+	rules, err := RenderRoutedQuarantine([]string{"eth2", "eth2"})
+	if err != nil {
+		t.Fatalf("RenderRoutedQuarantine failed: %v", err)
+	}
+	if !strings.Contains(rules, "table inet "+RoutedQuarantineTableName) ||
+		!strings.Contains(rules, `set quarantined { type ifname; elements = { "eth2" }; }`) ||
+		!strings.Contains(rules, "hook forward priority -20") ||
+		!strings.Contains(rules, "hook postrouting priority 100") {
+		t.Fatalf("unexpected quarantine ruleset:\n%s", rules)
+	}
+	if _, err := RenderRoutedQuarantine(nil); err == nil {
+		t.Fatal("expected empty quarantine device list to fail")
+	}
+	if _, err := RenderRoutedQuarantine([]string{"eth2;drop"}); err == nil {
+		t.Fatal("expected invalid device name to fail")
+	}
+}
