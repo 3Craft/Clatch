@@ -302,7 +302,7 @@ func TestExampleDeployFilesAreValid(t *testing.T) {
 				if _, err := health.ReadDefaults(filepath.Join(subDir, "config.json")); err != nil {
 					t.Fatalf("%s invalid: %v", rel, err)
 				}
-			case dir == "openwrt" && base == "openwrt.example.json":
+			case dir == "openwrt" && (base == "openwrt.example.json" || base == "openwrt-handoff.example.json"):
 				assertSchemaKeysAllowed(t, "openwrt", examplePath)
 				rawOwrt, err := os.ReadFile(examplePath)
 				if err != nil {
@@ -313,7 +313,7 @@ func TestExampleDeployFilesAreValid(t *testing.T) {
 					t.Fatal(err)
 				}
 				owrtDoc["policy"] = owrtPolicyPath
-				owrtTestPath := filepath.Join(tmp, "openwrt.json")
+				owrtTestPath := filepath.Join(tmp, base)
 				writeJSONFile(t, owrtTestPath, owrtDoc)
 				if _, err := policy.ReadRoutedConfig(owrtTestPath); err != nil {
 					t.Fatalf("%s invalid: %v", rel, err)

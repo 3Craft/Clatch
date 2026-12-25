@@ -23,6 +23,10 @@ const (
 	routedLock              = "/var/lock/clatch-routed.lock"
 	routedFingerprint       = "/var/run/clatch-routed-nft.sha256"
 	legacyRoutedFingerprint = "/var/run/clatch-openwrt-nft.sha256"
+
+	UplinkGuardVerified    = "verified"
+	UplinkGuardAbsent      = "absent"
+	UplinkGuardUnprotected = "unprotected"
 )
 
 // WAN never grants the single-arm diagnostic exception.
@@ -35,44 +39,70 @@ func WithRoutedLock(action func() error) error {
 
 // UplinkStatus describes the verification and counter state of one guarded WAN uplink.
 type UplinkStatus struct {
-	Network  string            `json:"network"`
-	Device   string            `json:"device"`
-	Verified bool              `json:"verified"`
-	Link     *guard.LinkInfo   `json:"link,omitempty"`
-	Stats    map[string]uint64 `json:"stats,omitempty"`
-	Error    string            `json:"error,omitempty"`
+	Network    string            `json:"network"`
+	Device     string            `json:"device"`
+	Present    bool              `json:"present"`
+	Ifindex    int               `json:"ifindex,omitempty"`
+	GuardState string            `json:"guard_state"`
+	Verified   bool              `json:"verified"`
+	Link       *guard.LinkInfo   `json:"link,omitempty"`
+	Stats      map[string]uint64 `json:"stats,omitempty"`
+	Error      string            `json:"error,omitempty"`
+}
+
+// RoutedCommonStatus summarizes shared nftables and kernel bypass checks independent of any single uplink.
+type RoutedCommonStatus struct {
+	OK           bool     `json:"ok"`
+	NFTVerified  bool     `json:"nft_verified"`
+	OffloadClean bool     `json:"offload_clean"`
+	Issues       []string `json:"issues,omitempty"`
+}
+
+// RoutedTargetVerification separates shared rules verification from a specific uplink's protection state.
+type RoutedTargetVerification struct {
+	Common      RoutedCommonStatus `json:"common"`
+	Target      UplinkStatus       `json:"target"`
+	Protected   bool               `json:"protected"`
+	Quarantined bool               `json:"quarantined,omitempty"`
+	Reason      string             `json:"reason,omitempty"`
 }
 
 // RoutedStatusReport summarizes local routed-WAN configuration and uplink state.
 type RoutedStatusReport struct {
-	WANPins                WANPinReport   `json:"wan_pins"`
-	State                  string         `json:"state"`
-	Config                 string         `json:"config"`
-	Policy                 string         `json:"policy,omitempty"`
-	DirectNetworks         int            `json:"direct_networks,omitempty"`
-	LANDevices             []string       `json:"lan_devices,omitempty"`
-	ProxyDevice            string         `json:"proxy_device,omitempty"`
-	UnmanagedEgressDevices []string       `json:"unmanaged_egress_devices,omitempty"`
-	Uplinks                []UplinkStatus `json:"uplinks,omitempty"`
-	Issues                 []string       `json:"issues,omitempty"`
+	WANPins                WANPinReport       `json:"wan_pins"`
+	State                  string             `json:"state"`
+	Config                 string             `json:"config"`
+	Policy                 string             `json:"policy,omitempty"`
+	DirectNetworks         int                `json:"direct_networks,omitempty"`
+	LANDevices             []string           `json:"lan_devices,omitempty"`
+	ProxyDevice            string             `json:"proxy_device,omitempty"`
+	UnmanagedEgressDevices []string           `json:"unmanaged_egress_devices,omitempty"`
+	Common                 RoutedCommonStatus `json:"common"`
+	Uplinks                []UplinkStatus     `json:"uplinks,omitempty"`
+	Warnings               []string           `json:"warnings,omitempty"`
+	Issues                 []string           `json:"issues,omitempty"`
 }
 
 // PrepareRouted installs nftables and TCX WAN guard before an uplink publishes an address or route.
 // While an active pause lease exists, it returns cleanly without re-attaching rules so netifd DHCP
 // setup/renew and static uplinks continue operating uninterrupted.
 func PrepareRouted(path, logical, physical string) (guard.LinkInfo, error) {
-	cfg, err := policy.ReadRoutedConfig(path)
-	if err != nil {
-		return guard.LinkInfo{}, err
-	}
-	uplink, err := cfg.FindUplink(logical, physical)
-	if err != nil {
-		return guard.LinkInfo{}, err
-	}
 	var status guard.LinkInfo
-	err = WithRoutedLock(func() error {
+	err := WithRoutedLock(func() error {
+		cfg, err := policy.ReadRoutedConfig(path)
+		if err != nil {
+			return err
+		}
+		uplink, err := cfg.FindUplink(logical, physical)
+		if err != nil {
+			return err
+		}
 		locs := pause.LocationsFor(policy.ModeRouted, path, "")
-		if insp, pErr := pause.Inspect(locs, time.Now()); pErr == nil {
+		insp, inspectErr := pause.Inspect(locs, time.Now())
+		if inspectErr != nil && routedQuarantineEnabled(cfg) {
+			return fmt.Errorf("inspect pause before preparing routed guard: %w", inspectErr)
+		}
+		if inspectErr == nil {
 			if insp.Active {
 				return nil
 			}
@@ -80,14 +110,32 @@ func PrepareRouted(path, logical, physical string) (guard.LinkInfo, error) {
 				clearPauseNoLock(locs)
 			}
 		}
-		var pErr error
-		status, pErr = prepareRoutedLocked(cfg, uplink)
-		return pErr
+		status, err = prepareRoutedLocked(cfg, uplink)
+		return err
 	})
 	return status, err
 }
 
 func prepareRoutedLocked(cfg policy.RoutedConfig, uplink policy.Uplink) (guard.LinkInfo, error) {
+	// Both callers hold the routed lock and have checked or cleared the pause lease.
+	info, err := installRoutedGuard(cfg, uplink)
+	if !routedQuarantineEnabled(cfg) {
+		return info, err
+	}
+	res, syncErr := inspectRoutedTargetLocked(cfg, uplink, true, err)
+	if err != nil || syncErr != nil {
+		return guard.LinkInfo{}, errors.Join(err, syncErr)
+	}
+	if !res.Protected {
+		return guard.LinkInfo{}, fmt.Errorf("uplink changed during guard preparation: %s", res.Reason)
+	}
+	if uint32(res.Target.Ifindex) != info.Ifindex {
+		return guard.LinkInfo{}, fmt.Errorf("uplink %s changed during guard preparation: ifindex %d to %d", uplink.Device, info.Ifindex, res.Target.Ifindex)
+	}
+	return info, nil
+}
+
+func installRoutedGuard(cfg policy.RoutedConfig, uplink policy.Uplink) (guard.LinkInfo, error) {
 	if err := checkRoutedNetwork(uplink); err != nil {
 		return guard.LinkInfo{}, err
 	}
@@ -143,19 +191,69 @@ func VerifyRoutedUplink(path, logical, physical string) (guard.LinkInfo, error) 
 	return status, err
 }
 
-// VerifyRoutedAll validates nftables once and all configured uplinks (caller must hold WithRoutedLock).
-func VerifyRoutedAll(cfg policy.RoutedConfig) error {
-	if err := verifyRoutedTable(cfg); err != nil {
+// VerifyRoutedTarget checks an uplink and optionally reconciles all configured
+// interfaces under the same lock. Observation never mutates the firewall.
+func VerifyRoutedTarget(path, logical, physical string, enforceQuarantine bool) (RoutedTargetVerification, error) {
+	var res RoutedTargetVerification
+	err := WithRoutedLock(func() error {
+		cfg, err := policy.ReadRoutedConfig(path)
+		if err != nil {
+			return err
+		}
+		if enforceQuarantine {
+			if err := authorizeRoutedQuarantine(cfg, path); err != nil {
+				return err
+			}
+		}
+		var uplink policy.Uplink
+		switch {
+		case logical != "" && physical != "":
+			uplink, err = cfg.FindUplink(logical, physical)
+		case physical != "":
+			var ok bool
+			uplink, ok = cfg.FindUplinkByDevice(physical)
+			if !ok {
+				err = fmt.Errorf("unconfigured uplink device %s", physical)
+			}
+		case logical != "":
+			var ok bool
+			uplink, ok = cfg.FindUplinkByNetwork(logical)
+			if !ok {
+				err = fmt.Errorf("unconfigured uplink network %s", logical)
+			}
+		default:
+			err = fmt.Errorf("target uplink network or device is required")
+		}
+		if err != nil {
+			return err
+		}
+		res, err = inspectRoutedTargetLocked(cfg, uplink, enforceQuarantine, nil)
 		return err
+	})
+	return res, err
+}
+
+// VerifyRoutedAll validates shared rules and all present configured uplinks (caller must hold WithRoutedLock).
+// In handoff mode, a physically absent uplink does not invalidate a verified sibling.
+func VerifyRoutedAll(cfg policy.RoutedConfig) error {
+	common := checkRoutedCommon(cfg)
+	if !common.OK {
+		return fmt.Errorf("shared routed guard check failed: %s", strings.Join(common.Issues, "; "))
 	}
 	entries := guard.FromRuleSet(cfg.PolicyEntries())
+	verifiedCount := 0
 	for _, uplink := range cfg.Uplinks {
-		if err := checkRoutedNetwork(uplink); err != nil {
-			return err
+		st := verifySingleUplinkLocked(cfg, entries, common, uplink)
+		if st.GuardState == UplinkGuardAbsent && allowAbsentUplink(cfg) {
+			continue
 		}
-		if _, err := verifyRoutedUplinkTCX(entries, uplink); err != nil {
-			return err
+		if !st.Verified {
+			return fmt.Errorf("uplink %s (%s): %s", uplink.Network, uplink.Device, st.Error)
 		}
+		verifiedCount++
+	}
+	if verifiedCount == 0 {
+		return fmt.Errorf("no configured routed-WAN uplinks are present and verified")
 	}
 	return nil
 }
@@ -191,6 +289,9 @@ func ReloadRouted(configPath string) (policy.ReloadResult, error) {
 		for _, uplink := range cfg.Uplinks {
 			pins, pinErr := wanPinsFor(uplink.Device)
 			if pinErr != nil {
+				if allowAbsentUplink(cfg) && !errors.Is(pinErr, errUplinkAbsent) {
+					return pinErr
+				}
 				result.Uplinks = append(result.Uplinks, policy.ReloadUplinkResult{
 					Network: uplink.Network,
 					Device:  uplink.Device,
@@ -330,33 +431,32 @@ func RoutedStatus(path string) (RoutedStatusReport, error) {
 	report.UnmanagedEgressDevices = cfg.UnmanagedEgressDevices
 	if err := WithRoutedLock(func() error {
 		report.WANPins = collectPinsLocked(cfg, false)
-		tableErr := verifyRoutedTable(cfg)
+		common := checkRoutedCommon(cfg)
+		report.Common = common
+		if !common.OK {
+			report.Issues = append(report.Issues, common.Issues...)
+		}
 		entries := guard.FromRuleSet(cfg.PolicyEntries())
+		verifiedCount := 0
 		for _, u := range cfg.Uplinks {
-			item := UplinkStatus{Network: u.Network, Device: u.Device}
-			if err := checkRoutedNetwork(u); err != nil {
-				item.Error = err.Error()
-				report.Issues = append(report.Issues, fmt.Sprintf("%s (%s): %v", u.Network, u.Device, err))
-				report.Uplinks = append(report.Uplinks, item)
-				continue
-			}
-			info, err := verifyRoutedUplinkTCX(entries, u)
-			if err == nil && tableErr != nil {
-				err = tableErr
-			}
-			if err != nil {
-				item.Error = err.Error()
-				report.Issues = append(report.Issues, fmt.Sprintf("%s (%s): %v", u.Network, u.Device, err))
-			} else {
-				item.Verified = true
-				item.Link = &info
-				if pins, pinErr := wanPinsFor(u.Device); pinErr == nil {
-					if stats, statsErr := guard.Stats(pins); statsErr == nil {
-						item.Stats = stats
-					}
+			item := verifySingleUplinkLocked(cfg, entries, common, u)
+			switch item.GuardState {
+			case UplinkGuardVerified:
+				verifiedCount++
+			case UplinkGuardAbsent:
+				message := fmt.Sprintf("%s (%s): uplink device is currently absent", u.Network, u.Device)
+				if allowAbsentUplink(cfg) {
+					report.Warnings = append(report.Warnings, message)
+				} else {
+					report.Issues = append(report.Issues, message)
 				}
+			default:
+				report.Issues = append(report.Issues, fmt.Sprintf("%s (%s): %s", u.Network, u.Device, item.Error))
 			}
 			report.Uplinks = append(report.Uplinks, item)
+		}
+		if verifiedCount == 0 {
+			report.Issues = append(report.Issues, "no configured uplinks are present and verified")
 		}
 		return nil
 	}); err != nil {
@@ -368,7 +468,7 @@ func RoutedStatus(path string) (RoutedStatusReport, error) {
 	return report, nil
 }
 
-// RoutedUplinkStats reads per-CPU TCX counters for each configured routed-WAN uplink.
+// RoutedUplinkStats reads per-CPU TCX counters for each present configured routed-WAN uplink.
 func RoutedUplinkStats(path string) (map[string]map[string]uint64, error) {
 	cfg, err := policy.ReadRoutedConfig(path)
 	if err != nil {
@@ -378,6 +478,9 @@ func RoutedUplinkStats(path string) (map[string]map[string]uint64, error) {
 	for _, u := range cfg.Uplinks {
 		pins, err := wanPinsFor(u.Device)
 		if err != nil {
+			if allowAbsentUplink(cfg) && errors.Is(err, errUplinkAbsent) {
+				continue
+			}
 			return nil, fmt.Errorf("uplink %s (%s): %w", u.Network, u.Device, err)
 		}
 		counters, err := guard.Stats(pins)
@@ -385,6 +488,9 @@ func RoutedUplinkStats(path string) (map[string]map[string]uint64, error) {
 			return nil, fmt.Errorf("uplink %s (%s): %w", u.Network, u.Device, err)
 		}
 		out[u.Network+"/"+u.Device] = counters
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no present routed-WAN uplinks found")
 	}
 	return out, nil
 }
@@ -395,6 +501,9 @@ func AttachedRoutedPins(cfg policy.RoutedConfig) ([]string, error) {
 	for _, u := range cfg.Uplinks {
 		pins, err := wanPinsFor(u.Device)
 		if err != nil {
+			if allowAbsentUplink(cfg) && !errors.Is(err, errUplinkAbsent) {
+				return nil, err
+			}
 			continue
 		}
 		if _, err := os.Lstat(filepath.Join(pins, "link")); errors.Is(err, os.ErrNotExist) {
@@ -462,12 +571,101 @@ func verifyRoutedUplink(cfg policy.RoutedConfig, uplink policy.Uplink) (guard.Li
 	return status, nil
 }
 
+// Only a successful enumeration without the device proves it is absent.
+// InterfaceByName does not export a distinct "no such interface" error.
+func lookupInterfaceIndex(iface string) (int, error) {
+	devices, err := net.Interfaces()
+	if err != nil {
+		return 0, fmt.Errorf("enumerate interfaces for %s: %w", iface, err)
+	}
+	for _, device := range devices {
+		if device.Name == iface {
+			return device.Index, nil
+		}
+	}
+	return 0, nil
+}
+
+var errUplinkAbsent = errors.New("uplink device is absent")
+
 func wanPinsFor(iface string) (string, error) {
-	device, err := net.InterfaceByName(iface)
+	index, err := lookupInterfaceIndex(iface)
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(wanRoot, fmt.Sprintf("clatch-wan-%s-%d", iface, device.Index)), nil
+	if index == 0 {
+		return "", fmt.Errorf("%s: %w", iface, errUplinkAbsent)
+	}
+	return filepath.Join(wanRoot, fmt.Sprintf("clatch-wan-%s-%d", iface, index)), nil
+}
+
+func checkRoutedCommon(cfg policy.RoutedConfig) RoutedCommonStatus {
+	st := RoutedCommonStatus{NFTVerified: true, OffloadClean: true}
+	if err := verifyRoutedTable(cfg); err != nil {
+		st.NFTVerified = false
+		st.Issues = append(st.Issues, "nftables: "+err.Error())
+	}
+	if err := checkRoutedGlobalOffload(); err != nil {
+		st.OffloadClean = false
+		st.Issues = append(st.Issues, "offload: "+err.Error())
+	}
+	st.OK = st.NFTVerified && st.OffloadClean && len(st.Issues) == 0
+	return st
+}
+
+func verifySingleUplinkLocked(_ policy.RoutedConfig, entries guard.Policy, common RoutedCommonStatus, u policy.Uplink) UplinkStatus {
+	item := routedUplinkPresence(u, lookupInterfaceIndex)
+	if !item.Present {
+		return item
+	}
+	if !common.OK {
+		item.GuardState = UplinkGuardUnprotected
+		item.Error = strings.Join(common.Issues, "; ")
+		return item
+	}
+	if hasNetifdUCI() {
+		if err := checkNetifdUplinkHook(u); err != nil {
+			item.GuardState = UplinkGuardUnprotected
+			item.Error = err.Error()
+			return item
+		}
+	}
+	if err := checkInterfaceClean(u.Device, true); err != nil {
+		item.GuardState = UplinkGuardUnprotected
+		item.Error = err.Error()
+		return item
+	}
+	info, err := verifyRoutedUplinkTCX(entries, u)
+	if err != nil {
+		item.GuardState = UplinkGuardUnprotected
+		item.Error = err.Error()
+		return item
+	}
+	if info.Ifindex != uint32(item.Ifindex) {
+		item.GuardState = UplinkGuardUnprotected
+		item.Error = fmt.Sprintf("TCX ifindex mismatch: attached=%d current=%d", info.Ifindex, item.Ifindex)
+		return item
+	}
+	// USB may disappear or re-enumerate while reading TCX maps. Never mark
+	// a stale ifindex as ready for release from an ifname-based quarantine.
+	if current, err := lookupInterfaceIndex(u.Device); err != nil || current != item.Ifindex {
+		item.GuardState = UplinkGuardUnprotected
+		if err != nil {
+			item.Error = err.Error()
+		} else {
+			item.Error = fmt.Sprintf("ifindex changed during verification: %d to %d", item.Ifindex, current)
+		}
+		return item
+	}
+	item.GuardState = UplinkGuardVerified
+	item.Verified = true
+	item.Link = &info
+	if pins, pinErr := wanPinsFor(u.Device); pinErr == nil {
+		if stats, statsErr := guard.Stats(pins); statsErr == nil {
+			item.Stats = stats
+		}
+	}
+	return item
 }
 
 func hasNetifdUCI() bool {
@@ -478,7 +676,7 @@ func hasNetifdUCI() bool {
 	return err == nil
 }
 
-func checkNetifdUplink(uplink policy.Uplink) error {
+func checkNetifdUplinkHook(uplink policy.Uplink) error {
 	proto, err := system.Command("", "uci", "-q", "get", "network."+uplink.Network+".proto")
 	if err != nil {
 		return err
@@ -495,25 +693,22 @@ func checkNetifdUplink(uplink policy.Uplink) error {
 	if strings.TrimSpace(string(configured)) != uplink.Device {
 		return fmt.Errorf("uplink %s must use configured device %s", uplink.Network, uplink.Device)
 	}
-	filter, err := system.Command("", "uci", "show", "firewall")
-	if err != nil {
-		return err
-	}
-	if err := checkUCIFirewallOffloading(string(filter)); err != nil {
-		return err
-	}
-	if status, err := system.Command("", "ubus", "call", "service", "list", `{"name":"bridger"}`); err != nil {
-		return err
-	} else if isUbusServiceRunning(status) {
-		return fmt.Errorf("bridger acceleration bypasses the guarded routing path")
-	}
 	return nil
 }
 
-func checkRoutedNetwork(uplink policy.Uplink) error {
+func checkRoutedGlobalOffload() error {
 	if hasNetifdUCI() {
-		if err := checkNetifdUplink(uplink); err != nil {
+		filter, err := system.Command("", "uci", "show", "firewall")
+		if err != nil {
 			return err
+		}
+		if err := checkUCIFirewallOffloading(string(filter)); err != nil {
+			return err
+		}
+		if status, err := system.Command("", "ubus", "call", "service", "list", `{"name":"bridger"}`); err != nil {
+			return err
+		} else if isUbusServiceRunning(status) {
+			return fmt.Errorf("bridger acceleration bypasses the guarded routing path")
 		}
 	}
 	kernel, err := system.Command("", "nft", "--json", "list", "ruleset")
@@ -526,6 +721,18 @@ func checkRoutedNetwork(uplink policy.Uplink) error {
 	}
 	if found {
 		return fmt.Errorf("active kernel flowtable bypasses the guarded routing path")
+	}
+	return nil
+}
+
+func checkRoutedNetwork(uplink policy.Uplink) error {
+	if hasNetifdUCI() {
+		if err := checkNetifdUplinkHook(uplink); err != nil {
+			return err
+		}
+	}
+	if err := checkRoutedGlobalOffload(); err != nil {
+		return err
 	}
 	return checkInterfaceClean(uplink.Device, true)
 }

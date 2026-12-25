@@ -274,6 +274,7 @@ func (RoutedDriver) Status(_ context.Context, cfg policy.LoadedConfig) (engine.S
 		return engine.StatusReport{}, err
 	}
 	var warnings []string
+	warnings = append(warnings, status.Warnings...)
 	if w := status.WANPins.Warning(); w != "" {
 		warnings = append(warnings, w)
 	}
@@ -288,6 +289,7 @@ func (RoutedDriver) Status(_ context.Context, cfg policy.LoadedConfig) (engine.S
 		Warnings:  warnings,
 		Details: map[string]any{
 			"wan_pins":                 status.WANPins,
+			"common":                   status.Common,
 			"policy":                   status.Policy,
 			"direct_networks":          status.DirectNetworks,
 			"lan_devices":              status.LANDevices,
@@ -453,6 +455,11 @@ func (d RoutedDriver) Uninstall(_ context.Context, cfg *policy.LoadedConfig, opt
 			}
 		}
 		_ = firewall.DeleteTable(firewall.RoutedTableName)
+		if cfg != nil && cfg.Routed != nil && routedQuarantineEnabled(*cfg.Routed) {
+			if err := applyQuarantineDevices(nil); err != nil {
+				rep.Warnings = append(rep.Warnings, fmt.Sprintf("clear routed quarantine: %v", err))
+			}
+		}
 		_ = firewall.DeleteTable(firewall.RoutedTPROXYTableName)
 		for _, p := range append(protoScripts, routedFingerprint, legacyRoutedFingerprint) {
 			if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {

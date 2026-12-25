@@ -71,7 +71,7 @@ func TestHelpAndCompletionContractAlignment(t *testing.T) {
 	requiredCmds := []string{
 		"status", "health", "doctor", "explain", "stats", "guard", "config",
 		"init", "schema", "completion", "install", "upgrade", "uninstall",
-		"whitelist", "reload", "pause", "resume", "watch", "reconnect", "policy", "diagnostic", "pf", "nft", "bpf", "version",
+		"whitelist", "reload", "pause", "resume", "watch", "reconnect", "handoff", "policy", "diagnostic", "pf", "nft", "bpf", "version",
 	}
 	for _, name := range requiredCmds {
 		if _, ok := commandIndex[name]; !ok {

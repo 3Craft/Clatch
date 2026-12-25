@@ -51,10 +51,11 @@ func TestPackageLayeringAndBoundaries(t *testing.T) {
 		"internal/diagnostic":           {"internal/policy", "internal/system"},
 		"internal/macos":                {"internal/identity", "internal/engine", "internal/firewall", "internal/pause", "internal/policy", "internal/system"},
 		"internal/gateway":              {"internal/device", "internal/engine", "internal/firewall", "internal/guard", "internal/health", "internal/pause", "internal/policy", "internal/proxy", "internal/system"},
+		"internal/handoff":              {"internal/gateway", "internal/policy", "internal/proxy", "internal/system"},
 		"internal/capture":              {"internal/device", "internal/firewall", "internal/gateway", "internal/pause", "internal/policy", "internal/proxy", "internal/system"},
 		"internal/deploy":               {"internal/firewall", "internal/gateway", "internal/guard", "internal/macos", "internal/pause", "internal/policy", "internal/proxy", "internal/system"},
 		"internal/bootstrap":            {"internal/capture", "internal/deploy", "internal/engine", "internal/gateway", "internal/macos", "internal/policy"},
-		"internal/cli":                  {"internal/identity", "internal/capture", "internal/deploy", "internal/diagnostic", "internal/engine", "internal/firewall", "internal/gateway", "internal/guard", "internal/health", "internal/macos", "internal/pause", "internal/policy", "internal/proxy", "internal/system", "internal/winguard"},
+		"internal/cli":                  {"internal/identity", "internal/capture", "internal/deploy", "internal/diagnostic", "internal/engine", "internal/firewall", "internal/gateway", "internal/guard", "internal/handoff", "internal/health", "internal/macos", "internal/pause", "internal/policy", "internal/proxy", "internal/system", "internal/winguard"},
 	}
 
 	fset := token.NewFileSet()
