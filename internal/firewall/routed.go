@@ -2,6 +2,7 @@ package firewall
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"clatch-gateway/internal/policy"
@@ -41,6 +42,7 @@ func RenderRoutedQuarantine(devices []string) (string, error) {
 	if len(clean) == 0 {
 		return "", fmt.Errorf("routed quarantine rendering requires at least one device")
 	}
+	slices.Sort(clean)
 	return fmt.Sprintf(`add table inet %[1]s
 delete table inet %[1]s
 table inet %[1]s {

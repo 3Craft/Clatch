@@ -75,3 +75,14 @@ func TestRenderRoutedQuarantine(t *testing.T) {
 		t.Fatal("expected invalid device name to fail")
 	}
 }
+
+func TestRenderRoutedQuarantineDeterministicUnion(t *testing.T) {
+	first, err := RenderRoutedQuarantine([]string{"eth2", "eth0", "eth2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := RenderRoutedQuarantine([]string{"eth0", "eth2"})
+	if err != nil || first != second || !strings.Contains(first, `elements = { "eth0", "eth2" }`) {
+		t.Fatalf("quarantine union varies with arrival order: %v\n%s\n%s", err, first, second)
+	}
+}

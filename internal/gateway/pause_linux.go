@@ -288,7 +288,11 @@ func PauseRouted(cfg policy.RoutedConfig, cfgPath string, opts engine.PauseOptio
 		} else {
 			actions = append(actions, fmt.Sprintf("deleted nftables table inet %s", firewall.RoutedTableName))
 		}
-		_ = firewall.DeleteTable(firewall.RoutedQuarantineTableName)
+		if routedQuarantineEnabled(cfg) {
+			if err := applyQuarantineDevices(nil); err != nil {
+				warnings = append(warnings, fmt.Sprintf("clear routed quarantine: %v", err))
+			}
+		}
 		_ = os.Remove(routedFingerprint)
 		_ = os.Remove(legacyRoutedFingerprint)
 
@@ -367,9 +371,15 @@ func ResumeRouted(cfg policy.RoutedConfig, cfgPath string, opts engine.ResumeOpt
 		var errs []error
 		presentCount := 0
 		for _, uplink := range cfg.Uplinks {
-			if _, present := lookupInterfaceIndex(uplink.Device); !present {
-				warnings = append(warnings, fmt.Sprintf("skipped absent uplink %s (%s) during resume", uplink.Network, uplink.Device))
-				continue
+			if allowAbsentUplink(cfg) {
+				index, lookupErr := lookupInterfaceIndex(uplink.Device)
+				if lookupErr == nil && index == 0 {
+					warnings = append(warnings, fmt.Sprintf("skipped absent uplink %s (%s) during resume", uplink.Network, uplink.Device))
+					continue
+				}
+				if lookupErr != nil {
+					errs = append(errs, lookupErr)
+				}
 			}
 			presentCount++
 			if _, pErr := prepareRoutedLocked(cfg, uplink); pErr != nil {

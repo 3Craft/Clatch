@@ -455,7 +455,11 @@ func (d RoutedDriver) Uninstall(_ context.Context, cfg *policy.LoadedConfig, opt
 			}
 		}
 		_ = firewall.DeleteTable(firewall.RoutedTableName)
-		_ = firewall.DeleteTable(firewall.RoutedQuarantineTableName)
+		if cfg != nil && cfg.Routed != nil && routedQuarantineEnabled(*cfg.Routed) {
+			if err := applyQuarantineDevices(nil); err != nil {
+				rep.Warnings = append(rep.Warnings, fmt.Sprintf("clear routed quarantine: %v", err))
+			}
+		}
 		_ = firewall.DeleteTable(firewall.RoutedTPROXYTableName)
 		for _, p := range append(protoScripts, routedFingerprint, legacyRoutedFingerprint) {
 			if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
