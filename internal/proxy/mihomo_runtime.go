@@ -80,7 +80,7 @@ type MihomoConnectionMetadata struct {
 
 // OutboundDevice returns an explicitly reported egress interface name if present.
 func (m MihomoConnectionMetadata) OutboundDevice() string {
-	for _, cand := range []string{m.OutboundInterface, m.OutInterface, m.InterfaceName} {
+	for _, cand := range []string{m.OutboundInterface, m.OutInterface} {
 		if trimmed := strings.TrimSpace(cand); trimmed != "" {
 			return trimmed
 		}
@@ -136,13 +136,18 @@ func AttributeMihomoConnections(conns []MihomoConnection, req AttributionRequest
 		}
 		outDev := c.Metadata.OutboundDevice()
 		outIP, hasOutIP := parseOptionalIP(c.Metadata.OutboundSourceIP)
-		if outDev == "" && !hasOutIP {
+		if (outDev == "" && !hasOutIP) || (c.Metadata.OutboundSourceIP != "" && !hasOutIP) ||
+			(c.Metadata.OutInterface != "" && c.Metadata.OutboundInterface != "" && c.Metadata.OutInterface != c.Metadata.OutboundInterface) {
+			res.UnattributableCount++
+			continue
+		}
+		devMatch := outDev != "" && req.OldDevice != "" && outDev == req.OldDevice
+		ipMatch := hasOutIP && req.OldSourceIP.IsValid() && outIP == req.OldSourceIP.Unmap()
+		if outDev != "" && req.OldDevice != "" && req.OldSourceIP.IsValid() && hasOutIP && devMatch != ipMatch {
 			res.UnattributableCount++
 			continue
 		}
 		res.EvidenceAvailable = true
-		devMatch := outDev != "" && req.OldDevice != "" && outDev == req.OldDevice
-		ipMatch := hasOutIP && req.OldSourceIP.IsValid() && outIP == req.OldSourceIP.Unmap()
 		if devMatch || ipMatch {
 			if c.ID != "" {
 				res.MatchedIDs = append(res.MatchedIDs, c.ID)
@@ -226,8 +231,9 @@ func NewMihomoRuntimeClient(cfg policy.ExternalMihomoConfig) (*MihomoRuntimeClie
 		raw = "http://" + raw
 	}
 	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, fmt.Errorf("invalid mihomo controller %q", cfg.Controller)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Port() == "" ||
+		u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") || u.RawPath != "" {
+		return nil, fmt.Errorf("invalid mihomo controller address")
 	}
 	if !isLoopbackEndpoint(u.Hostname()) {
 		return nil, fmt.Errorf("refusing non-loopback mihomo controller %q", u.Hostname())
@@ -253,8 +259,10 @@ func NewMihomoRuntimeClient(cfg policy.ExternalMihomoConfig) (*MihomoRuntimeClie
 		}
 	case cfg.SecretUCIOption != "":
 		opt := cfg.SecretUCIOption
-		loader = func(_ context.Context) (string, error) {
-			out, err := system.Command("", "uci", "-q", "get", opt)
+		loader = func(ctx context.Context) (string, error) {
+			ctx, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+			out, err := system.CommandStdoutContext(ctx, "", "uci", "-q", "get", opt)
 			if err != nil {
 				return "", &MihomoAPIError{Kind: MihomoErrSecret, Message: "failed to read mihomo secret from local UCI", Err: err}
 			}
@@ -263,8 +271,16 @@ func NewMihomoRuntimeClient(cfg policy.ExternalMihomoConfig) (*MihomoRuntimeClie
 	}
 
 	return &MihomoRuntimeClient{
-		baseURL:      strings.TrimRight(u.String(), "/"),
-		httpClient:   &http.Client{Timeout: timeout},
+		baseURL: strings.TrimRight(u.String(), "/"),
+		httpClient: &http.Client{Timeout: timeout, Transport: &http.Transport{
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				// Never route "localhost" through a resolver or an environment proxy.
+				if strings.EqualFold(u.Hostname(), "localhost") {
+					addr = net.JoinHostPort("127.0.0.1", u.Port())
+				}
+				return (&net.Dialer{Timeout: timeout}).DialContext(ctx, network, addr)
+			},
+		}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		timeout:      timeout,
 		maxRetries:   retries,
 		retryBackoff: 100 * time.Millisecond,
@@ -273,12 +289,12 @@ func NewMihomoRuntimeClient(cfg policy.ExternalMihomoConfig) (*MihomoRuntimeClie
 }
 
 func readRestrictedSecretFile(path string) (string, error) {
-	info, err := os.Stat(path)
+	info, err := os.Lstat(path)
 	if err != nil {
 		return "", &MihomoAPIError{Kind: MihomoErrSecret, Message: "mihomo secret file is unreadable", Err: err}
 	}
-	if info.Mode().Perm()&0007 != 0 {
-		return "", &MihomoAPIError{Kind: MihomoErrSecret, Message: "mihomo secret file must not be world-accessible (use mode 0600 or 0640)"}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0137 != 0 || info.Size() > 65536 {
+		return "", &MihomoAPIError{Kind: MihomoErrSecret, Message: "use a private regular mihomo secret file (0600 or 0640)"}
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -336,7 +352,9 @@ func (c *MihomoRuntimeClient) Connections(ctx context.Context) (MihomoConnection
 // Returns (true, nil) when closed, (false, nil) when already gone (404).
 func (c *MihomoRuntimeClient) CloseConnection(ctx context.Context, id string) (closed bool, err error) {
 	id = strings.TrimSpace(id)
-	if id == "" || strings.ContainsAny(id, "/?#") {
+	if id == "" || len(id) > 128 || strings.IndexFunc(id, func(r rune) bool {
+		return !(r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '_' || r == '-')
+	}) != -1 {
 		return false, fmt.Errorf("invalid connection id")
 	}
 	_, status, err := c.doWithRetry(ctx, http.MethodDelete, "/connections/"+url.PathEscape(id))
@@ -406,6 +424,8 @@ func (c *MihomoRuntimeClient) CloseAndVerify(ctx context.Context, ids []string) 
 			rep.ErrorKind = MihomoErrHTTP
 			rep.ErrorMessage = "post-close verification failed: " + err.Error()
 		}
+		rep.Remaining = len(unique) - rep.AlreadyGone
+		rep.Closed = 0
 		return rep
 	}
 	rep.Verified = true

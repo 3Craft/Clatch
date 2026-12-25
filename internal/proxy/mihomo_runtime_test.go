@@ -279,3 +279,38 @@ func TestMihomoRuntimeClientTimeoutRetryAndLoopbackGuard(t *testing.T) {
 		t.Fatalf("expected retry recovery on transient timeout, got ver=%+v err=%v hits=%d", ver, err, hits.Load())
 	}
 }
+
+func TestMihomoNoRedirectsOrAmbiguousIDs(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.URL.Path != "/connections/test-1" {
+			t.Errorf("unexpected request %s", r.URL.Path)
+		}
+		http.Redirect(w, r, "/connections", http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	client, err := NewMihomoRuntimeClient(policy.ExternalMihomoConfig{Controller: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"", ".", "..", "%2F", "a/b", "test-1"} {
+		if closed, err := client.CloseConnection(t.Context(), id); closed || err == nil {
+			t.Fatalf("unexpected close for %q", id)
+		}
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("expected only one scoped request, got %d", hits.Load())
+	}
+}
+
+func TestMihomoIgnoresContradictoryAndAmbiguousAttribution(t *testing.T) {
+	conns := []MihomoConnection{
+		{ID: "inbound", Metadata: MihomoConnectionMetadata{InterfaceName: "eth2"}},
+		{ID: "conflict", Metadata: MihomoConnectionMetadata{OutboundInterface: "eth2", OutboundSourceIP: "192.168.1.2"}},
+	}
+	res := AttributeMihomoConnections(conns, AttributionRequest{OldDevice: "eth2", OldSourceIP: netip.MustParseAddr("192.168.11.2")})
+	if len(res.MatchedIDs) != 0 || res.UnattributableCount != 2 {
+		t.Fatalf("ambiguous sessions matched %+v", res)
+	}
+}

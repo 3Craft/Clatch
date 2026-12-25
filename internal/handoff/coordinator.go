@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/netip"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"clatch-gateway/internal/policy"
@@ -14,8 +13,7 @@ import (
 
 // Coordinator implements the routed-WAN uplink handoff state machine:
 // baseline tracking, debounce & flapping suppression, pre-action guard/route verification,
-// observe vs active enforcement, targeted old-uplink cleanup, Mihomo evidence-based attribution,
-// bounded failback draining, and sanitized NDJSON event emission.
+// guard enforcement, old-uplink previews and sanitized NDJSON events.
 type Coordinator struct {
 	cfg      policy.RoutedConfig
 	hcfg     policy.UplinkHandoffConfig
@@ -29,20 +27,20 @@ type Coordinator struct {
 	nowFn    func() time.Time
 	debounce time.Duration
 
-	mu              sync.Mutex
-	baselineReady   bool
-	lastSnap        Snapshot
-	lastActiveDev   string
-	lastActiveNet   string
-	lastKnownIPv4   map[string]netip.Addr
-	lastKnownIndex  map[string]int
-	debounceSeq     uint64
-	transitionGen   uint64
-	eventSeq        uint64
-	debounceCancel  context.CancelFunc
-	activeCancel    context.CancelFunc
-	drainCancel     context.CancelFunc
-	inFlightRunning atomic.Bool
+	mu             sync.Mutex
+	baselineReady  bool
+	lastSnap       Snapshot
+	lastActiveDev  string
+	lastActiveNet  string
+	lastKnownIPv4  map[string]netip.Addr
+	lastKnownIndex map[string]int
+	debounceSeq    uint64
+	transitionGen  uint64
+	eventSeq       uint64
+	debounceCancel context.CancelFunc
+	activeCancel   context.CancelFunc
+	drainCancel    context.CancelFunc
+	snapshotMu     sync.Mutex
 }
 
 // Dependencies bundles injectable runtime components for the Coordinator.
@@ -65,6 +63,9 @@ func NewCoordinator(cfg policy.RoutedConfig, deps Dependencies) (*Coordinator, e
 	}
 	mode := hcfg.EffectiveMode()
 	if deps.ModeOverride != "" {
+		if deps.ModeOverride == policy.HandoffModeActive && mode != policy.HandoffModeActive {
+			return nil, fmt.Errorf("active handoff requires explicit configuration")
+		}
 		switch deps.ModeOverride {
 		case policy.HandoffModeObserve, policy.HandoffModeActive:
 			mode = deps.ModeOverride
@@ -149,6 +150,12 @@ func (c *Coordinator) InspectStatus(ctx context.Context, configPath string) (Sta
 	if c.mode == policy.HandoffModeActive && !c.hcfg.HandoverConfirmed {
 		rep.Warnings = append(rep.Warnings, "mode is active but handover_confirmed=false; runtime stays in observe-only until legacy cleanup handover is confirmed")
 	}
+	if snap.ProxyRouteUnknown {
+		rep.Issues = append(rep.Issues, "configured proxy endpoints have missing, split or unknown routes")
+	}
+	if c.EffectiveMode() == policy.HandoffModeActive {
+		rep.Warnings = append(rep.Warnings, "active handoff enforces guards and previews connections only; socket retirement belongs to clatch reconnect")
+	}
 	if activeDev != "" {
 		g, gErr := c.guard.VerifyTarget(ctx, activeNet, activeDev, false)
 		if gErr != nil {
@@ -184,7 +191,7 @@ func (c *Coordinator) InspectStatus(ctx context.Context, configPath string) (Sta
 				})
 				ms.EvidenceAvailable = attr.EvidenceAvailable
 				if !attr.EvidenceAvailable && len(conns.Connections) > 0 {
-					ms.AttributionNote = "controller /connections does not expose outbound interface or source IP; API-level per-connection deletion will degrade safely to kernel-level old-source socket cleanup"
+					ms.AttributionNote = "controller lacks unambiguous egress evidence; logical sessions remain untouched"
 				}
 			}
 		}
@@ -205,11 +212,14 @@ func (c *Coordinator) Notify(ctx context.Context, trig TransitionTrigger) {
 	}
 
 	c.mu.Lock()
+	if c.debounceCancel != nil {
+		// Use a bounded window from the first trigger. Busy links and fallback
+		// polls must not continually delay work or rewrite the observation time.
+		c.mu.Unlock()
+		return
+	}
 	c.debounceSeq++
 	seq := c.debounceSeq
-	if c.debounceCancel != nil {
-		c.debounceCancel()
-	}
 	debounceCtx, cancel := context.WithCancel(ctx)
 	c.debounceCancel = cancel
 	debounce := c.debounce
@@ -229,6 +239,11 @@ func (c *Coordinator) Notify(ctx context.Context, trig TransitionTrigger) {
 		defer timer.Stop()
 		select {
 		case <-debounceCtx.Done():
+			c.mu.Lock()
+			if seq == c.debounceSeq {
+				c.debounceCancel = nil
+			}
+			c.mu.Unlock()
 			return
 		case <-timer.C:
 			_ = c.evaluateAfterDebounce(ctx, seq, trig)
@@ -239,6 +254,9 @@ func (c *Coordinator) Notify(ctx context.Context, trig TransitionTrigger) {
 func (c *Coordinator) evaluateAfterDebounce(parentCtx context.Context, seq uint64, trig TransitionTrigger) *Event {
 	c.mu.Lock()
 	stale := seq != c.debounceSeq
+	if !stale {
+		c.debounceCancel = nil
+	}
 	c.mu.Unlock()
 	if stale || parentCtx.Err() != nil {
 		return nil
@@ -256,12 +274,16 @@ func (c *Coordinator) ProcessNow(ctx context.Context, gen uint64, trig Transitio
 		trig.Origin = OriginManualCheck
 	}
 
+	// Serialize observation and baseline updates, not probes or guard checks.
+	c.snapshotMu.Lock()
 	snap, err := c.snap.Snapshot(ctx, trig.Origin)
-	if err != nil {
+	c.mu.Lock()
+	c.snapshotMu.Unlock()
+	if err != nil || ctx.Err() != nil {
+		c.cancelPendingLocked()
+		c.mu.Unlock()
 		return nil
 	}
-
-	c.mu.Lock()
 	if !c.baselineReady {
 		c.recordSnapshotLocked(snap)
 		c.baselineReady = true
@@ -281,10 +303,13 @@ func (c *Coordinator) ProcessNow(ctx context.Context, gen uint64, trig Transitio
 	c.updateKnownMetadataLocked(snap)
 
 	if newDev == "" || newDev == oldDev {
+		if newDev == "" {
+			c.cancelPendingLocked()
+		}
 		// Check if same-name USB re-enumeration occurred on the active device without switching devices.
 		newSt, hasNew := snap.Uplinks[newDev]
 		if newDev != "" && hasNew && oldIfindex != 0 && newSt.Ifindex != 0 && newSt.Ifindex != oldIfindex {
-			c.transitionGen++
+			c.cancelPendingLocked()
 			tgen := c.transitionGen
 			c.lastSnap = snap
 			c.mu.Unlock()
@@ -300,16 +325,8 @@ func (c *Coordinator) ProcessNow(ctx context.Context, gen uint64, trig Transitio
 		c.mu.Unlock()
 		return nil
 	}
-	c.transitionGen++
+	c.cancelPendingLocked()
 	tgen := c.transitionGen
-	if c.activeCancel != nil {
-		c.activeCancel()
-		c.activeCancel = nil
-	}
-	if c.drainCancel != nil {
-		c.drainCancel()
-		c.drainCancel = nil
-	}
 	transCtx, transCancel := context.WithCancel(ctx)
 	c.activeCancel = transCancel
 
@@ -327,6 +344,18 @@ func (c *Coordinator) ProcessNow(ctx context.Context, gen uint64, trig Transitio
 		_ = c.sink.Emit(*ev)
 	}
 	return ev
+}
+
+func (c *Coordinator) cancelPendingLocked() {
+	c.transitionGen++
+	if c.activeCancel != nil {
+		c.activeCancel()
+		c.activeCancel = nil
+	}
+	if c.drainCancel != nil {
+		c.drainCancel()
+		c.drainCancel = nil
+	}
 }
 
 func (c *Coordinator) handleReenumeration(
@@ -427,86 +456,72 @@ func (c *Coordinator) executeTransition(
 		ev.SkipReason = "target_uplink_unprotected"
 		ev.Confidence = ConfidenceDegraded
 		ev.ConfidenceReason = "target_uplink_unprotected"
+		if effectiveMode == policy.HandoffModeObserve {
+			c.previewConnections(ctx, &ev, oldDev, oldIP)
+		}
 		return &ev
 	}
 	ev.GuardStatus = GuardStatusVerified
 
-	// Step 2: Re-check generation and live route right before taking any action.
-	if c.isSuperseded(gen) || ctx.Err() != nil {
+	// Re-check the exact interface, not only its potentially reused name.
+	confirm, err := c.snap.Snapshot(ctx, trig.Origin)
+	if err != nil || c.isSuperseded(gen) || ctx.Err() != nil || !usableTarget(confirm, newDev, newIdx) ||
+		!g.CommonOK || !g.Present || g.Ifindex != newIdx || confirm.Uplinks[newDev].IPv4 != snap.Uplinks[newDev].IPv4 {
 		ev.Action = "aborted_superseded"
-		ev.SkipReason = "superseded_by_newer_transition"
-		ev.Confidence = ConfidenceUnobserved
-		return &ev
-	}
-	confirmSnap, err := c.snap.Snapshot(ctx, trig.Origin)
-	if err == nil && confirmSnap.ActiveUplinkDevice() != newDev {
-		ev.Action = "aborted_superseded"
-		ev.SkipReason = "route_changed_before_action"
+		ev.SkipReason = "route_unconfirmed"
 		ev.Confidence = ConfidenceUnobserved
 		return &ev
 	}
 
-	// Step 3: Observe-only or unconfirmed handover -> inspect candidates with ZERO side effects.
 	if effectiveMode != policy.HandoffModeActive {
-		c.populateDryRunCandidates(ctx, &ev, direction, oldDev, oldIP)
+		ev.Action = "observe_only"
+		ev.Confidence = ConfidenceEstimated
 		if c.mode == policy.HandoffModeActive && !c.hcfg.HandoverConfirmed {
 			ev.Action = "skipped_handover_unconfirmed"
 			ev.SkipReason = "handover_unconfirmed"
-			ev.Confidence = ConfidenceDegraded
-			ev.ConfidenceReason = "legacy_cleanup_handover_unconfirmed"
+		}
+		c.previewConnections(ctx, &ev, oldDev, oldIP)
+		return &ev
+	}
+
+	// Active mode enforces the guard. Connection handling remains read-only.
+	ev.Confidence = ConfidenceEstimated
+	switch direction {
+	case DirectionFailback:
+		if c.hcfg.FailbackDrainSec > 0 {
+			ev.Action = "failback_drain_scheduled"
+			c.scheduleFailbackDrain(parentCtx, gen, eventID, trig.ObservedAt, oldNet, oldDev, oldIfindex, oldIP, newNet, newDev, newIdx)
 		} else {
-			ev.Action = "observe_only"
-			ev.Confidence = ConfidenceConfirmed
-		}
-		return &ev
-	}
-
-	// Step 4: Active mode handling by direction.
-	if direction == DirectionFailback {
-		if c.hcfg.FailbackDrainSec <= 0 {
 			ev.Action = "failback_no_drain_configured"
-			ev.SkipReason = "failback_drain_disabled"
-			ev.Confidence = ConfidenceConfirmed
-			return &ev
 		}
-		ev.Action = "failback_drain_scheduled"
-		ev.Confidence = ConfidenceConfirmed
-		c.scheduleFailbackDrain(parentCtx, gen, eventID, trig.ObservedAt, oldNet, oldDev, oldIfindex, oldIP, newNet, newDev, newIdx)
+	case DirectionFailover:
+		ev.Action = "failover_preview"
+		c.previewConnections(ctx, &ev, oldDev, oldIP)
+	default:
+		ev.Action = "unclassified_route_change"
+		ev.Confidence = ConfidenceUnobserved
 		return &ev
 	}
-
-	// Failover (or unclassified switch): execute targeted cleanup of reliably attributed old-uplink flows.
-	c.executeActiveCleanup(ctx, &ev, CleanupRequest{
-		OldDevice:         oldDev,
-		OldSourceIP:       oldIP,
-		ProxyProcesses:    c.hcfg.EffectiveProxyProcesses(),
-		ProtectedPrefixes: c.hcfg.ProtectedPrefixList(),
-		DryRun:            false,
-	}, oldDev, oldIP)
-
-	// Step 5: Optional controlled business-recovery probe through the proxy.
-	if c.prober != nil && c.cfg.Handoff != nil && c.cfg.Handoff.ReadinessProbe != nil {
-		if !c.isSuperseded(gen) {
-			pr := c.prober.Probe(ctx, c.cfg, trig.ObservedAt)
-			ev.ProxyTCPMS = pr.ProxyTCPMS
-			ev.ProxyReadyMS = pr.ProxyReadyMS
-			if pr.Attempted {
-				if pr.Succeeded {
-					if ev.Confidence != ConfidenceDegraded {
-						ev.Confidence = ConfidenceConfirmed
-					}
-				} else {
-					ev.Confidence = pr.Confidence
-					ev.ConfidenceReason = pr.ConfidenceReason
-				}
-			} else if pr.Confidence == ConfidenceDegraded {
-				ev.Confidence = ConfidenceDegraded
-				ev.ConfidenceReason = pr.ConfidenceReason
+	if c.prober != nil && c.hcfg.ReadinessProbe != nil && !c.isSuperseded(gen) && ctx.Err() == nil {
+		pr := c.prober.Probe(ctx, c.cfg, trig.ObservedAt)
+		if c.isSuperseded(gen) || ctx.Err() != nil {
+			ev.Action = "aborted_superseded"
+			ev.Confidence = ConfidenceUnobserved
+			ev.ConfidenceReason = "probe_cancelled"
+		} else {
+			ev.LocalProxyTCPMS, ev.ProxyTCPMS, ev.ProxyReadyMS = pr.LocalProxyTCPMS, pr.ProxyTCPMS, pr.ProxyReadyMS
+			if !pr.Succeeded {
+				ev.Confidence = pr.Confidence
+				ev.ConfidenceReason = joinUnique([]string{ev.ConfidenceReason, pr.ConfidenceReason})
 			}
 		}
 	}
-
 	return &ev
+}
+
+func usableTarget(snap Snapshot, dev string, idx int) bool {
+	st, ok := snap.Uplinks[dev]
+	return ok && snap.ActiveUplinkDevice() == dev && idx > 0 && st.Ifindex == idx && st.Present && st.Up && st.Carrier && st.IPv4.Is4()
 }
 
 func (c *Coordinator) scheduleFailbackDrain(
@@ -522,6 +537,11 @@ func (c *Coordinator) scheduleFailbackDrain(
 ) {
 	drainCtx, cancel := context.WithCancel(parentCtx)
 	c.mu.Lock()
+	if c.transitionGen != gen || parentCtx.Err() != nil {
+		c.mu.Unlock()
+		cancel()
+		return
+	}
 	if c.drainCancel != nil {
 		c.drainCancel()
 	}
@@ -608,136 +628,67 @@ func (c *Coordinator) runFailbackDrainCleanup(
 	}
 	ev.GuardStatus = GuardStatusVerified
 
-	// On failback, the backup uplink (e.g. corporate wired) is still UP and carries intranet/management traffic.
-	// Only clean residual sockets strictly scoped to known approved ProxyEndpoints.
-	proxyEndpoints := c.hcfg.ProxyEndpointPrefixes()
-	if len(proxyEndpoints) == 0 {
-		ev.Action = "failback_drain_skipped"
-		ev.SkipReason = "proxy_endpoints_unconfigured"
-		ev.Confidence = ConfidenceDegraded
-		ev.ConfidenceReason = "cannot_isolate_backup_proxy_sockets_without_proxy_endpoints"
+	if ctx.Err() != nil || c.isSuperseded(gen) || !usableTarget(snap, newDev, newIdx) || g.Ifindex != newIdx {
+		ev.Action = "aborted_superseded"
+		ev.SkipReason = "stale_drain"
+		ev.Confidence = ConfidenceUnobserved
 		return &ev
 	}
-
-	c.executeActiveCleanup(ctx, &ev, CleanupRequest{
-		OldDevice:         oldDev,
-		OldSourceIP:       oldIP,
-		ProxyProcesses:    c.hcfg.EffectiveProxyProcesses(),
-		ProtectedPrefixes: c.hcfg.ProtectedPrefixList(),
-		OnlyDestinations:  proxyEndpoints,
-		DryRun:            false,
-	}, oldDev, oldIP)
-	ev.Action = "failback_drain_cleanup"
+	ev.Action = "failback_drain_preview"
+	ev.Confidence = ConfidenceEstimated
+	c.previewConnections(ctx, &ev, oldDev, oldIP)
 	return &ev
 }
 
-func (c *Coordinator) populateDryRunCandidates(ctx context.Context, ev *Event, direction, oldDev string, oldIP netip.Addr) {
-	var onlyDst []netip.Prefix
-	if direction == DirectionFailback {
-		onlyDst = c.hcfg.ProxyEndpointPrefixes()
+// previewConnections has no authority to close a socket or proxy session.
+// Socket candidates, matching conntrack rows and Mihomo hints overlap and
+// therefore must not be summed. Only the separate reconnect helper pins fds.
+func (c *Coordinator) previewConnections(ctx context.Context, ev *Event, oldDev string, oldIP netip.Addr) {
+	reasons := []string{}
+	if ev.SkipReason != "" {
+		reasons = append(reasons, ev.SkipReason)
 	}
-	if c.cleaner != nil && oldIP.IsValid() {
-		if direction == DirectionFailback && len(onlyDst) == 0 {
-			ev.SkipReason = "proxy_endpoints_unconfigured"
-		} else {
-			res := c.cleaner.InspectAndClean(ctx, CleanupRequest{
-				OldDevice:         oldDev,
-				OldSourceIP:       oldIP,
-				ProxyProcesses:    c.hcfg.EffectiveProxyProcesses(),
-				ProtectedPrefixes: c.hcfg.ProtectedPrefixList(),
-				OnlyDestinations:  onlyDst,
-				DryRun:            true,
-			})
-			ev.CandidateCount += res.SocketCandidates + res.ConntrackCandidates
-			ev.RemainingCount = ev.CandidateCount
-			if res.SkippedReason != "" && ev.SkipReason == "" {
-				ev.SkipReason = res.SkippedReason
-			}
+	hosts, err := endpointHosts(&c.hcfg)
+	switch {
+	case !oldIP.Is4():
+		reasons = append(reasons, "old_source_ip_unknown")
+	case err != nil:
+		reasons = append(reasons, "proxy_endpoints_not_hosts")
+	case len(hosts) == 0:
+		reasons = append(reasons, "proxy_endpoints_unconfigured")
+	case c.cleaner != nil:
+		res := c.cleaner.InspectAndClean(ctx, CleanupRequest{
+			OldDevice: oldDev, OldSourceIP: oldIP, ProxyProcesses: c.hcfg.EffectiveProxyProcesses(),
+			ProtectedPrefixes: c.hcfg.ProtectedPrefixList(), OnlyDestinations: hosts, DryRun: true,
+		})
+		ev.CandidateCount = res.SocketCandidates
+		ev.RemainingCount = res.SocketCandidates
+		ev.ConntrackMatches = res.ConntrackCandidates
+		if res.SkippedReason != "" {
+			reasons = append(reasons, res.SkippedReason)
+		}
+		if res.Error != "" {
+			reasons = append(reasons, "kernel_inspection_error")
 		}
 	}
-	if c.mihomo != nil {
-		if snap, err := c.mihomo.Connections(ctx); err == nil {
-			attr := proxy.AttributeMihomoConnections(snap.Connections, proxy.AttributionRequest{
-				OldDevice:         oldDev,
-				OldSourceIP:       oldIP,
-				ProtectedPrefixes: c.hcfg.ProtectedPrefixList(),
-			})
-			ev.CandidateCount += len(attr.MatchedIDs)
-			if attr.SkipReason != "" && ev.SkipReason == "" {
-				ev.SkipReason = attr.SkipReason
-			}
-		}
-	}
-}
-
-func (c *Coordinator) executeActiveCleanup(ctx context.Context, ev *Event, req CleanupRequest, oldDev string, oldIP netip.Addr) {
-	ev.Action = "targeted_cleanup"
-	degradedReasons := []string{}
-
-	// 1. Kernel-level strictly attributed old-source proxy socket & conntrack cleanup.
-	if c.cleaner != nil {
-		if !oldIP.IsValid() {
-			degradedReasons = append(degradedReasons, "old_source_ip_unknown")
-			ev.SkipReason = "old_source_ip_unknown"
-		} else {
-			res := c.cleaner.InspectAndClean(ctx, req)
-			ev.CandidateCount += res.SocketCandidates + res.ConntrackCandidates
-			ev.SocketClosedCount = res.SocketsClosed
-			ev.ConntrackClosedCount = res.ConntrackClosed
-			ev.ClosedCount += res.SocketsClosed + res.ConntrackClosed
-			ev.RemainingCount += res.SocketsRemaining + res.ConntrackRemaining
-			if res.SkippedReason != "" {
-				degradedReasons = append(degradedReasons, res.SkippedReason)
-				if ev.SkipReason == "" {
-					ev.SkipReason = res.SkippedReason
-				}
-			}
-			if res.Error != "" {
-				degradedReasons = append(degradedReasons, "kernel_cleanup_error")
-			}
-		}
-	}
-
-	// 2. External Mihomo controller attribution & targeted per-ID deletion (never guesses, never bulk-deletes).
-	if c.mihomo != nil {
+	if c.mihomo != nil && ctx.Err() == nil {
 		snap, err := c.mihomo.Connections(ctx)
 		if err != nil {
-			degradedReasons = append(degradedReasons, "mihomo_connections_error")
-			if ev.SkipReason == "" {
-				ev.SkipReason = "mihomo_controller_unavailable"
-			}
+			reasons = append(reasons, "mihomo_controller_unavailable")
 		} else {
 			attr := proxy.AttributeMihomoConnections(snap.Connections, proxy.AttributionRequest{
-				OldDevice:         oldDev,
-				OldSourceIP:       oldIP,
-				ProtectedPrefixes: c.hcfg.ProtectedPrefixList(),
+				OldDevice: oldDev, OldSourceIP: oldIP, ProtectedPrefixes: c.hcfg.ProtectedPrefixList(),
 			})
-			ev.CandidateCount += len(attr.MatchedIDs)
-			if len(attr.MatchedIDs) > 0 {
-				closeRep := c.mihomo.CloseAndVerify(ctx, attr.MatchedIDs)
-				ev.MihomoClosedCount = closeRep.Closed
-				ev.ClosedCount += closeRep.Closed
-				ev.RemainingCount += closeRep.Remaining
-				if !closeRep.Verified || closeRep.Failed > 0 || closeRep.Remaining > 0 {
-					degradedReasons = append(degradedReasons, "mihomo_close_incomplete")
-				}
-			}
-			if attr.UnattributableCount > 0 {
-				// Never report skipped unattributable Mihomo sessions as succeeded.
-				ev.RemainingCount += attr.UnattributableCount
-				if ev.SkipReason == "" {
-					ev.SkipReason = attr.SkipReason
-				}
-				degradedReasons = append(degradedReasons, attr.SkipReason)
+			ev.MihomoHints = len(attr.MatchedIDs)
+			if attr.SkipReason != "" {
+				reasons = append(reasons, attr.SkipReason)
 			}
 		}
 	}
-
-	if len(degradedReasons) > 0 {
+	if len(reasons) > 0 {
+		ev.SkipReason = reasons[0]
+		ev.ConfidenceReason = joinUnique(reasons)
 		ev.Confidence = ConfidenceDegraded
-		ev.ConfidenceReason = joinUnique(degradedReasons)
-	} else {
-		ev.Confidence = ConfidenceConfirmed
 	}
 }
 

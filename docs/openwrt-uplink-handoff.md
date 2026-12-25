@@ -1,23 +1,22 @@
 # OpenWrt Dual-Uplink Handoff & Fail-Closed Guard Guide
 
-This document covers configuration, CLI usage, legacy failover handover, generic structured event logging, isolated fault-injection testing, and rollback for Clatch's routed-WAN uplink handoff feature on OpenWrt.
+Use `clatch handoff` to observe which uplink the kernel selects, check the Clatch guard and preview old proxy connections. An external route manager such as kmwan remains responsible for choosing the WAN and deciding when to switch back.
 
-## Scope & Safety Defaults
+**Handoff never closes connections**, including when configured as active. The separate [reconnect helper](openwrt-reconnect.md) can retire confirmed TCP sockets with explicit authorization, a pinned core executable and exact IP and port pairs. Run only one connection retirement service.
 
-- **Target topology**: OpenWrt routed-WAN gateways with two or more physical uplinks sharing one Clatch direct whitelist (`policy.json`), running an externally managed Mihomo core (such as OpenClash).
-- **Disabled by default**: Omitting `handoff` or setting `"mode": "disabled"` keeps legacy Clatch routed-WAN behavior completely unchanged.
-- **Observe-first & handover gate**: Setting `"mode": "observe"` never modifies routes, sockets, conntrack, firewall tables, or proxy state. Even if `"mode": "active"` is configured, Clatch enforces `"handover_confirmed": true` before executing any active cleanup; otherwise it safely downgrades to read-only observation (`action="skipped_handover_unconfirmed"`).
-- **External Mihomo isolation**: External OpenClash/Mihomo is never validated against Clatch's single-arm managed-proxy contract (`routing-mark=128` / `clatch-tun`). Clatch talks only to a loopback controller endpoint, reads credentials from a restricted local file (`0600`/`0640`) or local UCI option without exposing secrets in CLI arguments or logs, and never calls bulk `DELETE /connections`.
+## Operating modes
 
-## P0 Fail-Closed Guarantees Across Hotplug & Switchovers
+- Omit `handoff` or set `mode` to `disabled` to retain the usual routed guard.
+- Use `observe` to preview transitions. The coordinator reads link state, routes, guard status and optional proxy metadata. It may write its own event log. It never changes network policy or initiates a readiness probe in this mode.
+- Set both `mode` to `active` and `handover_confirmed` to `true` only on a prepared routed gateway. This permits independent guard quarantine and optional HTTP probes after a verified switch. Missing confirmation keeps the coordinator in observation mode. A CLI override may reduce privileges but cannot elevate an observe configuration to active.
 
-1. **Dual-layer kernel enforcement**: Both `wan_egress` (TCX eBPF) and `inet clatch_routed_wan` (nftables `forward` + `postrouting` default drop) inspect destination IPv4 on every packet of both new and existing flows (TCP, UDP, QUIC, DNS) and reject non-link-control IPv6 regardless of proxy process, port, mark, or conntrack state.
-2. **Pre-address attach**: Each uplink uses `clatch_dhcp` or `clatch_static` so `clatch guard prepare` installs TCX and nftables before netifd publishes an IP address or default route.
-3. **Independent shared + per-uplink verification**:
-   - `VerifyRoutedTarget` and `RoutedStatus` separate shared rules (`clatch_routed_wan`, UCI offloading, `bridger`, kernel flowtables) from each uplink's physical state (`verified`, `absent`, `unprotected`).
-   - An unplugged primary USB device (`absent`) does not block verification, stats, resume, or operation of a healthy verified backup uplink.
-   - Same-name USB re-enumeration allocates a new `ifindex`-keyed bpffs pin directory and validates `LinkInfo.Ifindex == current ifindex`.
-4. **Independent fail-closed quarantine**: If a **present** configured uplink fails guard preparation or target verification, Clatch installs `table inet clatch_routed_quarantine` dropping `forward` and `postrouting` traffic solely on that unprotected interface while keeping healthy verified uplinks unaffected. Quarantine for that device is cleared only after `clatch guard prepare` or verification succeeds.
+## Guard prerequisites
+
+Use `clatch_dhcp` or `clatch_static` on every managed WAN. Both the TCX egress guard and the shared `inet clatch_routed_wan` nftables policy must be installed before netifd publishes addresses. Verify the physical devices, disable incompatible acceleration and configure the same approved direct policy on both uplinks. Listing a peer under `proxy_endpoints` grants no permission to connect to it.
+
+A missing USB interface can coexist with a verified wired uplink. After hotplug, check the replacement ifindex and the corresponding TCX pin. A confirmed active configuration permits `inet clatch_routed_quarantine` to block unverified devices. A shared failure can affect both uplinks. An error applying quarantine requires investigation. Do not infer egress safety from a log entry or the presence of a route.
+
+The daemon monitors transitions. Starting it records a baseline. Always run a separate guard status check before enabling traffic.
 
 ## Configuration
 
@@ -33,12 +32,12 @@ Key fields under `handoff`:
 |---|---|---|
 | `mode` | `disabled`, `observe`, or `active` | `disabled` |
 | `primary_network` / `backup_network` | Logical UCI network names from `uplinks` used to classify `failover` vs `failback` | unset (`switch`) |
-| `handover_confirmed` | Must be `true` after disabling legacy script cleanup before `active` mutates connections | `false` |
+| `handover_confirmed` | Explicit consent for active guard and readiness operations | `false` |
 | `protected_prefixes` | Destination CIDRs never terminated (e.g., corporate intranet, management, log collectors) | empty |
-| `proxy_endpoints` | Approved IPv4 proxy upstream endpoints used to verify actual proxy routing and scope failback drain cleanup | empty |
+| `proxy_endpoints` | Proxy IPv4 /32 hosts used for route checks and candidate inspection | empty |
 | `proxy_processes` | External proxy process names matched when inspecting kernel sockets | `["mihomo", "clash"]` |
 | `debounce_ms` | Coalescing window for rapid link/route flaps (`50..10000`) | `250` |
-| `failback_drain_sec` | Bounded drain window on failback (`0` disables failback cleanup, max `600`) | `0` |
+| `failback_drain_sec` | Delay before a residual socket preview on failback (`0` disables the preview, max `600`) | `0` |
 | `event_log` / `event_log_max_bytes` | Optional local rotated NDJSON event file (`0600`, `.1` rotation) | unset / `131072` |
 | `mihomo` | Loopback controller (`controller`, `secret_file` or `secret_uci_option`, `timeout_ms`, `max_retries`) | unset |
 | `readiness_probe` | Controlled proxy probe (`proxy_url`, `target_url`, `target_ip`, `timeout_ms`, `max_window_ms`, `retry_interval_ms`); target must be outside the direct whitelist | unset |
@@ -59,41 +58,20 @@ clatch handoff run --config /etc/clatch/config.json --mode observe --json
 clatch handoff probe --config /etc/clatch/config.json --json
 ```
 
-## Mihomo Attribution & Honest Degradation
+## Interpreting evidence
 
-Standard Mihomo builds (for example `meta` `alpha-gbc76c13`) return downstream client metadata in `GET /connections` (`sourceIP`, `destinationIP`, `host`, `chains`, `rule`) without exposing the upstream outbound interface or upstream local source IP.
+- `proxy_endpoints` takes individual IPv4 /32 entries for route checks. Configure a small representative list of dedicated peers. If any route is missing, split across devices or unsupported, the coordinator withholds the proxy route. Without configured peers, the default route remains observable but socket preview is unavailable.
+- `candidate_count` counts socket rows attributed by process name, old local IP and configured peer, excluding protected destinations. `remaining_count` mirrors this preview. `conntrack_matches` counts exact original five-tuples matching those rows. The NAT reply address alone proves no affiliation. These counts overlap.
+- `mihomo_hints` records logical sessions with consistent explicit outbound metadata. A generic interface name, client source address, domain or proxy chain cannot prove egress. The coordinator only calls `GET /version` and `GET /connections` on a loopback controller. Use a private local token file or a UCI option. Missing attribution or unavailable tools yield degraded observations. No socket destruction, conntrack deletion or API DELETE follows.
+- For the optional readiness probe, use a numeric loopback HTTP or SOCKS proxy and a controlled target outside the direct whitelist. Transparent mode is rejected at runtime because interception cannot be proven. An IPv4 literal must match any supplied `target_ip`. A hostname requires HTTPS and an explicit IPv4 pin. The client uses that IP for the tunnel and the original hostname for TLS and Host. The launch and current on-disk policies are checked before a probe. Restart after changing the configuration.
+- A 2xx response through the local proxy confirms an HTTP response. A redirect is not success. `local_proxy_tcp_ms` measures the local listener connection. `proxy_tcp_ms` is omitted because the client cannot see the upstream handshake. Verify the actual new egress independently, particularly with multiplexed connections. Neither a 2xx response nor the offline policy check proves the kernel enforced the intended route.
 
-Clatch enforces the following rules:
-1. **Kernel-level precision cleanup (high confidence)**: Matches exact IPv4 4-tuples from `ss` owned by `proxy_processes` with `src == old_uplink_ip` (excluding `protected_prefixes`, and on failback additionally restricted to `proxy_endpoints`) and destroys them in batches via `ss -K`, followed by destination-scoped `conntrack -D` entries. New-uplink connections and protected intranet/management sessions are never touched. Note: `ss -K` requires Linux kernel `CONFIG_INET_DIAG_DESTROY=y`; if the running kernel omits `inet_diag_destroy`, Clatch detects `Operation not supported` and reports `skip_reason="sock_destroy_unsupported"` + `confidence="degraded"` rather than silently ignoring it.
-2. **Mihomo API evidence-only deletion**: Only calls per-ID `DELETE /connections/{id}` when a connection carries explicit outbound interface or source IP attribution matching the old uplink, then re-queries `GET /connections` to verify closure.
-3. **Never guess, never bulk-delete**: When `/connections` lacks egress attribution fields, Clatch skips API deletion and explicitly records `skip_reason="mihomo_attribution_unavailable"` and `confidence="degraded"` rather than misreporting skipped entries as successful.
+## Activation and rollback
 
-## Legacy Failover Script Handover & Mutual Exclusion
-
-Existing router failover scripts (such as `uplink-failover`) keep owning **route selection** in v1, while Clatch owns **guard verification and connection cleanup** once `active` mode is enabled.
-
-> **Important**: Simply setting `CLASH_FLUSH_ON_FAILOVER=0` in `uplink-failover` is **insufficient**, because `flush_stale_connections()` still unconditionally executes `ss -K` and `conntrack -D`.
-
-### Handover Procedure
-
-1. **Stage 1 (Observe-only validation)**:
-   - Keep `uplink-failover` unchanged.
-   - Configure Clatch with `"mode": "observe"`, `"handover_confirmed": false`.
-   - Start `clatch handoff run` and confirm zero side effects (`action="observe_only"`).
-2. **Stage 2 (Disable ALL legacy connection cleanup)**:
-   - Add an explicit guard in `uplink-failover` (e.g., `FLUSH_STALE_ON_FAILOVER=0` guarding the entire `flush_stale_connections` body, plus `CLASH_FLUSH_ON_FAILOVER=0`) so `uplink-failover` only manages default-route metrics and never runs `ss -K`, `conntrack -D`, or `DELETE /connections`.
-   - Verify with a test transition in `observe` mode that `uplink-failover` logs route switch only and does not flush sockets/conntrack/Mihomo.
-3. **Stage 3 (Enable Clatch active handoff)**:
-   - Set `"mode": "active"` and `"handover_confirmed": true` in `/etc/clatch/config.json`.
-   - Validate config: `clatch config check --config /etc/clatch/config.json`.
-   - Restart the Clatch handoff service and verify `clatch handoff status --json` shows `"effective_mode": "active"`.
-
-### Rollback Procedure
-
-1. Stop the Clatch handoff daemon (or set `"mode": "observe"` / `"disabled"` and `"handover_confirmed": false`).
-2. Existing Clatch P0 guard (`clatch_routed_wan` nftables + WAN TCX eBPF) remains continuously active throughout rollback.
-3. If needed, restore `uplink-failover`'s previous cleanup toggle (`FLUSH_STALE_ON_FAILOVER=1`) and restart `uplink-failover`.
-4. Verify guard integrity: `clatch status --config /etc/clatch/config.json --strict`.
+1. Keep the existing route manager. Verify `clatch status --config /etc/clatch/config.json --strict`, then run the observer and compare both switch directions with kernel route lookups.
+2. Before enabling a reconnect helper, disable every legacy connection cleanup path. Inspect the entire failover script. Turning off a controller flush alone may leave broad socket and conntrack deletion enabled.
+3. To use quarantine and controlled probes, validate the active configuration with `clatch config check --config /etc/clatch/config.json`, restart the handoff daemon and inspect `clatch handoff status --json`. Test active mode in an isolated lab first.
+4. To stop optional TCP retirement, follow the [reconnect rollback](openwrt-reconnect.md#explicit-activation-and-rollback). To stop active handoff, stop the daemon and revert the persisted mode and confirmation. A foreground `--mode observe` override does not disable guard preparation by netifd. Verify and recover any affected uplinks under the active guard before leaving active mode. Check the live guard again. Do not remove filtering tables to restore connectivity.
 
 ## Generic Structured Event Log Contract (NDJSON)
 
@@ -116,16 +94,17 @@ Sanitized sample event:
   "old_uplink": {"network": "wan_primary", "device": "eth2", "ifindex": 7},
   "new_uplink": {"network": "wan", "device": "eth0", "ifindex": 2},
   "guard_status": "verified",
-  "action": "targeted_cleanup",
-  "candidate_count": 6,
-  "closed_count": 6,
-  "remaining_count": 12,
-  "socket_closed_count": 3,
-  "conntrack_closed_count": 3,
+  "action": "failover_preview",
+  "candidate_count": 3,
+  "conntrack_matches": 3,
+  "closed_count": 0,
+  "remaining_count": 3,
+  "socket_closed_count": 0,
+  "conntrack_closed_count": 0,
   "mihomo_closed_count": 0,
   "skip_reason": "mihomo_attribution_unavailable",
-  "route_seen_ms": 14,
-  "proxy_tcp_ms": 112,
+  "route_seen_ms": 265,
+  "local_proxy_tcp_ms": 302,
   "proxy_ready_ms": 384,
   "confidence": "degraded",
   "confidence_reason": "mihomo_attribution_unavailable",
@@ -134,10 +113,7 @@ Sanitized sample event:
 }
 ```
 
-Key contract guarantees:
-- **No secrets or user payloads**: Bearer tokens, subscription URLs, client IPs, user destination hosts/IPs, and full connection tuples are never written.
-- **No zero-imputation**: Missing timings (`proxy_tcp_ms`, `proxy_ready_ms`, `drain_ms`) are omitted (`null`), never recorded as `0`.
-- **No false leak claims**: `kernel_guard_drops_delta` reports local TCX drop counter deltas; `external_leak_verification` remains `"unverified"` unless proven by external packet capture outside both WAN interfaces.
+Timing starts at the first observed notification in a debounce window. It excludes any earlier hardware or upstream outage. Missing timings are omitted. `kernel_guard_drops_delta` describes local counters. External leak verification remains unverified without independent capture.
 
 ## Isolated Lab Verification & Acceptance Procedure
 
@@ -154,6 +130,6 @@ Live Linux/OpenWrt kernel paths (**cannot be proven offline**) must be verified 
    - Confirm unplugging primary USB keeps backup uplink verified (`clatch handoff status` / `clatch status`) and uninterrupted.
    - Inject guard prepare failure on one interface; confirm `inet clatch_routed_quarantine` blocks only the unprotected device while verified backup remains usable.
 3. **P1 Recovery & Flapping Comparison**:
-   - Compare legacy `uplink-failover` cleanup vs Clatch `active` handoff under identical load across repeated failover/failback cycles using a continuously retrying client through the proxy targeting a direct-forbidden endpoint.
+   - Compare the same external route manager with and without the optional reconnect helper. Use a continuously retrying client through the proxy targeting a direct-forbidden endpoint. Record the actual egress for every successful response.
    - Report sample count, success rate, timeout count, P50/P95 recovery latency (target: physical disconnect to first successful proxied response P95 < 2s, measured without dropping failed samples), and residual connections.
    - Verify rapid flapping, duplicate notifications, controller timeouts, and protected corporate/management sessions suffer zero duplicate cleanups and zero collateral drops.

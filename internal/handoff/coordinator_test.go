@@ -178,6 +178,7 @@ func snapWANAfterUSBUnplug() Snapshot {
 
 func TestCoordinatorObserveModeZeroSideEffects(t *testing.T) {
 	cfg := testRoutedConfig(t, &policy.UplinkHandoffConfig{
+		ProxyEndpoints:    []string{"198.51.100.10/32"},
 		Mode:              policy.HandoffModeObserve,
 		PrimaryNetwork:    "USB",
 		BackupNetwork:     "wan",
@@ -213,7 +214,7 @@ func TestCoordinatorObserveModeZeroSideEffects(t *testing.T) {
 	if ev.Action != "observe_only" || ev.Direction != DirectionFailover || ev.EffectiveMode != policy.HandoffModeObserve {
 		t.Fatalf("unexpected observe event: %+v", ev)
 	}
-	if ev.ClosedCount != 0 || ev.CandidateCount != 6 {
+	if ev.ClosedCount != 0 || ev.CandidateCount != 4 || ev.ConntrackMatches != 2 || ev.RemainingCount != 4 {
 		t.Fatalf("observe mode must not close connections, got closed=%d candidates=%d", ev.ClosedCount, ev.CandidateCount)
 	}
 	if len(cl.calls) != 1 || !cl.calls[0].DryRun {
@@ -229,6 +230,7 @@ func TestCoordinatorObserveModeZeroSideEffects(t *testing.T) {
 
 func TestCoordinatorUnconfirmedHandoverStaysReadOnly(t *testing.T) {
 	cfg := testRoutedConfig(t, &policy.UplinkHandoffConfig{
+		ProxyEndpoints:    []string{"198.51.100.10/32"},
 		Mode:              policy.HandoffModeActive,
 		HandoverConfirmed: false,
 		PrimaryNetwork:    "USB",
@@ -281,6 +283,7 @@ func TestCoordinatorQuarantinesUnprotectedTarget(t *testing.T) {
 
 func TestCoordinatorActiveFailoverDegradesHonestWhenMihomoLacksEvidence(t *testing.T) {
 	cfg := testRoutedConfig(t, &policy.UplinkHandoffConfig{
+		ProxyEndpoints:    []string{"198.51.100.10/32"},
 		Mode:              policy.HandoffModeActive,
 		HandoverConfirmed: true,
 		PrimaryNetwork:    "USB",
@@ -313,13 +316,13 @@ func TestCoordinatorActiveFailoverDegradesHonestWhenMihomoLacksEvidence(t *testi
 	if ev == nil {
 		t.Fatal("expected failover event")
 	}
-	if ev.SocketClosedCount != 3 || ev.ConntrackClosedCount != 3 || ev.MihomoClosedCount != 0 {
+	if ev.ClosedCount != 0 || ev.SocketClosedCount != 0 || ev.ConntrackClosedCount != 0 || ev.MihomoClosedCount != 0 || len(cl.calls) != 1 || !cl.calls[0].DryRun {
 		t.Fatalf("unexpected cleanup counts: %+v", ev)
 	}
 	if len(mh.closedIDs) != 0 {
 		t.Fatalf("must not delete unattributable Mihomo connections: %v", mh.closedIDs)
 	}
-	if ev.SkipReason != "mihomo_attribution_unavailable" || ev.Confidence != ConfidenceDegraded || ev.RemainingCount != 1 {
+	if ev.SkipReason != "mihomo_attribution_unavailable" || ev.Confidence != ConfidenceDegraded || ev.RemainingCount != 3 {
 		t.Fatalf("expected honest degradation when Mihomo lacks egress evidence, got %+v", ev)
 	}
 	if ev.KernelGuardDropsDelta != 3 || ev.ExternalLeakVerification != "unverified" {
@@ -329,6 +332,7 @@ func TestCoordinatorActiveFailoverDegradesHonestWhenMihomoLacksEvidence(t *testi
 
 func TestCoordinatorActiveFailoverWithMihomoAttributionEvidence(t *testing.T) {
 	cfg := testRoutedConfig(t, &policy.UplinkHandoffConfig{
+		ProxyEndpoints:    []string{"198.51.100.10/32"},
 		Mode:              policy.HandoffModeActive,
 		HandoverConfirmed: true,
 		PrimaryNetwork:    "USB",
@@ -357,11 +361,11 @@ func TestCoordinatorActiveFailoverWithMihomoAttributionEvidence(t *testing.T) {
 
 	sn.set(snapWANAfterUSBUnplug())
 	ev := coord.ProcessNow(context.Background(), 0, TransitionTrigger{Origin: OriginNetlinkLinkDown})
-	if ev == nil || ev.MihomoClosedCount != 1 || ev.Confidence != ConfidenceConfirmed {
-		t.Fatalf("expected confirmed targeted Mihomo close, got %+v", ev)
+	if ev == nil || ev.Action != "failover_preview" || ev.MihomoHints != 1 || ev.MihomoClosedCount != 0 || ev.Confidence != ConfidenceEstimated {
+		t.Fatalf("expected one unverified Mihomo hint without mutation, got %+v", ev)
 	}
-	if len(mh.closedIDs) != 1 || len(mh.closedIDs[0]) != 1 || mh.closedIDs[0][0] != "old-usb" {
-		t.Fatalf("expected only old-usb to be closed, got %v", mh.closedIDs)
+	if len(mh.closedIDs) != 0 || len(cl.calls) != 1 || !cl.calls[0].DryRun || len(cl.calls[0].OnlyDestinations) != 1 {
+		t.Fatalf("active mode must only preview scoped old-uplink sockets, got %v %v", mh.closedIDs, cl.calls)
 	}
 }
 
@@ -413,10 +417,10 @@ func TestCoordinatorFailbackDrainAndCancelOnFlap(t *testing.T) {
 		t.Fatalf("expected failback drain cleanup event, got %d events", len(events))
 	}
 	drainEv := events[1]
-	if drainEv.Action != "failback_drain_cleanup" || drainEv.DrainMS == nil || *drainEv.DrainMS < 900 {
+	if drainEv.Action != "failback_drain_preview" || drainEv.DrainMS == nil || *drainEv.DrainMS < 900 || drainEv.ClosedCount != 0 {
 		t.Fatalf("unexpected drain event: %+v", drainEv)
 	}
-	if len(cl.calls) != 1 || len(cl.calls[0].OnlyDestinations) != 1 || cl.calls[0].OldSourceIP != netip.MustParseAddr("192.168.6.20") {
+	if len(cl.calls) != 1 || !cl.calls[0].DryRun || len(cl.calls[0].OnlyDestinations) != 1 || cl.calls[0].OldSourceIP != netip.MustParseAddr("192.168.6.20") {
 		t.Fatalf("failback drain must strictly scope cleanup to backup IP and proxy endpoints: %+v", cl.calls)
 	}
 }
@@ -542,7 +546,7 @@ tcp      6 431999 ESTABLISHED src=192.168.6.20 dst=198.51.100.10 sport=52000 dpo
 		t.Fatalf("unexpected ss kill batch: %v", batches)
 	}
 	ctArgs := BuildConntrackDeleteArgs(ctFiltered, netip.MustParseAddr("192.168.11.2"))
-	if len(ctArgs) != 1 || strings.Join(ctArgs[0], " ") != "-D -p tcp -s 192.168.11.2 -d 198.51.100.10" {
+	if len(ctArgs) != 1 || strings.Join(ctArgs[0], " ") != "-D -p tcp -s 192.168.11.2 -d 198.51.100.10 --sport 41000 --dport 443" {
 		t.Fatalf("unexpected conntrack delete args: %v", ctArgs)
 	}
 }

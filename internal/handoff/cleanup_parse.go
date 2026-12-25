@@ -191,13 +191,13 @@ func ParseConntrackEntries(output string) []ConntrackEntry {
 					seenReply = true
 				}
 			case "sport":
-				if e.OrigSPort == 0 {
+				if !seenReply && e.OrigSPort == 0 {
 					if p, err := strconv.ParseUint(v, 10, 16); err == nil {
 						e.OrigSPort = uint16(p)
 					}
 				}
 			case "dport":
-				if e.OrigDPort == 0 {
+				if !seenReply && e.OrigDPort == 0 {
 					if p, err := strconv.ParseUint(v, 10, 16); err == nil {
 						e.OrigDPort = uint16(p)
 					}
@@ -211,8 +211,8 @@ func ParseConntrackEntries(output string) []ConntrackEntry {
 	return out
 }
 
-// FilterConntrack selects only conntrack entries tied to OldSourceIP (either local orig src or
-// masqueraded reply dst), excluding ProtectedPrefixes and respecting OnlyDestinations when set.
+// FilterConntrack rejects forwarded LAN flows. NAT reply destinations are
+// shared with unrelated connections and are never ownership evidence.
 func FilterConntrack(entries []ConntrackEntry, req CleanupRequest) []ConntrackEntry {
 	if !req.OldSourceIP.IsValid() {
 		return nil
@@ -220,7 +220,7 @@ func FilterConntrack(entries []ConntrackEntry, req CleanupRequest) []ConntrackEn
 	oldIP := req.OldSourceIP.Unmap()
 	out := make([]ConntrackEntry, 0, len(entries))
 	for _, e := range entries {
-		if e.OrigSrc != oldIP && e.ReplyDst != oldIP {
+		if e.OrigSrc != oldIP {
 			continue
 		}
 		dstPrefix := netip.PrefixFrom(e.OrigDst, 32)
@@ -233,6 +233,37 @@ func FilterConntrack(entries []ConntrackEntry, req CleanupRequest) []ConntrackEn
 		out = append(out, e)
 	}
 	return out
+}
+
+// SocketConntrackMatches counts corroborating original tuples only. A match
+// is part of the socket preview, not an additional connection to close.
+func SocketConntrackMatches(entries []ConntrackEntry, sockets []SocketEntry) int {
+	type tuple struct {
+		proto        string
+		src, dst     netip.Addr
+		sport, dport uint16
+	}
+	set := make(map[tuple]bool, len(sockets))
+	for _, s := range sockets {
+		set[tuple{s.Proto, s.LocalIP, s.PeerIP, s.LocalPort, s.PeerPort}] = true
+	}
+	var count int
+	for _, e := range entries {
+		key := tuple{e.Proto, e.OrigSrc, e.OrigDst, e.OrigSPort, e.OrigDPort}
+		if set[key] {
+			count++
+			delete(set, key)
+		}
+	}
+	return count
+}
+
+func endpointHosts(h *policy.UplinkHandoffConfig) ([]netip.Prefix, error) {
+	if h == nil || len(h.ProxyEndpoints) == 0 {
+		return nil, nil
+	}
+	// Preserve adjacent /32 hosts. A collapsed CIDR would only query its first IP.
+	return policy.ParseHosts(h.ProxyEndpoints)
 }
 
 // IPRouteRecord models one entry from `ip -4 -j route show default` or `ip -4 -j route get`.
@@ -282,9 +313,8 @@ func ParseRouteGetDevice(raw []byte) (dev string, ok bool) {
 	return "", false
 }
 
-// BuildSSKillBatches groups filtered 4-tuple sockets by protocol into valid iproute2 `ss -K`
-// argument slices using explicit `and` / `or` filter expressions so dozens of sockets are closed
-// in a few milliseconds without touching non-proxy processes or protected destinations.
+// BuildSSKillBatches models legacy commands for offline comparison only.
+// A historical tuple does not authorize closing a possibly reused socket.
 func BuildSSKillBatches(sockets []SocketEntry, batchSize int) [][]string {
 	if batchSize <= 0 {
 		batchSize = 24
@@ -327,32 +357,31 @@ func BuildSSKillBatches(sockets []SocketEntry, batchSize int) [][]string {
 	return batches
 }
 
-// BuildConntrackDeleteArgs deduplicates filtered conntrack entries by (proto, mode, oldIP, origDst)
-// so hundreds of flows to a few proxy endpoints are removed in a handful of fast `conntrack -D` calls
-// while strictly preserving protected prefixes and other uplinks.
+// BuildConntrackDeleteArgs models exact original tuples for offline comparison.
+// The coordinator never issues these commands.
 func BuildConntrackDeleteArgs(entries []ConntrackEntry, oldIP netip.Addr) [][]string {
 	if !oldIP.IsValid() || len(entries) == 0 {
 		return nil
 	}
 	oldIP = oldIP.Unmap()
 	type ctKey struct {
-		proto string
-		flag  string
-		dst   netip.Addr
+		proto        string
+		dst          netip.Addr
+		sport, dport uint16
 	}
 	seen := make(map[ctKey]bool, len(entries))
 	var out [][]string
 	for _, e := range entries {
-		flag := "-q"
-		if e.OrigSrc == oldIP {
-			flag = "-s"
+		if e.OrigSrc != oldIP || e.OrigSPort == 0 || e.OrigDPort == 0 {
+			continue
 		}
-		k := ctKey{proto: e.Proto, flag: flag, dst: e.OrigDst}
+		k := ctKey{proto: e.Proto, dst: e.OrigDst, sport: e.OrigSPort, dport: e.OrigDPort}
 		if seen[k] {
 			continue
 		}
 		seen[k] = true
-		out = append(out, []string{"-D", "-p", e.Proto, flag, oldIP.String(), "-d", e.OrigDst.String()})
+		out = append(out, []string{"-D", "-p", e.Proto, "-s", oldIP.String(), "-d", e.OrigDst.String(),
+			"--sport", strconv.Itoa(int(e.OrigSPort)), "--dport", strconv.Itoa(int(e.OrigDPort))})
 	}
 	return out
 }

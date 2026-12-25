@@ -57,17 +57,21 @@ type UplinkState struct {
 
 // Snapshot is a point-in-time observation of routed uplinks and actual proxy routing.
 type Snapshot struct {
-	ObservedAt    time.Time              `json:"observed_at"`
-	Origin        string                 `json:"origin"`
-	DefaultDevice string                 `json:"default_device,omitempty"`
-	ProxyDevice   string                 `json:"proxy_device,omitempty"`
-	ProxyRouteVia string                 `json:"proxy_route_via,omitempty"`
-	Uplinks       map[string]UplinkState `json:"uplinks"`
-	KernelDrops   map[string]uint64      `json:"kernel_drops,omitempty"`
+	ObservedAt        time.Time              `json:"observed_at"`
+	Origin            string                 `json:"origin"`
+	DefaultDevice     string                 `json:"default_device,omitempty"`
+	ProxyDevice       string                 `json:"proxy_device,omitempty"`
+	ProxyRouteVia     string                 `json:"proxy_route_via,omitempty"`
+	ProxyRouteUnknown bool                   `json:"proxy_route_unknown,omitempty"`
+	Uplinks           map[string]UplinkState `json:"uplinks"`
+	KernelDrops       map[string]uint64      `json:"kernel_drops,omitempty"`
 }
 
-// ActiveUplinkDevice prefers the verified proxy endpoint route when available, falling back to default route.
+// A missing or split proxy route must never fall back to an unrelated default route.
 func (s Snapshot) ActiveUplinkDevice() string {
+	if s.ProxyRouteUnknown {
+		return ""
+	}
 	if s.ProxyDevice != "" {
 		return s.ProxyDevice
 	}
@@ -84,14 +88,14 @@ type GuardCheckResult struct {
 	Reason      string `json:"reason,omitempty"`
 }
 
-// CleanupRequest describes a strictly scoped, old-uplink-only connection cleanup operation.
+// CleanupRequest describes an old-uplink preview. The Linux implementation
+// rejects any non-dry-run request. Only the separate reconnect command acts.
 type CleanupRequest struct {
 	OldDevice         string
 	OldSourceIP       netip.Addr
 	ProxyProcesses    []string
 	ProtectedPrefixes []netip.Prefix
-	// OnlyDestinations, when non-empty (used on failback drain), further restricts cleanup
-	// exclusively to known approved proxy endpoints so intranet/management/direct flows are untouched.
+	// OnlyDestinations restricts both directions to operator-supplied proxy peers.
 	OnlyDestinations []netip.Prefix
 	DryRun           bool
 }
@@ -115,6 +119,7 @@ type ProbeResult struct {
 	DirectForbidden  bool   `json:"direct_forbidden"`
 	Attempts         int    `json:"attempts"`
 	HTTPStatus       int    `json:"http_status,omitempty"`
+	LocalProxyTCPMS  *int64 `json:"local_proxy_tcp_ms,omitempty"`
 	ProxyTCPMS       *int64 `json:"proxy_tcp_ms,omitempty"`
 	ProxyReadyMS     *int64 `json:"proxy_ready_ms,omitempty"`
 	Confidence       string `json:"confidence"`
@@ -145,6 +150,8 @@ type Event struct {
 	Action      string `json:"action"`
 
 	CandidateCount       int    `json:"candidate_count"`
+	ConntrackMatches     int    `json:"conntrack_matches,omitempty"`
+	MihomoHints          int    `json:"mihomo_hints,omitempty"`
 	ClosedCount          int    `json:"closed_count"`
 	RemainingCount       int    `json:"remaining_count"`
 	SocketClosedCount    int    `json:"socket_closed_count"`
@@ -152,10 +159,11 @@ type Event struct {
 	MihomoClosedCount    int    `json:"mihomo_closed_count"`
 	SkipReason           string `json:"skip_reason,omitempty"`
 
-	RouteSeenMS  *int64 `json:"route_seen_ms,omitempty"`
-	ProxyTCPMS   *int64 `json:"proxy_tcp_ms,omitempty"`
-	ProxyReadyMS *int64 `json:"proxy_ready_ms,omitempty"`
-	DrainMS      *int64 `json:"drain_ms,omitempty"`
+	RouteSeenMS     *int64 `json:"route_seen_ms,omitempty"`
+	LocalProxyTCPMS *int64 `json:"local_proxy_tcp_ms,omitempty"`
+	ProxyTCPMS      *int64 `json:"proxy_tcp_ms,omitempty"`
+	ProxyReadyMS    *int64 `json:"proxy_ready_ms,omitempty"`
+	DrainMS         *int64 `json:"drain_ms,omitempty"`
 
 	Confidence       string `json:"confidence"`
 	ConfidenceReason string `json:"confidence_reason,omitempty"`
@@ -209,7 +217,6 @@ type Cleaner interface {
 type MihomoController interface {
 	Version(ctx context.Context) (proxy.MihomoVersion, error)
 	Connections(ctx context.Context) (proxy.MihomoConnectionsSnapshot, error)
-	CloseAndVerify(ctx context.Context, ids []string) proxy.MihomoCloseReport
 }
 
 type Prober interface {

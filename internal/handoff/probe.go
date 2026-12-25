@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"clatch-gateway/internal/policy"
@@ -37,29 +38,56 @@ func VerifyProbeTargetForbidden(cfg policy.RoutedConfig, probeCfg policy.Handoff
 	if err != nil {
 		return err
 	}
-	verdict := policy.Explain(targetIP, cfg.PolicyEntries())
-	if verdict.Decision == "allow_direct" {
-		return fmt.Errorf("readiness_probe target %s is permitted for direct egress by %s; choose a target forbidden from direct egress", targetIP, verdict.MatchedPrefix)
+	// The daemon may outlive a GeoIP or subscription update. Check the current
+	// on-disk policy as well as the launch snapshot and fail closed on read errors.
+	current, err := policy.ReadSource(cfg.Policy)
+	if err != nil {
+		return fmt.Errorf("cannot verify the current direct policy")
+	}
+	target := netip.PrefixFrom(targetIP, 32)
+	if policy.Match(cfg.DirectPrefixes(), target) || policy.Match(current.Prefixes, target) {
+		return fmt.Errorf("readiness_probe target is allowed by the direct policy")
 	}
 	return nil
 }
 
 func resolveProbeTargetIP(probeCfg policy.HandoffProbeConfig) (netip.Addr, error) {
-	if raw := strings.TrimSpace(probeCfg.TargetIP); raw != "" {
-		addr, err := netip.ParseAddr(raw)
-		if err != nil || !addr.Is4() {
-			return netip.Addr{}, fmt.Errorf("invalid readiness_probe target_ip %q", raw)
-		}
-		return addr.Unmap(), nil
-	}
 	u, err := url.Parse(strings.TrimSpace(probeCfg.TargetURL))
-	if err != nil {
-		return netip.Addr{}, fmt.Errorf("invalid readiness_probe target_url: %w", err)
+	if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return netip.Addr{}, fmt.Errorf("invalid readiness_probe target URL")
 	}
-	if addr, err := netip.ParseAddr(u.Hostname()); err == nil && addr.Is4() {
-		return addr.Unmap(), nil
+	addr, parseErr := netip.ParseAddr(u.Hostname())
+	if parseErr != nil && u.Scheme != "https" {
+		return netip.Addr{}, fmt.Errorf("domain probes require HTTPS and a pinned IPv4 address")
 	}
-	return netip.Addr{}, fmt.Errorf("readiness_probe requires an IPv4 target_ip when target_url uses a domain host, so direct-egress prohibition can be proven offline")
+	if raw := strings.TrimSpace(probeCfg.TargetIP); raw != "" {
+		pin, e := netip.ParseAddr(raw)
+		if e != nil || !pin.Is4() || (parseErr == nil && addr != pin) {
+			return netip.Addr{}, fmt.Errorf("probe target_ip conflicts with the target URL")
+		}
+		addr = pin
+	}
+	if !addr.Is4() || !addr.IsGlobalUnicast() || addr.IsPrivate() || addr.As4()[0] == 0 || addr.As4()[0] >= 240 ||
+		netip.MustParsePrefix("100.64.0.0/10").Contains(addr) || netip.MustParsePrefix("198.18.0.0/15").Contains(addr) {
+		return netip.Addr{}, fmt.Errorf("readiness_probe requires a public IPv4 target")
+	}
+	return addr, nil
+}
+
+// The proxy sees the same IPv4 address checked against policy. HTTPS retains
+// the original Host header and certificate name without proxy-side DNS.
+func pinnedProbeURL(cfg policy.HandoffProbeConfig, tr *http.Transport) (string, string) {
+	u, _ := url.Parse(strings.TrimSpace(cfg.TargetURL))
+	host := u.Host
+	if raw := strings.TrimSpace(cfg.TargetIP); raw != "" && u.Scheme == "https" {
+		tr.TLSClientConfig.ServerName = u.Hostname()
+		if port := u.Port(); port != "" {
+			u.Host = net.JoinHostPort(raw, port)
+		} else {
+			u.Host = raw
+		}
+	}
+	return u.String(), host
 }
 
 // Probe retries HTTP/HTTPS requests through the configured proxy until the first successful
@@ -108,6 +136,7 @@ func (p DefaultProber) Probe(ctx context.Context, cfg policy.RoutedConfig, start
 		}
 	}
 	defer transport.CloseIdleConnections()
+	targetURL, host := pinnedProbeURL(probeCfg, transport)
 
 	client := &http.Client{
 		Transport: transport,
@@ -127,11 +156,11 @@ func (p DefaultProber) Probe(ctx context.Context, cfg policy.RoutedConfig, start
 	var lastErr string
 	for {
 		res.Attempts++
-		tcpMS, readyMS, status, err := p.probeOnce(windowCtx, client, probeCfg.TargetURL, start)
-		if tcpMS != nil && res.ProxyTCPMS == nil {
-			res.ProxyTCPMS = tcpMS
+		tcpMS, readyMS, status, err := p.probeOnce(windowCtx, client, targetURL, host, start)
+		if tcpMS != nil && res.LocalProxyTCPMS == nil {
+			res.LocalProxyTCPMS = tcpMS
 		}
-		if err == nil && status >= 200 && status < 400 {
+		if err == nil && status >= 200 && status < 300 {
 			res.Succeeded = true
 			res.HTTPStatus = status
 			res.ProxyReadyMS = readyMS
@@ -139,7 +168,7 @@ func (p DefaultProber) Probe(ctx context.Context, cfg policy.RoutedConfig, start
 			return res
 		}
 		if err != nil {
-			lastErr = err.Error()
+			lastErr = "proxy request failed"
 		} else {
 			lastErr = fmt.Sprintf("unexpected HTTP status %d", status)
 		}
@@ -160,16 +189,16 @@ func (p DefaultProber) Probe(ctx context.Context, cfg policy.RoutedConfig, start
 	}
 }
 
-func (p DefaultProber) probeOnce(ctx context.Context, client *http.Client, targetURL string, start time.Time) (tcpMS *int64, readyMS *int64, status int, err error) {
-	var connectDone *int64
+func (p DefaultProber) probeOnce(ctx context.Context, client *http.Client, targetURL, host string, start time.Time) (tcpMS *int64, readyMS *int64, status int, err error) {
+	var connectDone atomic.Pointer[int64]
 	trace := &httptrace.ClientTrace{
 		ConnectDone: func(_, _ string, cerr error) {
-			if cerr == nil && connectDone == nil {
+			if cerr == nil {
 				ms := p.now().Sub(start).Milliseconds()
 				if ms < 0 {
 					ms = 0
 				}
-				connectDone = &ms
+				connectDone.CompareAndSwap(nil, &ms)
 			}
 		},
 	}
@@ -178,17 +207,20 @@ func (p DefaultProber) probeOnce(ctx context.Context, client *http.Client, targe
 		return nil, nil, 0, err
 	}
 	req.Close = true
+	req.Host = host
 	resp, err := client.Do(req)
 	if err != nil {
-		return connectDone, nil, 0, err
+		return connectDone.Load(), nil, 0, err
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	if _, err := io.Copy(io.Discard, io.LimitReader(resp.Body, 4096)); err != nil {
+		return connectDone.Load(), nil, 0, err
+	}
 	ms := p.now().Sub(start).Milliseconds()
 	if ms < 0 {
 		ms = 0
 	}
-	return connectDone, &ms, resp.StatusCode, nil
+	return connectDone.Load(), &ms, resp.StatusCode, nil
 }
 
 func buildProbeTransport(proxyRaw string, timeout time.Duration) (*http.Transport, error) {
@@ -200,13 +232,12 @@ func buildProbeTransport(proxyRaw string, timeout time.Duration) (*http.Transpor
 		ResponseHeaderTimeout: timeout,
 		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
 	}
-	if strings.EqualFold(trimmed, "transparent") {
-		tr.DialContext = dialer.DialContext
-		return tr, nil
-	}
 	pu, err := url.Parse(trimmed)
-	if err != nil {
-		return nil, err
+	if err != nil || pu.Port() == "" || pu.User != nil || pu.RawQuery != "" || pu.Fragment != "" || (pu.Path != "" && pu.Path != "/") {
+		return nil, fmt.Errorf("probe requires an explicit loopback proxy")
+	}
+	if host, e := netip.ParseAddr(pu.Hostname()); e != nil || !host.IsLoopback() {
+		return nil, fmt.Errorf("probe requires a numeric loopback proxy")
 	}
 	switch pu.Scheme {
 	case "http":
@@ -215,7 +246,7 @@ func buildProbeTransport(proxyRaw string, timeout time.Duration) (*http.Transpor
 	case "socks5", "socks5h":
 		d, err := proxy.FromURL(pu, dialer)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("cannot configure local SOCKS proxy")
 		}
 		if cd, ok := d.(proxy.ContextDialer); ok {
 			tr.DialContext = cd.DialContext

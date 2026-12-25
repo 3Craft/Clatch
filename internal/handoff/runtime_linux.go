@@ -27,7 +27,9 @@ type LinuxSnapshotter struct {
 	Config     policy.RoutedConfig
 }
 
-func (s LinuxSnapshotter) Snapshot(_ context.Context, origin string) (Snapshot, error) {
+func (s LinuxSnapshotter) Snapshot(parent context.Context, origin string) (Snapshot, error) {
+	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
+	defer cancel()
 	if origin == "" {
 		origin = OriginManualCheck
 	}
@@ -38,7 +40,7 @@ func (s LinuxSnapshotter) Snapshot(_ context.Context, origin string) (Snapshot, 
 		KernelDrops: make(map[string]uint64, len(s.Config.Uplinks)),
 	}
 
-	defRaw, err := system.Command("", "ip", "-4", "-j", "route", "show", "default")
+	defRaw, err := system.CommandStdoutContext(ctx, "", "ip", "-4", "-j", "route", "show", "default")
 	var defGW netip.Addr
 	if err == nil {
 		if dev, gw, _, ok := ParseDefaultRouteDevice(defRaw); ok {
@@ -78,11 +80,11 @@ func (s LinuxSnapshotter) Snapshot(_ context.Context, origin string) (Snapshot, 
 
 	// Verify actual egress routing for configured proxy endpoints so corporate static routes
 	// or policy routes are not misclassified as proxy uplink transitions.
-	if s.Config.Handoff != nil {
-		if dev, via := resolveProxyEndpointRoute(s.Config.Handoff.ProxyEndpointPrefixes(), s.Config); dev != "" {
-			snap.ProxyDevice = dev
-			snap.ProxyRouteVia = via
+	if h := s.Config.Handoff; h != nil && len(h.ProxyEndpoints) > 0 {
+		if hosts, err := endpointHosts(h); err == nil {
+			snap.ProxyDevice, snap.ProxyRouteVia = resolveProxyEndpointRoute(ctx, hosts, s.Config)
 		}
+		snap.ProxyRouteUnknown = snap.ProxyDevice == ""
 	}
 
 	// Best-effort read of per-uplink TCX kernel drop counters (never blocks snapshot).
@@ -108,42 +110,29 @@ func readCarrier(dev string, flags net.Flags) bool {
 	return flags&net.FlagRunning != 0
 }
 
-func resolveProxyEndpointRoute(endpoints []netip.Prefix, cfg policy.RoutedConfig) (device, matchedEndpoint string) {
-	counts := make(map[string]int)
-	sample := make(map[string]string)
+func resolveProxyEndpointRoute(ctx context.Context, endpoints []netip.Prefix, cfg policy.RoutedConfig) (device, matchedEndpoint string) {
 	for _, p := range endpoints {
-		addr := p.Addr().Unmap()
-		if !addr.Is4() {
-			continue
+		addr := p.Addr()
+		if !addr.Is4() || p.Bits() != 32 {
+			return "", ""
 		}
-		raw, err := system.Command("", "ip", "-4", "-j", "route", "get", addr.String())
+		raw, err := system.CommandStdoutContext(ctx, "", "ip", "-4", "-j", "route", "get", addr.String())
 		if err != nil {
-			continue
+			return "", ""
 		}
 		dev, ok := ParseRouteGetDevice(raw)
-		if !ok {
-			continue
+		if !ok || device != "" && dev != device {
+			return "", ""
 		}
-		if _, configured := cfg.FindUplinkByDevice(dev); !configured {
-			continue
+		if _, ok := cfg.FindUplinkByDevice(dev); !ok {
+			return "", ""
 		}
-		counts[dev]++
-		if sample[dev] == "" {
-			sample[dev] = addr.String()
-		}
-	}
-	bestDev := ""
-	bestCount := 0
-	for dev, cnt := range counts {
-		if cnt > bestCount {
-			bestDev = dev
-			bestCount = cnt
+		device = dev
+		if matchedEndpoint == "" {
+			matchedEndpoint = addr.String()
 		}
 	}
-	if bestDev == "" {
-		return "", ""
-	}
-	return bestDev, sample[bestDev]
+	return device, matchedEndpoint
 }
 
 // LinuxGuardChecker bridges Coordinator guard checks to gateway.VerifyRoutedTarget.
@@ -166,106 +155,61 @@ func (g LinuxGuardChecker) VerifyTarget(_ context.Context, network, device strin
 	}, nil
 }
 
-// LinuxCleaner inspects and strictly destroys only proxy-owned sockets and conntrack entries
-// attributed to OldSourceIP, preserving new-uplink and protected-prefix flows.
+// LinuxCleaner implements the legacy inspection contract without a mutation path.
+// A process name, an old IP, or an unpinned tuple can go stale between queries.
+// The separate reconnect command pins the exact process and socket before acting.
 type LinuxCleaner struct{}
 
-func (LinuxCleaner) InspectAndClean(_ context.Context, req CleanupRequest) CleanupResult {
+func (LinuxCleaner) InspectAndClean(parent context.Context, req CleanupRequest) CleanupResult {
 	var out CleanupResult
-	if !req.OldSourceIP.IsValid() {
+	switch {
+	case !req.DryRun:
+		out.SkippedReason = "preview_only"
+	case !req.OldSourceIP.Is4():
 		out.SkippedReason = "old_source_ip_unknown"
+	case len(req.OnlyDestinations) == 0:
+		out.SkippedReason = "proxy_endpoints_unconfigured"
+	}
+	if out.SkippedReason != "" {
 		return out
 	}
-
-	var errs []string
-
-	// 1. Socket inspection & batched 4-tuple destruction via `ss -K`.
 	if _, err := exec.LookPath("ss"); err != nil {
 		out.SkippedReason = "ss_unavailable"
-	} else {
-		tcpMatches := inspectSSMatches("tcp", req)
-		udpMatches := inspectSSMatches("udp", req)
-		allSockets := append(tcpMatches, udpMatches...)
-		out.SocketCandidates = len(allSockets)
-		if req.DryRun {
-			out.SocketsRemaining = out.SocketCandidates
-		} else if len(allSockets) > 0 {
-			for _, args := range BuildSSKillBatches(allSockets, 24) {
-				rawOut, err := system.Command("", "ss", args...)
-				if err != nil {
-					combined := strings.ToLower(err.Error() + " " + string(rawOut))
-					if strings.Contains(combined, "operation not supported") || strings.Contains(combined, "eopnotsupp") {
-						out.SkippedReason = "sock_destroy_unsupported"
-						break
-					}
-					errs = append(errs, "ss -K: "+err.Error())
-				} else if strings.Contains(strings.ToLower(string(rawOut)), "operation not supported") {
-					out.SkippedReason = "sock_destroy_unsupported"
-					break
-				}
-			}
-			// Re-verify remaining matching sockets after targeted destruction.
-			rem := len(inspectSSMatches("tcp", req)) + len(inspectSSMatches("udp", req))
-			out.SocketsRemaining = rem
-			closed := out.SocketCandidates - rem
-			if closed < 0 {
-				closed = 0
-			}
-			out.SocketsClosed = closed
-		}
+		return out
 	}
-
-	// 2. Conntrack inspection & deduplicated destination-scoped deletion via `conntrack -D`.
+	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
+	defer cancel()
+	var sockets []SocketEntry
+	for _, proto := range []string{"tcp", "udp"} {
+		flag := "-4Hntp"
+		if proto == "udp" {
+			flag = "-4Hnup"
+		}
+		raw, err := system.CommandStdoutContext(ctx, "", "ss", flag)
+		if err != nil {
+			out.SkippedReason = "socket_query_failed"
+			return out
+		}
+		sockets = append(sockets, FilterSockets(ParseSSSockets(string(raw), proto), req)...)
+	}
+	out.SocketCandidates = len(sockets)
+	out.SocketsRemaining = len(sockets)
+	if len(sockets) == 0 {
+		return out
+	}
 	if _, err := exec.LookPath("conntrack"); err != nil {
-		if out.SkippedReason == "" {
-			out.SkippedReason = "conntrack_unavailable"
-		}
-	} else {
-		ctMatches := inspectConntrackMatches(req)
-		out.ConntrackCandidates = len(ctMatches)
-		if req.DryRun {
-			out.ConntrackRemaining = out.ConntrackCandidates
-		} else if len(ctMatches) > 0 {
-			for _, args := range BuildConntrackDeleteArgs(ctMatches, req.OldSourceIP) {
-				if _, err := system.Command("", "conntrack", args...); err != nil {
-					// Entry may already have expired when socket closed; verify below.
-					continue
-				}
-			}
-			rem := len(inspectConntrackMatches(req))
-			out.ConntrackRemaining = rem
-			closed := out.ConntrackCandidates - rem
-			if closed < 0 {
-				closed = 0
-			}
-			out.ConntrackClosed = closed
-		}
+		out.SkippedReason = "conntrack_unavailable"
+		return out
 	}
-
-	if len(errs) > 0 {
-		out.Error = strings.Join(errs, "; ")
+	raw, err := system.CommandStdoutContext(ctx, "", "conntrack", "-L", "-f", "ipv4")
+	if err != nil {
+		out.SkippedReason = "conntrack_query_failed"
+		return out
 	}
+	entries := FilterConntrack(ParseConntrackEntries(string(raw)), req)
+	out.ConntrackCandidates = SocketConntrackMatches(entries, sockets)
+	out.ConntrackRemaining = out.ConntrackCandidates
 	return out
-}
-
-func inspectSSMatches(proto string, req CleanupRequest) []SocketEntry {
-	flag := "-4Hntp"
-	if proto == "udp" {
-		flag = "-4Hnup"
-	}
-	raw, err := system.Command("", "ss", flag)
-	if err != nil {
-		return nil
-	}
-	return FilterSockets(ParseSSSockets(string(raw), proto), req)
-}
-
-func inspectConntrackMatches(req CleanupRequest) []ConntrackEntry {
-	raw, err := system.Command("", "conntrack", "-L", "-f", "ipv4")
-	if err != nil {
-		return nil
-	}
-	return FilterConntrack(ParseConntrackEntries(string(raw)), req)
 }
 
 // NewLinuxCoordinator wires live Linux snapshotter, guard checker, cleaner, optional external
