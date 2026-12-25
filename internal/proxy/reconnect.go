@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
-	"path/filepath"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -35,7 +35,8 @@ func ParseReconnectConfig(r io.Reader) (ReconnectConfig, error) {
 			return c, errors.New("two distinct WAN device names are required")
 		}
 	}
-	if !filepath.IsAbs(c.Executable) || filepath.Clean(c.Executable) != c.Executable || !slices.Contains([]string{"clash", "clash_meta", "mihomo"}, filepath.Base(c.Executable)) {
+	// This is the target OpenWrt path even when validating a config on Windows.
+	if !path.IsAbs(c.Executable) || path.Clean(c.Executable) != c.Executable || !slices.Contains([]string{"clash", "clash_meta", "mihomo"}, path.Base(c.Executable)) {
 		return c, errors.New("expected the absolute path of a Mihomo executable")
 	}
 	if c.FailbackMS < 0 || c.FailbackMS > 60000 {

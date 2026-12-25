@@ -19,7 +19,7 @@ func TestReconnectValidation(t *testing.T) {
 			t.Errorf("accepted endpoint %q", v)
 		}
 	}
-	for _, bad := range []string{validReconnect + "{}", strings.Replace(validReconnect, "eth0", "eth2", 1), strings.Replace(validReconnect, "eth0", "lo", 1), strings.Replace(validReconnect, "/opt/openclash/clash_meta", "/bin/sh", 1), strings.Replace(validReconnect, "1500", "-1", 1), strings.Replace(validReconnect, "1500", "60001", 1), strings.Replace(validReconnect, "failback_ms", "unknown", 1), strings.Replace(validReconnect, `"203.0.113.1:443"`, "", 1)} {
+	for _, bad := range []string{validReconnect + "{}", strings.Replace(validReconnect, "eth0", "eth2", 1), strings.Replace(validReconnect, "eth0", "lo", 1), strings.Replace(validReconnect, "/opt/openclash/clash_meta", "/bin/sh", 1), strings.Replace(validReconnect, "/opt/openclash/clash_meta", "C:/clash_meta", 1), strings.Replace(validReconnect, "1500", "-1", 1), strings.Replace(validReconnect, "1500", "60001", 1), strings.Replace(validReconnect, "failback_ms", "unknown", 1), strings.Replace(validReconnect, `"203.0.113.1:443"`, "", 1)} {
 		if _, err := ParseReconnectConfig(strings.NewReader(bad)); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
