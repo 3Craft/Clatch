@@ -71,7 +71,7 @@ func TestHelpAndCompletionContractAlignment(t *testing.T) {
 	requiredCmds := []string{
 		"status", "health", "doctor", "explain", "stats", "guard", "config",
 		"init", "schema", "completion", "install", "upgrade", "uninstall",
-		"whitelist", "reload", "pause", "resume", "watch", "policy", "diagnostic", "pf", "nft", "bpf", "version",
+		"whitelist", "reload", "pause", "resume", "watch", "reconnect", "policy", "diagnostic", "pf", "nft", "bpf", "version",
 	}
 	for _, name := range requiredCmds {
 		if _, ok := commandIndex[name]; !ok {
@@ -104,6 +104,7 @@ func TestHelpAndCompletionContractAlignment(t *testing.T) {
 		"install":    {"--trial", "--config", "--profile"},
 		"init":       {"--policy", "--from-mihomo", "--from-proxy", "--proxy-kind", "--tproxy-port", "--resolve", "--anchor", "--tun-cidr", "--expect-empty-aaaa"},
 		"pf":         {"--tun", "--main", "--label", "--force", "--sync-mihomo", "--interface", "--limit"},
+		"reconnect":  {"--config", "--apply", "--once"},
 		"watch":      {"--interval", "--once", "--sync-mihomo", "--dns"},
 		"pause":      {"--for", "--until-resume", "--persist", "--stop-capture", "--reason", "--config"},
 		"resume":     {"--config", "--json", "--format"},

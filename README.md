@@ -34,6 +34,8 @@ Choose the guide for the machine that will run Clatch. Each guide covers the ava
 | Mac | Traffic from the Mac itself, with an optional desktop app | [Set up macOS](./docs/guide.md#macos) |
 | Windows x64 or ARM64 | This PC’s outgoing traffic when apps use a local HTTP or SOCKS proxy | [Desktop app](./docs/guide.md#windows-desktop) · [Command line](./docs/guide.md#windows-cli) |
 
+For dual-WAN routers with external Mihomo, see [reconnecting TCP after a WAN change](./docs/openwrt-reconnect.md). The optional watcher leaves route selection and guard settings unchanged.
+
 > [!TIP]
 > On a Linux systemd gateway or Mac, review the install plan first. When you apply it, a rollback timer starts. Check that DNS and HTTPS work before you confirm and keep the new rules.
 

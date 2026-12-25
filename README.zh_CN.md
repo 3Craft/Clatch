@@ -34,6 +34,8 @@ Clatch 配合你现有的代理使用。在 Linux 和 OpenWrt 上，即使 Clatc
 | Mac | 这台 Mac 自身的流量，可选装桌面客户端 | [配置 macOS](./docs/guide.zh_CN.md#macos) |
 | Windows x64 或 ARM64 | 应用使用本机 HTTP 或 SOCKS 代理时，这台电脑的出站流量 | [图形客户端](./docs/guide.zh_CN.md#windows-desktop) · [命令行](./docs/guide.zh_CN.md#windows-cli) |
 
+在双 WAN 路由器上使用外部 Mihomo 时，可启用[切换出口后重建代理 TCP 连接](./docs/openwrt-reconnect.md)。该功能保留现有选路和出口防护设置。
+
 > [!TIP]
 > 在 Linux systemd 网关或 Mac 上，先预览安装计划。应用配置后，回滚计时器就会启动。等 DNS 解析和 HTTPS 访问都通过检查，再确认安装以保留新规则。
 

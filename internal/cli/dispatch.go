@@ -98,6 +98,8 @@ func (c Command) Run(args []string, stdout, stderr io.Writer) int {
 		rep, err = c.runResume(rest)
 	case "uninstall":
 		rep, err = c.runUninstall(rest)
+	case "reconnect":
+		rep, err = runReconnect(rest, stdout)
 	case "watch":
 		rep, err = c.runWatch(rest, stdout)
 	case "whitelist":

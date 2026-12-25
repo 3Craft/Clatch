@@ -45,7 +45,7 @@ CHECKSUMS_FILE := $(DIST_DIR)/SHA256SUMS
 
 GO_SRC_DIRS := cmd internal
 BUILD_SOURCES := $(shell find $(GO_SRC_DIRS) -name '*.go') go.mod go.sum
-OPENWRT_SCRIPTS := deploy/openwrt/clatch_static.sh deploy/openwrt/generate-dhcp.sh
+OPENWRT_SCRIPTS := deploy/openwrt/clatch_static.sh deploy/openwrt/generate-dhcp.sh deploy/openwrt/clatch-reconnect.init
 
 LINUX_GO_TARGETS := linux/amd64 linux/arm64 linux/arm/7 linux/riscv64
 CROSS_NONLINUX_TARGETS := darwin/arm64 darwin/amd64 freebsd/amd64 $(addprefix windows/,$(WINDOWS_ARCHES))
