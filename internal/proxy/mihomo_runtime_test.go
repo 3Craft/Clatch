@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -120,6 +121,14 @@ func TestAttributeMihomoConnectionsWithExplicitEvidence(t *testing.T) {
 	}
 }
 
+// Windows cannot represent a private POSIX 0600 file via os.Chmod. Keep the
+// production loader fail-closed and exercise HTTP authorization with a fixture.
+func useWindowsMihomoTestToken(client *MihomoRuntimeClient, secret string) {
+	if runtime.GOOS == "windows" {
+		client.loadSecret = func(context.Context) (string, error) { return secret, nil }
+	}
+}
+
 func TestMihomoRuntimeClientCloseAndVerify(t *testing.T) {
 	const testSecret = "super-secret-token-never-log"
 	secretFile := filepath.Join(t.TempDir(), "mihomo.secret")
@@ -182,6 +191,7 @@ func TestMihomoRuntimeClientCloseAndVerify(t *testing.T) {
 		t.Fatalf("NewMihomoRuntimeClient failed: %v", err)
 	}
 
+	useWindowsMihomoTestToken(client, testSecret)
 	ver, err := client.Version(context.Background())
 	if err != nil || !ver.Meta || ver.Version != "alpha-test" {
 		t.Fatalf("Version = (%+v, %v)", ver, err)
@@ -239,6 +249,7 @@ func TestMihomoRuntimeClientAuthFailureAndSecretSecurity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	useWindowsMihomoTestToken(client, rawSecret)
 	_, err = client.Version(context.Background())
 	var apiErr *MihomoAPIError
 	if !errors.As(err, &apiErr) || apiErr.Kind != MihomoErrAuthFailed {

@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -582,12 +583,12 @@ func TestNDJSONSinkRotationAndSanitization(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Verify file rotation occurred and permissions are 0600.
+	// Windows exposes only the read-only flag, not POSIX permission bits.
 	info, err := os.Stat(logFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0600 {
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 		t.Fatalf("expected 0600 permissions, got %o", info.Mode().Perm())
 	}
 	if _, err := os.Stat(logFile + ".1"); err != nil {
