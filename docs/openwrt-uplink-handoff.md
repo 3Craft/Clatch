@@ -36,11 +36,11 @@ Key fields under `handoff`:
 | `protected_prefixes` | Destination CIDRs never terminated (e.g., corporate intranet, management, log collectors) | empty |
 | `proxy_endpoints` | Proxy IPv4 /32 hosts used for route checks and candidate inspection | empty |
 | `proxy_processes` | External proxy process names matched when inspecting kernel sockets | `["mihomo", "clash"]` |
-| `debounce_ms` | Coalescing window for rapid link/route flaps (`50..10000`) | `250` |
+| `debounce_ms` | Coalescing window for rapid link/route flaps (`20..10000`) | `250` |
 | `failback_drain_sec` | Delay before a residual socket preview on failback (`0` disables the preview, max `600`) | `0` |
 | `event_log` / `event_log_max_bytes` | Optional local rotated NDJSON event file (`0600`, `.1` rotation) | unset / `131072` |
 | `mihomo` | Loopback controller (`controller`, `secret_file` or `secret_uci_option`, `timeout_ms`, `max_retries`) | unset |
-| `readiness_probe` | Controlled proxy probe (`proxy_url`, `target_url`, `target_ip`, `timeout_ms`, `max_window_ms`, `retry_interval_ms`); target must be outside the direct whitelist | unset |
+| `readiness_probe` | Controlled proxy probe (`proxy_url`, optional `proxy_auth_file` or `proxy_username_uci_option` + `proxy_password_uci_option`, `target_url`, `target_ip`, `timeout_ms`, `max_window_ms`, `retry_interval_ms`); target must be outside the direct whitelist | unset |
 
 ## CLI Usage
 
@@ -63,7 +63,7 @@ clatch handoff probe --config /etc/clatch/config.json --json
 - `proxy_endpoints` takes individual IPv4 /32 entries for route checks. Configure a small representative list of dedicated peers. If any route is missing, split across devices or unsupported, the coordinator withholds the proxy route. Without configured peers, the default route remains observable but socket preview is unavailable.
 - `candidate_count` counts socket rows attributed by process name, old local IP and configured peer, excluding protected destinations. `remaining_count` mirrors this preview. `conntrack_matches` counts exact original five-tuples matching those rows. The NAT reply address alone proves no affiliation. These counts overlap.
 - `mihomo_hints` records logical sessions with consistent explicit outbound metadata. A generic interface name, client source address, domain or proxy chain cannot prove egress. The coordinator only calls `GET /version` and `GET /connections` on a loopback controller. Use a private local token file or a UCI option. Missing attribution or unavailable tools yield degraded observations. No socket destruction, conntrack deletion or API DELETE follows.
-- For the optional readiness probe, use a numeric loopback HTTP or SOCKS proxy and a controlled target outside the direct whitelist. Transparent mode is rejected at runtime because interception cannot be proven. An IPv4 literal must match any supplied `target_ip`. A hostname requires HTTPS and an explicit IPv4 pin. The client uses that IP for the tunnel and the original hostname for TLS and Host. The launch and current on-disk policies are checked before a probe. Restart after changing the configuration.
+- For the optional readiness probe, use a numeric loopback HTTP or SOCKS proxy and a controlled target outside the direct whitelist. Transparent mode is rejected at runtime because interception cannot be proven. Do not embed credentials in `proxy_url`; for authenticated local proxies (such as OpenClash), provide either a private `0600`/`0640` `proxy_auth_file` containing `username:password` or paired `proxy_username_uci_option` / `proxy_password_uci_option` (e.g., `openclash.@authentication[0].username` and `openclash.@authentication[0].password`). An IPv4 literal must match any supplied `target_ip`. A hostname requires HTTPS and an explicit IPv4 pin. The client uses that IP for the tunnel and the original hostname for TLS and Host. The launch and current on-disk policies are checked before a probe. Restart after changing the configuration.
 - A 2xx response through the local proxy confirms an HTTP response. A redirect is not success. `local_proxy_tcp_ms` measures the local listener connection. `proxy_tcp_ms` is omitted because the client cannot see the upstream handshake. Verify the actual new egress independently, particularly with multiplexed connections. Neither a 2xx response nor the offline policy check proves the kernel enforced the intended route.
 
 ## Activation and rollback

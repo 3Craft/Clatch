@@ -12,6 +12,11 @@ import (
 	"time"
 )
 
+const (
+	defaultReconnectDebounceMS = 50
+	deadUplinkDebounce         = 15 * time.Millisecond
+)
+
 // ReconnectConfig scopes the optional external-Mihomo helper. It never grants egress
 // permissions or alters routing. Endpoints are exact, operator-approved socket peers.
 type ReconnectConfig struct {
@@ -19,7 +24,16 @@ type ReconnectConfig struct {
 	Backup     string           `json:"backup"`
 	Executable string           `json:"executable"`
 	Endpoints  []netip.AddrPort `json:"endpoints"`
+	DebounceMS *int             `json:"debounce_ms,omitempty"`
 	FailbackMS int              `json:"failback_ms"`
+}
+
+// EffectiveDebounce returns the configured route stabilization window, defaulting to 50ms.
+func (c ReconnectConfig) EffectiveDebounce() time.Duration {
+	if c.DebounceMS != nil {
+		return time.Duration(*c.DebounceMS) * time.Millisecond
+	}
+	return defaultReconnectDebounceMS * time.Millisecond
 }
 
 // ParseReconnectConfig rejects ambiguous devices and all wildcard or private peers.
@@ -38,6 +52,9 @@ func ParseReconnectConfig(r io.Reader) (ReconnectConfig, error) {
 	// This is the target OpenWrt path even when validating a config on Windows.
 	if !path.IsAbs(c.Executable) || path.Clean(c.Executable) != c.Executable || !slices.Contains([]string{"clash", "clash_meta", "mihomo"}, path.Base(c.Executable)) {
 		return c, errors.New("expected the absolute path of a Mihomo executable")
+	}
+	if c.DebounceMS != nil && (*c.DebounceMS < 0 || *c.DebounceMS > 5000) {
+		return c, errors.New("debounce_ms must be in 0..5000")
 	}
 	if c.FailbackMS < 0 || c.FailbackMS > 60000 {
 		return c, errors.New("failback_ms must be in 0..60000")
@@ -73,14 +90,24 @@ type tracker struct {
 	since           time.Time
 }
 
+func effectiveDebounce(oldGone bool, cfg ReconnectConfig) time.Duration {
+	d := cfg.EffectiveDebounce()
+	if oldGone && d > deadUplinkDebounce {
+		return deadUplinkDebounce
+	}
+	return d
+}
+
 // Require a stable new route. A gap preserves the last known working source but
 // cancels pending actions. A same-interface DHCP change only refreshes the baseline.
-func (s *tracker) update(now time.Time, next uplink, cfg ReconnectConfig) (transition, bool) {
+// When oldGone is true, the previous uplink is already down or stripped of its IP,
+// so failover uses a shortened confirmation window and dead-link drains do not stall.
+func (s *tracker) update(now time.Time, next uplink, oldGone bool, cfg ReconnectConfig) (transition, bool) {
 	if s.drain != nil {
 		if next != s.drain.to {
 			// A reversal during drain must still retire failed primary sockets.
 			s.drain = nil
-		} else if now.Sub(s.drain.seen) >= time.Duration(cfg.FailbackMS)*time.Millisecond {
+		} else if oldGone || now.Sub(s.drain.seen) >= time.Duration(cfg.FailbackMS)*time.Millisecond {
 			move := *s.drain
 			s.drain = nil
 			return move, true
@@ -98,19 +125,36 @@ func (s *tracker) update(now time.Time, next uplink, cfg ReconnectConfig) (trans
 	if next != s.pending {
 		s.pending = next
 		s.since = now
-		return transition{}, false
 	}
-	if now.Sub(s.since) < 100*time.Millisecond {
+	if now.Sub(s.since) < effectiveDebounce(oldGone, cfg) {
 		return transition{}, false
 	}
 	move := transition{s.active, next, s.since}
 	s.active = next
 	s.pending = uplink{}
-	if next.device == cfg.Primary && now.Sub(move.seen) < time.Duration(cfg.FailbackMS)*time.Millisecond {
+	if next.device == cfg.Primary && !oldGone && now.Sub(move.seen) < time.Duration(cfg.FailbackMS)*time.Millisecond {
 		s.drain = &move
 		return transition{}, false
 	}
 	return move, true
+}
+
+func (s *tracker) nextWait(now time.Time, oldGone bool, cfg ReconnectConfig) (time.Duration, bool) {
+	if s.pending.ip.IsValid() {
+		rem := effectiveDebounce(oldGone, cfg) - now.Sub(s.since)
+		if rem < time.Millisecond {
+			rem = time.Millisecond
+		}
+		return rem, true
+	}
+	if s.drain != nil {
+		rem := time.Duration(cfg.FailbackMS)*time.Millisecond - now.Sub(s.drain.seen)
+		if rem < time.Millisecond {
+			rem = time.Millisecond
+		}
+		return rem, true
+	}
+	return 0, false
 }
 
 func (cfg ReconnectConfig) matches(oldIP, src netip.Addr, peer netip.AddrPort) bool {

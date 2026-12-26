@@ -25,6 +25,7 @@ func (m *Model) recoveryPage(l i18n.Locale) {
 	t := l.Text
 	o := m.Options.Peek().Recovery.Defaults()
 	monitor := ui.NewSignal(o.Monitor)
+	reconnect := ui.NewSignal(o.FastReconnect)
 	observe := ui.NewSignal(o.ObserveNodes)
 	node, path := ui.NewSignal(o.Node), ui.NewSignal(o.ConfigPath)
 	problem := ui.NewSignal("")
@@ -44,6 +45,7 @@ func (m *Model) recoveryPage(l i18n.Locale) {
 			*n.value, _ = strconv.Atoi(strings.TrimSpace(n.field.Peek()))
 		}
 		o.Monitor = monitor.Peek()
+		o.FastReconnect = reconnect.Peek()
 		o.ObserveNodes = observe.Peek()
 		o.Node = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(node.Peek())), ".")
 		o.ConfigPath = strings.TrimSpace(path.Peek())
@@ -72,6 +74,15 @@ func (m *Model) recoveryPage(l i18n.Locale) {
 		})
 		m.watchService(l)
 		ui.Text(t("Watch reconciles PF and trusted TUN interfaces. Domain sync needs the updated CLI, reader and running watch service.", "后台守护负责核验并修复 PF、重新识别可信 TUN。域名同步需要新版 CLI、只读服务及已运行的后台守护。")).Style(caption)
+		ui.Row().Style(s.Gap(12)).Children(func() {
+			label := t("Reconnect Clash Verge on network switches", "切换网络时快速重连 Clash Verge")
+			ui.Text(label).Style(grow)
+			ui.Switch(reconnect, "").Label(label)
+		})
+		ui.Text(t("While Clatch runs, close idle proxy TCP sessions on the old IPv4 path. This may interrupt working sessions. Apps must retry.", "Clatch 运行期间，关闭旧 IPv4 出口上暂无流量的代理 TCP 连接。仍可用的会话也可能中断，需由应用重试。")).Style(caption)
+		ui.Show(func() bool { return m.Options.Get().Recovery.FastReconnect }, func() {
+			ui.Text(func() string { return l.Reconnect(m.state.Get()) }).Style(caption)
+		})
 		ui.Row().Style(s.Gap(10)).Children(func() {
 			ui.TextInput(path).Placeholder(t("Optional local YAML path · blank for common locations", "可选填本机 YAML 路径，留空查找常见配置")).Label(t("Config path", "配置路径")).Style(grow)
 			ui.Button(t("Read nodes", "读取节点")).Disabled(busy).OnClick(func() {

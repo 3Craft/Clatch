@@ -64,6 +64,7 @@ type State struct {
 	Components             Components
 	Health                 Health
 	Recovery               *RecoveryReport
+	Reconnect              ReconnectReport
 	Inspecting             bool
 	Score                  ScoreResult
 	Scoring                bool
@@ -175,18 +176,19 @@ func (s State) Can(a Action) bool {
 // completions back to that loop. A request captures an immutable snapshot;
 // windows may be hidden and reopened without affecting the operation.
 type Controller struct {
-	state        State
-	settings     Settings
-	unix         Unix
-	cancelCheck  context.CancelFunc
-	scoreSession scoreSession
-	recovery     recoverySession
-	win          Windows
-	dispatch     func(func())
-	changed      func(State)
-	cancelPause  context.CancelFunc
-	generation   uint64
-	closed       bool
+	state           State
+	settings        Settings
+	unix            Unix
+	cancelCheck     context.CancelFunc
+	cancelReconnect context.CancelFunc
+	scoreSession    scoreSession
+	recovery        recoverySession
+	win             Windows
+	dispatch        func(func())
+	changed         func(State)
+	cancelPause     context.CancelFunc
+	generation      uint64
+	closed          bool
 }
 
 func NewMac(h Mac, dispatch func(func())) *Controller {
@@ -249,6 +251,7 @@ func newController(settings Settings, dispatch func(func())) *Controller {
 func (c *Controller) Observe(changed func(State)) { c.changed = changed; c.publish() }
 func (c *Controller) State() State                { return c.state }
 func (c *Controller) publish() {
+	c.syncReconnect()
 	if c.state.Status.CanResume && (c.state.Scoring || !c.state.Score.Checked.IsZero()) {
 		c.stopScore()
 	}
@@ -258,6 +261,7 @@ func (c *Controller) publish() {
 }
 func (c *Controller) Close() {
 	c.closed = true
+	c.syncReconnect()
 	c.stopRecovery()
 	c.stopScore()
 	if c.cancelCheck != nil {

@@ -47,12 +47,15 @@ type ExternalMihomoConfig struct {
 // to verify business recovery after an uplink transition. The target must be outside
 // the direct whitelist.
 type HandoffProbeConfig struct {
-	ProxyURL        string `json:"proxy_url"`
-	TargetURL       string `json:"target_url"`
-	TargetIP        string `json:"target_ip,omitempty"`
-	TimeoutMS       int    `json:"timeout_ms,omitempty"`
-	MaxWindowMS     int    `json:"max_window_ms,omitempty"`
-	RetryIntervalMS int    `json:"retry_interval_ms,omitempty"`
+	ProxyURL               string `json:"proxy_url"`
+	ProxyAuthFile          string `json:"proxy_auth_file,omitempty"`
+	ProxyUsernameUCIOption string `json:"proxy_username_uci_option,omitempty"`
+	ProxyPasswordUCIOption string `json:"proxy_password_uci_option,omitempty"`
+	TargetURL              string `json:"target_url"`
+	TargetIP               string `json:"target_ip,omitempty"`
+	TimeoutMS              int    `json:"timeout_ms,omitempty"`
+	MaxWindowMS            int    `json:"max_window_ms,omitempty"`
+	RetryIntervalMS        int    `json:"retry_interval_ms,omitempty"`
 }
 
 // UplinkHandoffConfig configures routed-WAN uplink switch observation and optional active
@@ -94,7 +97,7 @@ type RoutedConfig struct {
 
 var (
 	uplinkNetworkName = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
-	uciOptionPath     = regexp.MustCompile(`^[A-Za-z0-9_]+\.[A-Za-z0-9_]+\.[A-Za-z0-9_]+$`)
+	uciOptionPath     = regexp.MustCompile(`^[A-Za-z0-9_]+\.([A-Za-z0-9_]+|@[A-Za-z0-9_]+\[[0-9]+\])\.[A-Za-z0-9_]+$`)
 	processNameExpr   = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 )
 
@@ -209,8 +212,8 @@ func (c *RoutedConfig) validateHandoff(networks []string) error {
 			return fmt.Errorf("invalid handoff proxy process name %q", proc)
 		}
 	}
-	if h.DebounceMS != 0 && (h.DebounceMS < 50 || h.DebounceMS > 10000) {
-		return fmt.Errorf("handoff debounce_ms must be between 50 and 10000")
+	if h.DebounceMS != 0 && (h.DebounceMS < 20 || h.DebounceMS > 10000) {
+		return fmt.Errorf("handoff debounce_ms must be between 20 and 10000")
 	}
 	if h.FailbackDrainSec < 0 || h.FailbackDrainSec > 600 {
 		return fmt.Errorf("handoff failback_drain_sec must be between 0 and 600")
@@ -279,9 +282,30 @@ func validateHandoffProbe(p *HandoffProbeConfig) error {
 		if err != nil || (pu.Scheme != "http" && pu.Scheme != "socks5" && pu.Scheme != "socks5h") || pu.Host == "" {
 			return fmt.Errorf("handoff readiness_probe proxy_url must be \"transparent\" or a valid http/socks5 URL")
 		}
+		if pu.User != nil {
+			return fmt.Errorf("handoff readiness_probe proxy_url must not embed credentials; use proxy_auth_file or UCI options")
+		}
 		if !isLoopbackHost(pu.Hostname()) {
 			return fmt.Errorf("handoff readiness_probe proxy_url host %q must be loopback", pu.Hostname())
 		}
+	}
+	hasAuthFile := p.ProxyAuthFile != ""
+	hasUCIUser := p.ProxyUsernameUCIOption != ""
+	hasUCIPass := p.ProxyPasswordUCIOption != ""
+	if hasAuthFile && (hasUCIUser || hasUCIPass) {
+		return fmt.Errorf("handoff readiness_probe proxy_auth_file and UCI credential options are mutually exclusive")
+	}
+	if hasAuthFile && !filePath(p.ProxyAuthFile) {
+		return fmt.Errorf("handoff readiness_probe proxy_auth_file must be a canonical absolute path")
+	}
+	if hasUCIUser != hasUCIPass {
+		return fmt.Errorf("handoff readiness_probe proxy_username_uci_option and proxy_password_uci_option must be set together")
+	}
+	if hasUCIUser && !uciOptionPath.MatchString(p.ProxyUsernameUCIOption) {
+		return fmt.Errorf("handoff readiness_probe proxy_username_uci_option must match package.section.option")
+	}
+	if hasUCIPass && !uciOptionPath.MatchString(p.ProxyPasswordUCIOption) {
+		return fmt.Errorf("handoff readiness_probe proxy_password_uci_option must match package.section.option")
 	}
 	tu, err := url.Parse(strings.TrimSpace(p.TargetURL))
 	if err != nil || (tu.Scheme != "http" && tu.Scheme != "https") || tu.Hostname() == "" {
@@ -299,8 +323,8 @@ func validateHandoffProbe(p *HandoffProbeConfig) error {
 	if p.MaxWindowMS != 0 && (p.MaxWindowMS < 500 || p.MaxWindowMS > 60000) {
 		return fmt.Errorf("handoff readiness_probe max_window_ms must be between 500 and 60000")
 	}
-	if p.RetryIntervalMS != 0 && (p.RetryIntervalMS < 50 || p.RetryIntervalMS > 5000) {
-		return fmt.Errorf("handoff readiness_probe retry_interval_ms must be between 50 and 5000")
+	if p.RetryIntervalMS != 0 && (p.RetryIntervalMS < 25 || p.RetryIntervalMS > 5000) {
+		return fmt.Errorf("handoff readiness_probe retry_interval_ms must be between 25 and 5000")
 	}
 	return nil
 }

@@ -173,6 +173,12 @@ func setup(t *testing.T, view, lang string, n int) (*Model, *ui.Tester) {
 		} else if view == "score-danger" {
 			state.Score = client.ScoreResult{IP: cfg.DirectIP, Checked: state.Updated, Grade: client.ScoreDanger, Unexpected: true, Direct: true}
 		}
+	case "recovery":
+		m.page.Set(Recovery)
+		o := m.Options.Peek()
+		o.Recovery.FastReconnect = true
+		m.Options.Set(o)
+		state.Reconnect = client.ReconnectReport{When: state.Updated, From: "en0", To: "en9", Candidates: 5, Closed: 5, Elapsed: 154 * time.Millisecond}
 	case "diagnostics":
 		m.page.Set(Diagnostics)
 		m.address.Set("203.0.113.8")
@@ -253,7 +259,7 @@ func click(t *testing.T, tt *ui.Tester, name string) {
 }
 
 func TestRenderPreviews(t *testing.T) {
-	for _, view := range []string{"windows", "windows-list", "menu", "whitelist", "blocks", "macos", "linux", "diagnostics", "settings", "setup", "paused", "score", "score-basic", "score-settings", "score-home", "score-warning", "score-danger", "first-run", "missing-reader", "detached"} {
+	for _, view := range []string{"windows", "windows-list", "menu", "whitelist", "blocks", "macos", "linux", "diagnostics", "recovery", "settings", "setup", "paused", "score", "score-basic", "score-settings", "score-home", "score-warning", "score-danger", "first-run", "missing-reader", "detached"} {
 		for _, lang := range []string{"en", "zh"} {
 			t.Run(view+"-"+lang, func(t *testing.T) {
 				_, tt := setup(t, view, lang, 3)

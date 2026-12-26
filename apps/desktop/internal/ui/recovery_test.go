@@ -113,3 +113,31 @@ func TestRecoveryView(t *testing.T) {
 		t.Fatal(tt.Texts())
 	}
 }
+
+func TestFastReconnectOptIn(t *testing.T) {
+	m, tt := setup(t, "macos", "zh", 3)
+	m.Navigate(Recovery)
+	tt.Resize(880, 1100)
+	tt.Frame()
+	if m.Options.Peek().Recovery.FastReconnect {
+		t.Fatal("unexpected default")
+	}
+	click(t, tt, "切换网络时快速重连 Clash Verge")
+	click(t, tt, "保存并返回")
+	if o := m.Options.Peek().Recovery; !o.FastReconnect || o.Monitor {
+		t.Fatal(o)
+	}
+	m.Navigate(Recovery)
+	st := m.Control.State()
+	st.Reconnect = client.ReconnectReport{When: time.Now(), From: "en0", To: "en9", Candidates: 5, Closed: 5, Elapsed: 154 * time.Millisecond}
+	m.Update(st)
+	tt.Advance(time.Second)
+	if text := strings.Join(tt.Texts(), " "); !strings.Contains(text, "en0 → en9") || !strings.Contains(text, "154 ms") {
+		t.Fatal(text)
+	}
+	click(t, tt, "切换网络时快速重连 Clash Verge")
+	click(t, tt, "保存并返回")
+	if m.Options.Peek().Recovery.FastReconnect {
+		t.Fatal("did not disable")
+	}
+}

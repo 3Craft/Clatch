@@ -198,6 +198,9 @@ func runHandoffProbe(args []string) (inspection, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Handoff readiness probe: succeeded=%t direct_forbidden=%t attempts=%d confidence=%s\n",
 		res.Succeeded, res.DirectForbidden, res.Attempts, res.Confidence)
+	if res.LocalProxyTCPMS != nil {
+		fmt.Fprintf(&b, "Local proxy TCP connect: %dms\n", *res.LocalProxyTCPMS)
+	}
 	if res.ProxyTCPMS != nil {
 		fmt.Fprintf(&b, "Proxy TCP connect: %dms\n", *res.ProxyTCPMS)
 	}
