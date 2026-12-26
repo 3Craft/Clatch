@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -125,16 +126,16 @@ func processClashConfigPaths(psOutput []byte) []string {
 		}
 		cfg, dir := extractClashFlags(args)
 		if cfg != "" {
-			if !filepath.IsAbs(cfg) && dir != "" && filepath.IsAbs(dir) {
-				cfg = filepath.Join(dir, cfg)
+			if !path.IsAbs(cfg) && dir != "" && path.IsAbs(dir) {
+				cfg = path.Join(dir, cfg)
 			}
-			if filepath.IsAbs(cfg) {
-				paths = append(paths, cfg)
+			if path.IsAbs(cfg) {
+				paths = append(paths, path.Clean(cfg))
 			}
 		}
-		if dir != "" && filepath.IsAbs(dir) {
+		if dir != "" && path.IsAbs(dir) {
 			for _, name := range []string{"clash-verge.yaml", "config.yaml", "config.yml"} {
-				paths = append(paths, filepath.Join(dir, name))
+				paths = append(paths, path.Join(dir, name))
 			}
 		}
 	}
@@ -142,7 +143,7 @@ func processClashConfigPaths(psOutput []byte) []string {
 }
 
 func isClashExecutable(name string) bool {
-	base := strings.ToLower(filepath.Base(strings.TrimSpace(name)))
+	base := strings.ToLower(path.Base(strings.TrimSpace(name)))
 	switch base {
 	case "verge-mihomo", "mihomo", "clash-meta", "clash.meta", "clash", "clashx-meta", "clashx":
 		return true
