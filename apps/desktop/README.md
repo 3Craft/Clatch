@@ -40,6 +40,12 @@ These opt-in tests change live protection. Run them only in a disposable VM from
 
 Use a standard user session to check the actual authorization dialog and its cancel path separately. An elevated test cannot establish that the dialog appeared. Check status after switching clients and after every failed operation.
 
+## macOS CI and release runner
+
+In `3Craft/Clatch`, pushes to `main`, human-authored PRs from branches in this repository, and `v*` tag builds use a dedicated runner with the labels `self-hosted`, `macOS`, `ARM64` and `clatch-macos`. Fork and bot PRs use GitHub-hosted macOS. The self-hosted machine keeps its own Go caches. Linux, Windows and the final publishing job stay on GitHub-hosted runners.
+
+Keep **Require approval for all outside collaborators** enabled. Review workflow changes and code executed by the build before approving a fork. A PR can change its own workflow, so the routing expression alone cannot protect the host. Use a dedicated unprivileged account with no personal credentials or access to other runners' workspaces. Keep signing credentials in GitHub secrets.
+
 ## Package a release
 
 Run Make targets from the repository root with a clean output directory and the intended `VERSION`. The [release workflow](../../.github/workflows/release.yml) runs on `v*` tags. Linux runners build four Linux CLIs, two Linux desktop archives, two Windows CLIs and two Windows apps. A Mac runner builds both Darwin CLIs and two Mac archives. Only the final job publishes.
@@ -47,7 +53,7 @@ Run Make targets from the repository root with a clean output directory and the 
 - `make linux-desktop` builds amd64 and arm64 tarballs, each containing the graphical client, helper, same-version CLI with embedded BPF, desktop entry, icon and installation script. It uses the Linux CLI build prerequisites.
 - `make windows-desktop` uses [the pinned MyGo packager](packaging/windows/package.sh) in a temporary directory to embed the application icon, version and DPI manifest. The workflow does not apply Authenticode signatures.
 - On macOS, `make darwin` builds and signs both CLI binaries. `make macos-menu` creates the host's app bundle. `make macos-packages` creates separate arm64 and amd64 ZIPs. [The packager](packaging/macos/package.sh) defaults to ad hoc signing (`-adhoc`). Setting only `MACOS_SIGN_IDENTITY` produces `-unnotarized`. Supplying a Developer ID Application identity and `MACOS_NOTARY_PROFILE` submits each CLI and app separately. Both require acceptance. Only the app is stapled and validated. CLI filenames stay unchanged. Cross-compiling on another OS skips Mac signing.
-- The [GitHub-hosted macOS job](packaging/macos/release.sh) needs all six secrets below for notarization. With none, it labels both archives `-adhoc` and discloses this in the release notes. Incomplete configuration, signing errors or notarization failures stop publication.
+- The [self-hosted macOS job](packaging/macos/release.sh) needs all six secrets below for notarization. With none, it labels both archives `-adhoc` and discloses this in the release notes. Incomplete configuration, signing errors or notarization failures stop publication.
 
 | GitHub secrets | Purpose |
 | --- | --- |
@@ -100,6 +106,12 @@ Linux 桌面端以普通用户运行，自动读取不触发授权。只有明�
 
 另用普通用户会话检查系统授权弹窗及取消操作。已提权的测试无法证明实际弹出了授权框。切换客户端或操作失败后，都要重新核验系统状态。
 
+### macOS 持续集成和发布
+
+`3Craft/Clatch` 的 `main` 推送、用户从本仓库分支发起的 PR，以及 `v*` 标签构建，使用同时带有 `self-hosted`、`macOS`、`ARM64` 和 `clatch-macos` 标签的专用 Runner。外部 fork 和机器人发起的 PR 使用 GitHub 托管的 macOS。自建机保留本机 Go 缓存。Linux、Windows 和最终发布任务继续使用 GitHub 托管机。
+
+保持开启 **Require approval for all outside collaborators**。批准外部 PR 前，检查工作流及构建中执行的代码。PR 可以修改自身的工作流，仅靠分流表达式无法保护主机。使用独立的低权限账户，不存放个人凭据，不允许访问其他 Runner 的工作目录。签名凭据保存在 GitHub Secrets 中。
+
 ### 打包与发布
 
 在仓库根目录执行 Make 命令，使用干净的输出目录和目标 `VERSION`。[发布工作流](../../.github/workflows/release.yml)由 `v*` 标签触发，在 Linux 上构建四个 Linux CLI、两个 Linux 桌面压缩包、两个 Windows CLI 和两个 Windows 图形程序，在 Mac 上构建两个 Darwin CLI 和两个 Mac 压缩包。最后一个任务统一发布。
@@ -107,7 +119,7 @@ Linux 桌面端以普通用户运行，自动读取不触发授权。只有明�
 - `make linux-desktop` 使用 Linux CLI 的构建环境生成 amd64、arm64 两个压缩包，内含桌面端、辅助程序、同版本内嵌 BPF 的安装工具、应用入口、图标和安装脚本。
 - `make windows-desktop` 通过[打包脚本](packaging/windows/package.sh)在临时目录中使用固定版本的 MyGo 工具，嵌入应用图标、版本和 DPI 清单。工作流没有配置 Authenticode 签名。
 - 在 macOS 上，`make darwin` 构建并签名两个架构的 CLI，`make macos-menu` 构建本机架构的应用，`make macos-packages` 分别打包 arm64 和 amd64。[打包脚本](packaging/macos/package.sh)默认使用临时签名，文件名带 `-adhoc`。只配置 `MACOS_SIGN_IDENTITY` 时文件名带 `-unnotarized`。同时提供 Developer ID Application 身份和 `MACOS_NOTARY_PROFILE` 会为每个 CLI 和应用分别提交公证申请，均须通过。仅应用包需要装订和验证票据。CLI 文件名保持不变。在其他系统上交叉编译会跳过 Mac 签名。
-- [GitHub 托管的 macOS 发布任务](packaging/macos/release.sh)需要完整配置下列六个机密变量才会申请公证。全部留空时，两份压缩包都带 `-adhoc`，发行说明也会标明未公证。只配置部分变量、签名失败或公证失败都会阻止发布。
+- [自建 Runner 上的 macOS 发布任务](packaging/macos/release.sh)需要完整配置下列六个机密变量才会申请公证。全部留空时，两份压缩包都带 `-adhoc`，发行说明也会标明未公证。只配置部分变量、签名失败或公证失败都会阻止发布。
 
 | GitHub 机密变量 | 用途 |
 | --- | --- |

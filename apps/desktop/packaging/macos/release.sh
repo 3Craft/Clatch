@@ -1,11 +1,15 @@
 #!/bin/bash
-# GitHub-hosted release runner only. Never downgrade a partially configured
-# or failed Developer ID release to ad hoc signing.
+# Only the repository's tag workflow may package a release on the dedicated Mac.
 set -euo pipefail
-[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]] || {
+[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == self-hosted &&
+   ${GITHUB_REPOSITORY:-} == 3Craft/Clatch && ${GITHUB_EVENT_NAME:-} == push &&
+   ${GITHUB_REF:-} == refs/tags/v* ]] || {
     echo "For local builds use make macos-packages." >&2
     exit 2
 }
+
+# Never pick up a persistent runner's keychain or local notary profile.
+unset MACOS_KEYCHAIN MACOS_NOTARY_PROFILE
 
 if [[ -z $MACOS_CERTIFICATE_P12_BASE64$MACOS_CERTIFICATE_PASSWORD$MACOS_SIGN_IDENTITY$MACOS_APPLE_ID$MACOS_APP_PASSWORD$MACOS_TEAM_ID ]]; then
     echo "::notice::No macOS signing secrets. Publishing ad hoc CLI binaries and labelled archives without Apple notarization."
