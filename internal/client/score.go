@@ -56,6 +56,10 @@ func (c *Controller) stopScore() {
 
 // This optional probe must never delay pausing or resuming the guard.
 func (c *Controller) CheckScore() {
+	c.checkScore(ipscore.Check)
+}
+
+func (c *Controller) checkScore(probe func(context.Context, ScoreSettings, ScoreKeys, ScoreResult) ScoreResult) {
 	session := &c.scoreSession
 	if c.closed || c.state.Linux || c.state.Scoring || !c.state.Can(CheckConnection) || !session.settings.Valid() {
 		return
@@ -72,7 +76,7 @@ func (c *Controller) CheckScore() {
 	c.publish()
 	go func() {
 		defer cancel()
-		result := ipscore.Check(ctx, settings, keys, last)
+		result := probe(ctx, settings, keys, last)
 		c.dispatch(func() {
 			if c.closed || session.revision != revision {
 				return

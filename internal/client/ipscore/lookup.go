@@ -19,16 +19,24 @@ func Check(ctx context.Context, s Settings, keys Keys, previous Result) Result {
 	if !s.Valid() {
 		return Result{}
 	}
-	tr := &http.Transport{}
-	if s.Proxy != "TUN" {
-		tr.Proxy = http.ProxyURL(&url.URL{Scheme: "http", Host: s.Proxy})
-	}
-	defer tr.CloseIdleConnections()
-	client := &http.Client{Transport: tr, Timeout: 6 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := newProbeClient()
+	defer client.CloseIdleConnections()
 	return lookup(ctx, client, s, keys, previous)
 }
 
-// Never forward raw HTTP errors: they can contain API keys or proxy details.
+func newProbeClient() *http.Client {
+	// Leave routing to the OS and any active tunnel. The default HTTP
+	// transport would also pick up proxy settings from the environment.
+	return &http.Client{
+		Transport: &http.Transport{},
+		Timeout:   6 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+// Never forward raw HTTP errors: they can contain API keys.
 func get(ctx context.Context, c *http.Client, target, key string) []byte {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {

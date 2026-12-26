@@ -19,11 +19,8 @@ func (m *Model) scoreSettings(l i18n.Locale) {
 func (m *Model) scoreForm(l i18n.Locale) {
 	t := l.Text
 	cfg := m.Options.Peek().ScoreSettings
-	if cfg.Proxy == "" {
-		cfg.Proxy = "127.0.0.1:7890"
-	}
 	expected, region := ui.NewSignal(cfg.ExpectedIP), ui.NewSignal(cfg.Country)
-	direct, proxy := ui.NewSignal(cfg.DirectIP), ui.NewSignal(cfg.Proxy)
+	direct := ui.NewSignal(cfg.DirectIP)
 	abuse, key := ui.NewSignal(m.scoreKeys.Abuse), ui.NewSignal(m.scoreKeys.ProxyCheck)
 	auto := ui.NewSignal(m.autoScore)
 	mac := m.state.Peek().Mac
@@ -41,8 +38,7 @@ func (m *Model) scoreForm(l i18n.Locale) {
 		field(t("Expected exit IPv4", "预期出口 IPv4"), expected, t("Public IP seen by websites", "网站看到的公网地址"), false)
 		field(t("Country or region", "预期国家或地区"), region, t("Two-letter code, e.g. US", "两位代码，例如 US、JP"), false)
 		field(t("Known direct IPv4", "已知直连 IPv4"), direct, t("Optional · your ISP address", "可选，填写宽带公网地址"), false)
-		field(t("Local HTTP proxy", "本机 HTTP 代理"), proxy, "127.0.0.1:7890 / TUN", false)
-		ui.Text(t("Use a loopback IP and port. Enter TUN to follow system routes, which may connect directly.", "填写本机回环地址和端口。填 TUN 会遵循系统路由，可能发生直连。")).Style(caption)
+		ui.Text(t("Checks follow system routes. If no tunnel captures the request, it may go directly to the service.", "检测遵循系统路由。隧道未接管时，若防护规则允许，请求可能直连。")).Style(caption)
 		ui.Divider()
 		field("AbuseIPDB Key", abuse, t("Optional · enables full scoring", "可选，填写后可获得完整评分"), true)
 		field("proxycheck.io Key", key, t("Optional", "可选"), true)
@@ -83,9 +79,13 @@ func (m *Model) scoreForm(l i18n.Locale) {
 			ui.Spacer()
 			ui.Button(t("Cancel", "取消")).Disabled(m.savingKeys.Get).OnClick(func() { m.Navigate(Diagnostics) })
 			ui.PrimaryButton(t("Save settings", "保存设置")).Disabled(busy).OnClick(func() {
-				cfg := client.ScoreSettings{ExpectedIP: strings.TrimSpace(expected.Peek()), Country: strings.ToUpper(strings.TrimSpace(region.Peek())), DirectIP: strings.TrimSpace(direct.Peek()), Proxy: strings.ToUpper(strings.TrimSpace(proxy.Peek()))}
+				cfg := client.ScoreSettings{
+					ExpectedIP: strings.TrimSpace(expected.Peek()),
+					Country:    strings.ToUpper(strings.TrimSpace(region.Peek())),
+					DirectIP:   strings.TrimSpace(direct.Peek()),
+				}
 				if !cfg.Valid() {
-					problem.Set(t("Check the public IPv4s (must differ), region code and local proxy or TUN.", "请检查公网 IPv4（两个地址须不同）、两位地区代码及本机代理或 TUN。"))
+					problem.Set(t("Check the public IPv4s (must differ) and two-letter region code.", "请检查公网 IPv4（两个地址须不同）和两位地区代码。"))
 					return
 				}
 				keys := client.ScoreKeys{Abuse: strings.TrimSpace(abuse.Peek()), ProxyCheck: strings.TrimSpace(key.Peek())}
@@ -158,19 +158,19 @@ func (m *Model) scoreDetails(l i18n.Locale, r client.ScoreResult) {
 	t := l.Text
 	cfg := m.Options.Peek().ScoreSettings
 	if r.Checked.IsZero() && !cfg.Valid() {
-		ui.Text(t("Set your expected IPv4, region and proxy first. Checks are off by default.", "请先设置预期出口 IPv4、归属地和代理。默认不发起检测。")).Style(caption)
+		ui.Text(t("Set your expected IPv4 and region first. Checks are off by default.", "请先设置预期出口 IPv4 和归属地。默认不发起检测。")).Style(caption)
 		return
 	}
 	if r.Checked.IsZero() {
-		ui.Text(t("Expected  ", "预期出口  ") + cfg.ExpectedIP + " · " + cfg.Country + "   /   " + cfg.Proxy).Style(caption)
+		ui.Text(t("Expected  ", "预期出口  ") + cfg.ExpectedIP + " · " + cfg.Country).Style(caption)
 		ui.Show(func() bool { return !m.loadingKeys.Get() && m.scoreKeys.Abuse == "" }, func() {
 			ui.Text(t("Basic scoring uses four checks. Add an AbuseIPDB key for all five.", "无需密钥即可使用四项基础评分。填写 AbuseIPDB 密钥可启用五项完整评分。")).Style(caption)
 		})
-		ui.Text(t("Checking shares this probe’s IP with external services. See Configure for details.", "检测会向第三方服务提供本次出口 IP，详见评分设置。")).Style(caption)
+		ui.Text(t("Checks follow system routes. External services may see your direct IP.", "检测遵循系统路由，第三方服务可能看到你的直连 IP。")).Style(caption)
 		return
 	}
 	if r.IP == "" {
-		ui.Text(t("No public IPv4 received from ip.fm. Check the selected route.", "未从 ip.fm 取得公网 IPv4，请检查所选代理或路由。")).Style(caption)
+		ui.Text(t("No public IPv4 received from ip.fm. Check connectivity and system routes.", "未从 ip.fm 取得公网 IPv4，请检查网络连接和系统路由。")).Style(caption)
 		return
 	}
 	if r.Direct {
@@ -247,7 +247,7 @@ func (m *Model) scoreDetails(l i18n.Locale, r client.ScoreResult) {
 	} else if r.Coverage < 100 {
 		ui.Text(fmt.Sprintf(t("Estimate from %d of %d available points. AbuseIPDB is excluded.", "已检测项目得分 %d/%d，按比例折算为百分制，未计入 AbuseIPDB。"), r.Earned(), r.Coverage)).Style(caption)
 	}
-	note := cfg.Proxy + t(" · Only this probe’s exit is measured.", " · 仅代表本次检测请求的出口。")
+	note := t("System routing · Only this probe’s exit is measured.", "系统路由 · 仅代表本次检测请求的出口。")
 	if r.Checked.After(r.Fetched) {
 		note += t(" Reputation cached at ", " 信誉缓存于 ") + r.Fetched.Local().Format("15:04")
 	}

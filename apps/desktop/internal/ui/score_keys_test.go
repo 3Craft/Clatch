@@ -12,7 +12,7 @@ import (
 
 func TestScoreKeysOptInAndRemoval(t *testing.T) {
 	m, _ := setup(t, "macos", "zh", 3)
-	cfg := client.ScoreSettings{ExpectedIP: "1.1.1.1", Country: "US", Proxy: "127.0.0.1:7890"}
+	cfg := client.ScoreSettings{ExpectedIP: "1.1.1.1", Country: "US"}
 	keys := client.ScoreKeys{Abuse: "mock-abuse", ProxyCheck: "mock-proxy"}
 	calls := 0
 	var stored client.ScoreKeys
@@ -61,7 +61,7 @@ func TestScoreKeysOptInAndRemoval(t *testing.T) {
 
 func TestScoreKeysFailures(t *testing.T) {
 	m, _ := setup(t, "macos", "en", 3)
-	cfg := client.ScoreSettings{ExpectedIP: "1.1.1.1", Country: "US", Proxy: "TUN"}
+	cfg := client.ScoreSettings{ExpectedIP: "1.1.1.1", Country: "US"}
 	var finish func(client.ScoreKeys, bool)
 	m.ScoreKeychain = func(_ *client.ScoreKeys, done func(client.ScoreKeys, bool)) { finish = done }
 	m.SaveOptions = func(Options) error { return errors.New("fixture") }
@@ -100,12 +100,15 @@ func TestScoreBasicAndFullView(t *testing.T) {
 		m, tt := setup(t, v.platform, v.lang, 3)
 		m.Navigate(ScoreSettings)
 		tt.Frame()
+		if tt.HasText("本机 HTTP 代理") || tt.HasText("Local HTTP proxy") || tt.HasText("127.0.0.1:7890") {
+			t.Fatal(tt.Texts())
+		}
 		if tt.HasText("在 macOS 钥匙串中保存 API 密钥") != (v.platform == "macos") || tt.HasText("Remember API keys in macOS Keychain") {
 			t.Fatal(tt.Texts())
 		}
 		m.Navigate(Diagnostics)
 		opt := m.Options.Peek()
-		opt.ScoreSettings = client.ScoreSettings{ExpectedIP: "192.0.2.42", Country: "US", Proxy: "127.0.0.1:7890"}
+		opt.ScoreSettings = client.ScoreSettings{ExpectedIP: "192.0.2.42", Country: "US"}
 		m.Options.Set(opt)
 		st := m.Control.State()
 		zero := 0

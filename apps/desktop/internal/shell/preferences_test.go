@@ -3,6 +3,7 @@
 package shell
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,6 +12,26 @@ import (
 	desktop "clatch-gateway/apps/desktop/internal/ui"
 	"clatch-gateway/internal/client"
 )
+
+func TestOldScoreProxyIsIgnored(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "appearance.json")
+	legacy := `{"RememberScoreKeys":true,"ScoreSettings":{"ExpectedIP":"1.1.1.1","Country":"US","DirectIP":"9.9.9.9","Proxy":"127.0.0.1:7890"}}`
+	if err := os.WriteFile(path, []byte(legacy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	o, err := readOptions(path)
+	want := client.ScoreSettings{ExpectedIP: "1.1.1.1", Country: "US", DirectIP: "9.9.9.9"}
+	if err != nil || o.ScoreSettings != want || !o.ScoreSettings.Valid() || !o.RememberScoreKeys {
+		t.Fatal(o, err)
+	}
+	if err := writeOptions(path, o); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || bytes.Contains(data, []byte(`"Proxy"`)) {
+		t.Fatal(string(data), err)
+	}
+}
 
 func TestIconDefaultsAndMigration(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "appearance.json")

@@ -3,22 +3,16 @@ package ipscore
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 )
 
-var testSettings = Settings{ExpectedIP: "1.1.1.1", Country: "US", DirectIP: "9.9.9.9", Proxy: "127.0.0.1:7890"}
+var testSettings = Settings{ExpectedIP: "1.1.1.1", Country: "US", DirectIP: "9.9.9.9"}
 
 func TestSettings(t *testing.T) {
-	for _, p := range []string{"", "localhost:7890", "192.168.0.1:7890", "127.0.0.1:0", "127.0.0.1:7890/path", "example.com:8080", "[::1]:65536"} {
-		s := testSettings
-		s.Proxy = p
-		if s.Valid() {
-			t.Errorf("accepted proxy %q", p)
-		}
-	}
 	for _, ip := range []string{"", "127.0.0.1", "::1", "100.64.0.1", "10.0.0.1", "198.18.0.5", "203.0.113.1", "9.9.9.9", "1.2.3.4/32"} {
 		s := testSettings
 		s.ExpectedIP = ip
@@ -27,10 +21,33 @@ func TestSettings(t *testing.T) {
 		}
 	}
 	s := testSettings
-	s.Proxy = "TUN"
 	s.DirectIP = ""
 	if !s.Valid() || !testSettings.Valid() {
 		t.Fatal("valid settings rejected")
+	}
+	s.Country = "USA"
+	if s.Valid() {
+		t.Fatal("invalid region accepted")
+	}
+}
+
+func TestProbeUsesSystemRoutes(t *testing.T) {
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:7890")
+	c := newProbeClient()
+	defer c.CloseIdleConnections()
+	tr := c.Transport.(*http.Transport)
+	if tr.Proxy != nil {
+		t.Fatal("probe must not select an HTTP proxy")
+	}
+	// Intercept the first dial before DNS or any network traffic.
+	attempts := make(chan string, 2)
+	tr.DialContext = func(_ context.Context, _, addr string) (net.Conn, error) {
+		attempts <- addr
+		return nil, net.ErrClosed
+	}
+	r := lookup(t.Context(), c, testSettings, Keys{}, Result{})
+	if len(attempts) != 1 || <-attempts != "ip.fm:443" || r.Checked.IsZero() || r.IP != "" || r.Grade != Unknown {
+		t.Fatal("expected a single request to ip.fm and no fallback", r)
 	}
 }
 
