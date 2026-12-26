@@ -49,7 +49,9 @@ Clatch 配合你现有的代理使用。在 Linux 和 OpenWrt 上，即使 Clatc
 | :---: | :---: | :---: |
 | [<img src="./docs/assets/desktop/macos-zh.png" width="320" alt="macOS 防护概览">](./docs/assets/desktop/macos-zh.png) | [<img src="./docs/assets/desktop/windows-list-zh.png" width="320" alt="Windows 直连名单">](./docs/assets/desktop/windows-list-zh.png) | [<img src="./docs/assets/desktop/linux-zh.png" width="320" alt="Linux 网关">](./docs/assets/desktop/linux-zh.png) |
 
-预览使用示例数据，只显示应用内容。窗口按钮由系统提供。另见[桌面端构建指南](./apps/desktop/README.md#zh-cn)和[升级与回退](./docs/guide.zh_CN.md#desktop-rollback)。
+预览使用示例数据，只显示应用内容。窗口按钮由系统提供。另见[桌面端构建指南](./apps/desktop/README.md#zh-cn)。
+
+从 v0.14.0 起，打开**设置 → 检查更新**即可[安装新版桌面端并重启](./docs/guide.zh_CN.md#desktop-rollback)。更早版本请先手动安装一次新版。
 
 ## 装好后怎么检查
 
