@@ -535,7 +535,6 @@ func (c *Controller) execute(p Confirmation) {
 	s := &c.state
 	s.Busy = p.Action
 	c.stopRecovery()
-	c.armRecovery()
 	switch p.Action {
 	case Apply, Disable, Elevate, Pause, Resume, Add, Delete, ApplyGeoIP, StartTrial, KeepTrial, RollbackTrial, FollowNode, UnfollowNode, RepairRules:
 		s.Recovery = nil
@@ -574,7 +573,7 @@ func (c *Controller) execute(p Confirmation) {
 			c.state.Busy = Idle
 			if c.unix != nil {
 				c.finishUnix(p, r)
-				if r.err == nil && (p.Action == FollowNode || p.Action == UnfollowNode || p.Action == RepairRules || (p.Action == Add && (c.recovery.opts.Node != "" || c.recovery.opts.ObserveNodes))) {
+				if r.err == nil && (p.Action == FollowNode || p.Action == UnfollowNode || p.Action == RepairRules || (p.Action == Add && c.recovery.opts.Node != "")) {
 					c.DiagnoseNode(false)
 				}
 			} else {

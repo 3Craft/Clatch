@@ -1,6 +1,9 @@
 package maccli
 
 import (
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -23,22 +26,38 @@ func TestRecoveryPrivilegedCommands(t *testing.T) {
 	}
 }
 
-func TestRecoveryObservedNodes(t *testing.T) {
-	data := []byte(`tcp4 0 0 10.0.0.1.50000 1.1.1.1.443 ESTABLISHED 0 0 0 0 mihomo:123
-tcp4 0 0 10.0.0.1.50001 8.8.8.8.443 SYN_SENT 0 0 0 0 verge-mihomo:123
-tcp4 0 0 10.0.0.1.50000 9.9.9.9.443 SYN_SENT 0 0 0 0 other:123
-tcp4 0 0 10.0.0.1.50002 8.8.4.4.443 SYN_SENT 0 0 0 0 mihomo:123
-tcp4 0 0 10.0.0.1.50003 1.1.1.1.443 SYN_SENT 0 0 0 0 mihomo:123`)
-	got, waiting := observedNodes(data, []string{"1.1.1.1", "8.8.8.8", "9.9.9.9"})
-	if waiting || strings.Join(got, ",") != "8.8.8.8,1.1.1.1" {
-		t.Fatal(got)
+func TestProcessClashConfigPaths(t *testing.T) {
+	ps := []byte(strings.Join([]string{
+		`/usr/bin/python3 -m http.server -f /tmp/ignored.yaml`,
+		`/Applications/Clash Verge.app/Contents/MacOS/verge-mihomo -d /Users/alice/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev -f /Users/alice/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/clash-verge.yaml -ext-ctl-unix /tmp/verge.sock`,
+		`/opt/homebrew/bin/mihomo -d=/Users/alice/.config/mihomo`,
+		`/usr/local/bin/clash-meta --config=/Users/alice/custom/my config.yaml`,
+	}, "\n"))
+	got := processClashConfigPaths(ps)
+	for _, want := range []string{
+		`/Users/alice/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/clash-verge.yaml`,
+		`/Users/alice/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/config.yaml`,
+		`/Users/alice/.config/mihomo/config.yaml`,
+		`/Users/alice/custom/my config.yaml`,
+	} {
+		if !slices.Contains(got, want) {
+			t.Fatalf("missing %q in %v", want, got)
+		}
+	}
+	if slices.Contains(got, `/tmp/ignored.yaml`) {
+		t.Fatalf("non-clash process should be ignored: %v", got)
 	}
 }
 
-func TestRecoveryWaitingIsNotBlocked(t *testing.T) {
-	raw := []byte("tcp4 0 0 10.0.0.1.50001 8.8.8.8.443 SYN_SENT 0 0 0 0 mihomo:123")
-	got, waiting := observedNodes(raw, []string{"8.8.8.8"})
-	if len(got) != 1 || !waiting {
-		t.Fatal(got, waiting)
+func TestExtractNodesFromPaths(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "clash-verge.yaml")
+	content := "proxies:\n  - name: a\n    type: ss\n    server: 1.1.1.1\n    port: 443\n  - name: b\n    type: trojan\n    server: node.example.org\n    port: 443\n"
+	if err := os.WriteFile(cfg, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	nodes := extractNodesFromPaths([]string{cfg, cfg, filepath.Join(dir, "missing.yaml")})
+	if !slices.Equal(nodes, []string{"1.1.1.1", "node.example.org"}) {
+		t.Fatalf("unexpected nodes: %v", nodes)
 	}
 }

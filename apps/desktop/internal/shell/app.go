@@ -23,7 +23,6 @@ type application struct {
 	expiryCheck                 *time.Timer
 	lastState                   string
 	lastScoreAlert              string
-	lastNetworkAlert            string
 	lastRetry                   bool
 }
 

@@ -67,7 +67,6 @@ func (m *Model) overview(l i18n.Locale) {
 				if !m.state.Peek().Linux {
 					m.scoreCard(l, false)
 				}
-				ui.Show(func() bool { r := m.state.Get().Recovery; return r != nil && r.Alert }, func() { m.recoveryLink(l) })
 				m.protectionSummary(l)
 			})
 		})
