@@ -417,7 +417,7 @@ New configurations created by `clatch init macos` explicitly use `work.ontology.
 
 Open the verified new `Clatch.app`. At startup the app checks the local CLI and reader versions without asking for permission. **Overview** shows installed and bundled versions when updates are available. Choose **Update components…** and approve one administrator prompt. You can cancel and retry. Open **Settings → Local components** to see both versions and recheck them.
 
-The app compares each component separately, upgrades older versions and installs missing tools. Early readers without version metadata appear as “Legacy”. Equal and newer versions stay in place. This check does not contact a release server or replace the app. Finish the trial or resume protection before updating. Resolve protection issues in Overview and Diagnostics if guard verification blocks a CLI update.
+The app compares each component separately, upgrades older versions and installs missing tools. Early readers without version metadata appear as “Legacy”. Equal and newer versions stay in place. The component check only reads local versions. To update the app itself, use [Settings → Check for updates](#desktop-rollback). Finish the trial or resume protection before updating. Resolve protection issues in Overview and Diagnostics if guard verification blocks a CLI update.
 
 The installer checks the reader as the desktop user before running the bundled CLI’s local upgrade. With an existing configuration, the CLI verifies protection before and after replacement. If the CLI upgrade fails, the installer attempts to restore the previous reader. The app checks both versions and protection again upon completion. The PF anchor and watch job keep their names. See the manual upgrade steps below for optional migration.
 
@@ -589,6 +589,22 @@ Copy the [example configuration](../deploy/windows/windows.example.json) to `win
 <a id="desktop-rollback"></a>
 
 ## Upgrade or roll back the desktop app
+
+### Update from the app
+
+Desktop releases starting with v0.14.0 can update themselves. If you run an earlier version, install a current build from [GitHub Releases](https://github.com/3Craft/Clatch/releases/latest) once. The app only checks for releases when you ask.
+
+1. Choose **Settings → Check for updates**. Settings shows the installed version. When a newer stable release is available for your device, review its size and release notes. [See an example](./assets/desktop/update-en.png)
+2. Save any direct list draft, finish any trial and resume paused protection. Choose **Update and restart…**, check the version and filename, then confirm **Download and restart**. You can cancel during the check or download.
+3. Clatch verifies the download against the GitHub asset digest and the release’s `SHA256SUMS`, installs it and restarts. Check the version in Settings. Avoid force-quitting during installation. Preferences and protection rules stay in place. Development builds can only check for updates. Stable builds never downgrade automatically.
+
+- **macOS** — Run the complete `Clatch.app` from a writable folder such as `~/Applications`. Clatch checks signatures and identifiers. A Developer ID installation requires the same signing team for updates. After restarting, [update the CLI and reader separately in Overview](#macos-identity) if needed.
+- **Windows** — Run the app from a writable folder as a standard user. Administrator windows cannot install app updates.
+- **Linux** — Run the installed `/usr/local/bin/clatch-desktop` and authorize the update in the polkit dialog. The helper needs its own access to `api.github.com` to verify the release. Only the desktop app, its supporting tools and desktop resources change. The installed gateway CLI stays in place.
+
+### Manual upgrades and rollback
+
+After an in-app update, macOS and Windows keep the previous version in a `.clatch-previous-<version>-*` subdirectory beside the app. To roll back, quit and back up your configuration as described below, then restore the saved bundle or executable to the original path.
 
 On Linux, finish any trial and verify the gateway before rerunning the target version’s [desktop installer](#linux-desktop) to update the app and helper. Upgrade the installed gateway CLI separately.
 

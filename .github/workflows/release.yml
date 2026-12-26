@@ -104,6 +104,10 @@ jobs:
           esac
           cat >> macos-release.md <<'NOTES'
 
+          **Desktop updates** — Install a release with the updater once (v0.14.0 or later). Choose **Settings → Check for updates** to see newer stable releases for your device. **Update and restart…** downloads and verifies the app after confirmation. On Windows use a standard window. Linux asks for system authorization. Existing protection stays in place.
+
+          **桌面应用更新** — 首次请手动安装 v0.14.0 或更高版本。以后在 **设置 → 检查更新** 查找适合本机的正式版，选择 **更新并重启…** 并确认，Clatch 会下载、校验和替换应用。Windows 请使用普通权限窗口，Linux 需要系统授权。更新保留现有防护规则。
+
           **Mac upgrades** — Open the new Clatch.app and choose **Update components…** in Overview to update the CLI and reader with one administrator prompt. Existing PF anchors and watch jobs keep their names until you opt in. Run `sudo clatch install migrate-identity` to preview the migration.
 
           **Linux desktop** — On a systemd gateway with GTK 4.14+, pkexec and a graphical polkit agent, extract the desktop archive for your CPU. Run `./install.sh --check` and then `sudo ./install.sh` inside the extracted directory. Start `clatch-desktop` as your regular user. The desktop installer leaves existing gateway installations untouched. For first-time setup, prepare a root-owned `/root/gateway-profile.json` for the bundled CLI.
@@ -112,6 +116,16 @@ jobs:
             "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA" >> macos-release.md
           make finalize-release MACOS_ZIP_SUFFIX="$suffix"
           cd dist
+          stamp="clatch-desktop-version[$GITHUB_REF_NAME]"
+          for arch in amd64 arm64; do
+            grep -aFq "$stamp" "clatch-desktop-windows-$arch.exe"
+            unzip -p "clatch-desktop-darwin-$arch$suffix.zip" Clatch.app/Contents/MacOS/Clatch > "$RUNNER_TEMP/Clatch"
+            grep -aFq "$stamp" "$RUNNER_TEMP/Clatch"
+            name="clatch-desktop-linux-$arch"
+            tar -xzf "$name.tar.gz" -C "$RUNNER_TEMP" "$name/clatch-desktop" "$name/clatch-desktop-helper"
+            grep -aFq "$stamp" "$RUNNER_TEMP/$name/clatch-desktop"
+            grep -aFq "$stamp" "$RUNNER_TEMP/$name/clatch-desktop-helper"
+          done
           sha256sum -c SHA256SUMS
           test "$(wc -l < SHA256SUMS)" -eq 14
           test "$(find . -type f | wc -l)" -eq 15

@@ -9,6 +9,7 @@ The desktop module pins [MyGo](https://mygo.run/) in [go.mod](go.mod) and uses t
 | Native startup, window and tray lifecycle | [Linux](main_linux.go), [macOS](main_darwin.go), [Windows](main_windows.go), [shell](internal/shell), [Windows notification area](internal/wintray) |
 | Layout, accessibility labels, English and Simplified Chinese | [Views](internal/ui), [messages](internal/i18n) |
 | Validation, confirmations, session state and worker completion | [Shared controller](../../internal/client) |
+| Desktop updates, asset checks and installation | [Release verification](../../internal/desktopupdate), [update state](../../internal/client/update.go), [platform installers](internal/updater), [Linux helper](../../internal/client/linuxcli/update_linux.go) |
 | Privileged operations and preferences | [Linux gateway adapter](../../internal/client/linuxcli), [polkit helper](../../cmd/clatch-desktop-helper), [macOS CLI adapter](../../internal/client/maccli), [Windows adapter](../../internal/client/winhost) |
 | CLI entry point, commands and example wire data | [Entry point](../../cmd/clatch), [commands](../../internal/cli), [contract fixtures](../../testdata/contracts) |
 
@@ -24,7 +25,9 @@ On macOS, the packaged app pins the installer and both signed tools at build tim
 
 Use Go 1.27.3 or newer for the desktop module. In the repository root, use `make desktop-verify` for the desktop module or `make verify-all` for both modules. On macOS, Linux or Windows, run the app for development from this directory with `go run .` and `GOWORK=off`. A development launch can access live system state. Use the fixture tests for offline previews.
 
-From the repository root, `make desktop-preview` renders 22 content-only PNG files under `dist/previews`. Review both languages for `windows`, `windows-list`, `macos`, `linux`, `whitelist`, `blocks`, `diagnostics`, `settings`, `paused`, `setup` and `menu` (watch settings) before updating [the guide images](../../docs/assets/desktop). These views use sample data. Check administrator prompts, tray behavior, pause expiry and actual PF or WFP enforcement separately on isolated target hosts. Keep a local recovery console available.
+From the repository root, `make desktop-preview` renders sample views in both languages under `dist/previews`. Inspect these before updating [the guide images](../../docs/assets/desktop). For desktop updates, compare `settings`, `update` and `downloading`. Check administrator prompts, tray behavior, pause expiry and actual PF or WFP enforcement separately on isolated target hosts. Keep a local recovery console available.
+
+For a live check, run `CLATCH_TEST_RELEASE_DOWNLOAD=1 go test -count=1 -v -run '^TestPublishedDesktopRelease$' ./internal/desktopupdate` at the repository root. This downloads and verifies the latest stable package for the host in memory. It never installs or launches the package.
 
 For a read-only subscription check, run the `internal/winguard` test `TestReadOnlyWFPSubscription` with `CLATCH_TEST_WFP_SUBSCRIPTION=1` in an elevated Windows session. It discards all events and checks attachment and cancellation without installing rules.
 
@@ -75,6 +78,7 @@ For a local check, stage only the 14 finished assets together in `dist/`. Run `m
 | 程序启动、窗口与托盘的生命周期 | [Linux](main_linux.go)、[macOS](main_darwin.go)、[Windows](main_windows.go)、[窗口管理](internal/shell)、[Windows 通知区域](internal/wintray) |
 | 界面布局、辅助功能标签和中英文文案 | [视图](internal/ui)、[文案](internal/i18n) |
 | 输入校验、操作确认、会话状态和异步结果 | [共享控制器](../../internal/client) |
+| 桌面端更新、发行包校验与安装 | [发行版校验](../../internal/desktopupdate)、[更新状态](../../internal/client/update.go)、[平台安装器](internal/updater)、[Linux 辅助程序](../../internal/client/linuxcli/update_linux.go) |
 | 需要权限的操作和偏好设置 | [Linux 网关适配器](../../internal/client/linuxcli)、[polkit 辅助程序](../../cmd/clatch-desktop-helper)、[macOS CLI 适配器](../../internal/client/maccli)、[Windows 适配器](../../internal/client/winhost) |
 | CLI 入口、命令实现和数据示例 | [入口](../../cmd/clatch)、[命令](../../internal/cli)、[契约样本](../../testdata/contracts) |
 
@@ -90,7 +94,9 @@ Linux 桌面端以普通用户运行，自动读取不触发授权。只有明�
 
 桌面端需要 Go 1.27.3 或更高版本。在仓库根目录运行 `make desktop-verify` 检查桌面模块，或运行 `make verify-all` 检查两个模块。在 macOS、Linux 或 Windows 上开发时，设置 `GOWORK=off` 后可在本目录运行 `go run .`。开发版能访问真实系统状态，离线预览请使用测试样本。
 
-在仓库根目录运行 `make desktop-preview`，会在 `dist/previews` 生成 22 张不含原生窗口按钮的 PNG。更新[指南配图](../../docs/assets/desktop)前，请分别检查 `windows`、`windows-list`、`macos`、`linux`、`whitelist`、`blocks`、`diagnostics`、`settings`、`paused`、`setup`、`menu`（后台守护设置） 的中英文界面。预览使用示例数据。管理员授权、托盘、暂停到期和 PF 或 WFP 的实际拦截效果需要在隔离的目标系统上另行验证，并保留本机恢复终端。
+在仓库根目录运行 `make desktop-preview`，会在 `dist/previews` 生成中英文示例界面。更新[指南配图](../../docs/assets/desktop)前请检查预览。修改桌面端更新流程时，请对照 `settings`、`update` 和 `downloading` 三种状态。管理员授权、托盘、暂停到期和 PF 或 WFP 的实际拦截效果需要在隔离的目标系统上另行验证，并保留本机恢复终端。
+
+在仓库根目录运行 `CLATCH_TEST_RELEASE_DOWNLOAD=1 go test -count=1 -v -run '^TestPublishedDesktopRelease$' ./internal/desktopupdate` 可联网检查最新正式版。此测试仅下载并在内存中校验适合本机的包，不安装或启动应用。
 
 如需只读检查订阅，在 Windows 管理员会话中设置 `CLATCH_TEST_WFP_SUBSCRIPTION=1`，运行 `internal/winguard` 下的 `TestReadOnlyWFPSubscription`。测试只检查订阅与取消，丢弃所有事件，不安装规则。
 

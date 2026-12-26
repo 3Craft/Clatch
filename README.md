@@ -49,7 +49,9 @@ For dual-WAN routers with external Mihomo, see [reconnecting TCP after a WAN cha
 | :---: | :---: | :---: |
 | [<img src="./docs/assets/desktop/macos-en.png" width="320" alt="macOS overview">](./docs/assets/desktop/macos-en.png) | [<img src="./docs/assets/desktop/windows-list-en.png" width="320" alt="Windows direct list">](./docs/assets/desktop/windows-list-en.png) | [<img src="./docs/assets/desktop/linux-en.png" width="320" alt="Linux gateway">](./docs/assets/desktop/linux-en.png) |
 
-Previews use sample data and show application content only. The OS supplies window controls. See the [desktop build guide](./apps/desktop/README.md) and [upgrade or roll back the app](./docs/guide.md#desktop-rollback).
+Previews use sample data and show application content only. The OS supplies window controls. See the [desktop build guide](./apps/desktop/README.md).
+
+From v0.14.0, choose **Settings → Check for updates** to [install a newer desktop release and restart](./docs/guide.md#desktop-rollback). Install a current release manually once if you are on an older version.
 
 ## Check a connection
 

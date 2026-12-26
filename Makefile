@@ -54,7 +54,8 @@ VET_TARGETS := $(LINUX_GO_TARGETS) $(CROSS_NONLINUX_TARGETS)
 LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.buildTime=$(BUILD_TIME)
 GO_BUILD_FLAGS := -trimpath -ldflags='$(LDFLAGS)'
 DESKTOP_BUILD_FLAGS := -trimpath -tags=mygo_noinspector,mygo_nodownload
-DESKTOP_LDFLAGS := -s -w -X github.com/egoist/mygo.production=1
+DESKTOP_VERSION := -X clatch-gateway/internal/desktopupdate.buildStamp=clatch-desktop-version[$(VERSION)]
+DESKTOP_LDFLAGS := -s -w -X github.com/egoist/mygo.production=1 $(DESKTOP_VERSION)
 TEST_FLAGS ?= -race
 SMOKE_BIN ?=
 SMOKE_EXPECT_BPF ?= 0
@@ -93,7 +94,7 @@ windows: windows-cli $(WINDOWS_DESKTOP_BINARIES) ## Build Windows CLI and deskto
 windows-cli: $(WINDOWS_BINARIES) ## Build Windows CLI executables (amd64, arm64)
 
 windows-desktop: ## Package Windows executables with icons and manifests (amd64, arm64)
-	@GO="$(GO)" bash $(DESKTOP_DIR)/packaging/windows/package.sh "$(abspath $(DIST_DIR))" "$(VERSION)"
+	@GO="$(GO)" MYGO_LDFLAGS="$(DESKTOP_VERSION)" bash $(DESKTOP_DIR)/packaging/windows/package.sh "$(abspath $(DIST_DIR))" "$(VERSION)"
 
 bpf: $(BPF_OBJECT) ## Build eBPF object (BPF_MODE=auto|native|container)
 
@@ -359,7 +360,7 @@ $(LINUX_DESKTOP_PACKAGES): $(DIST_DIR)/clatch-desktop-linux-%.tar.gz: $(DIST_DIR
 	dir="$$work/$$name"; mkdir "$$dir"; \
 	export CGO_ENABLED=0 GOOS=linux GOARCH=$*; \
 	$(GO) build -C $(DESKTOP_DIR) $(DESKTOP_BUILD_FLAGS) -ldflags='$(DESKTOP_LDFLAGS)' -o "$$dir/clatch-desktop" .; \
-	$(GO) build -trimpath -ldflags='-s -w' -o "$$dir/clatch-desktop-helper" ./cmd/clatch-desktop-helper; \
+	$(GO) build -trimpath -ldflags='-s -w $(DESKTOP_VERSION)' -o "$$dir/clatch-desktop-helper" ./cmd/clatch-desktop-helper; \
 	install -m 0755 "$<" "$$dir/clatch-installer"; \
 	install -m 0755 $(DESKTOP_DIR)/packaging/linux/install.sh "$$dir/install.sh"; \
 	install -m 0644 $(DESKTOP_DIR)/packaging/linux/clatch-desktop.desktop "$$dir/clatch-desktop.desktop"; \
@@ -402,7 +403,7 @@ desktop-verify: ## Check desktop formatting, native tests, vet and all desktop t
 desktop-preview: ## Render desktop fixtures without touching live protection
 	@mkdir -p "$(CLATCH_PREVIEW_DIR)"
 	cd $(DESKTOP_DIR) && CLATCH_PREVIEW_DIR="$(abspath $(CLATCH_PREVIEW_DIR))" $(GO) test -count=1 -run '^TestRenderPreviews$$' ./internal/ui
-	@set -e; for view in windows windows-list menu whitelist blocks macos linux diagnostics settings setup paused; do for lang in en zh; do \
+	@set -e; for view in windows windows-list menu whitelist blocks macos linux diagnostics settings update downloading setup paused; do for lang in en zh; do \
 		png="$(CLATCH_PREVIEW_DIR)/$$view-$$lang.png"; \
 		test -s "$$png" || { echo "Missing desktop preview: $$png" >&2; exit 1; }; \
 	done; done

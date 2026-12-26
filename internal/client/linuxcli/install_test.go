@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +15,31 @@ import (
 	"clatch-gateway/internal/engine"
 	"clatch-gateway/internal/policy"
 )
+
+func TestDesktopUpdateInstallRecord(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "clatch-install.json")
+	for _, tc := range []struct {
+		json           string
+		pending, valid bool
+	}{
+		{`{"backup":"/root/clatch-install","state":"confirmed"}`, false, true},
+		{`{"backup":"/root/clatch-install","state":"armed"}`, true, true},
+		{`{"backup":"/root/clatch-install","state":"applied"}`, true, true},
+		{`{"state":"unknown"}`, false, false},
+		{`{"state":"confirmed"}`, false, false},
+		{`{"backup":"../backup","state":"confirmed"}`, false, false},
+		{`{"state":"confirmed","extra":1}`, false, false},
+		{`{"state":`, false, false},
+	} {
+		if err := os.WriteFile(path, []byte(tc.json), 0600); err != nil {
+			t.Fatal(err)
+		}
+		r, err := readInstallRecord(path)
+		if (err == nil) != tc.valid || r.pending() != tc.pending || tc.valid && r.Backup != backupPath {
+			t.Fatalf("record %q: %#v %v", tc.json, r, err)
+		}
+	}
+}
 
 func trialReport(backup, state string, end time.Time) engine.StatusReport {
 	s := healthy()

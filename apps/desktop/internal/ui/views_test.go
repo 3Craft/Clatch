@@ -14,6 +14,7 @@ import (
 	"clatch-gateway/apps/desktop/internal/i18n"
 	"clatch-gateway/internal/client"
 	"clatch-gateway/internal/client/winhost"
+	"clatch-gateway/internal/desktopupdate"
 	"clatch-gateway/internal/winguard"
 	"github.com/egoist/mygo/ui"
 )
@@ -139,6 +140,7 @@ func setup(t *testing.T, view, lang string, n int) (*Model, *ui.Tester) {
 	}
 	// Keep exported previews deterministic, independent of the runner's timezone.
 	state := c.State()
+	state.AppUpdate.Current = "v0.14.0"
 	state.Updated = time.Date(2026, 1, 1, 9, 41, 0, 0, time.Local)
 	state.Health = client.Health{DNS: "ok", Direct: "ok", Proxy: "ok"}
 	state.CheckedAt = state.Updated
@@ -186,13 +188,24 @@ func setup(t *testing.T, view, lang string, n int) (*Model, *ui.Tester) {
 		m.page.Set(Diagnostics)
 		m.address.Set("203.0.113.8")
 		state.Explanation = &client.Explanation{Address: m.address.Peek(), Decision: "deny_egress", Live: true}
-	case "settings":
+	case "settings", "update", "downloading":
 		m.page.Set(Settings)
 		state.Status.WatchService = "loaded"
 		o := m.Options.Peek()
 		o.Recovery.FastReconnect = true
 		m.Options.Set(o)
+		// Match shell.bindPreferences before MyGo's first switch callback.
+		// A later ConfigureRecovery would replace the preview snapshot.
+		c.ConfigureRecovery(o.Recovery)
 		state.Reconnect = client.ReconnectReport{When: state.Updated, From: "en0", To: "en9", Candidates: 5, Closed: 5, Elapsed: 154 * time.Millisecond}
+		if view != "settings" {
+			state.AppUpdate.Release = desktopupdate.Release{Tag: "v0.14.1", Package: desktopupdate.Asset{
+				Name: "clatch-desktop-darwin-arm64-adhoc.zip", Size: 12565747,
+			}}
+		}
+		if view == "downloading" {
+			state.Busy, state.AppUpdate.Percent = client.DownloadUpdate, 64
+		}
 	case "setup":
 		m.page.Set(Setup)
 		state.Status = client.Status{State: "unconfigured"}
@@ -266,12 +279,15 @@ func click(t *testing.T, tt *ui.Tester, name string) {
 }
 
 func TestRenderPreviews(t *testing.T) {
-	for _, view := range []string{"windows", "windows-list", "menu", "whitelist", "blocks", "macos", "linux", "diagnostics", "recovery", "settings", "setup", "paused", "score", "score-basic", "score-settings", "score-home", "score-warning", "score-danger", "first-run", "missing-reader", "detached"} {
+	for _, view := range []string{"windows", "windows-list", "menu", "whitelist", "blocks", "macos", "linux", "diagnostics", "recovery", "settings", "update", "downloading", "setup", "paused", "score", "score-basic", "score-settings", "score-home", "score-warning", "score-danger", "first-run", "missing-reader", "detached"} {
 		for _, lang := range []string{"en", "zh"} {
 			t.Run(view+"-"+lang, func(t *testing.T) {
 				_, tt := setup(t, view, lang, 3)
 				tt.SetScale(2)
 				tt.Advance(time.Second)
+				if view == "update" && !tt.HasText("v0.14.1") || view == "downloading" && !tt.HasText("64%") {
+					t.Fatalf("missing desktop update state: %q", tt.Texts())
+				}
 				if len(tt.Texts()) < 5 || len(tt.Untracked()) != 0 {
 					t.Fatalf("invalid view %q, stale reads: %v", tt.Texts(), tt.Untracked())
 				}

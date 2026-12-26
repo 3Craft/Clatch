@@ -5,6 +5,7 @@ package winhost
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 
@@ -43,6 +44,10 @@ func currentUserProxy() string {
 	server, _, _ := k.GetStringValue("ProxyServer")
 	return server
 }
+
+// LocalProxy returns only a manually configured loopback proxy, matching
+// the desktop connection check. Never run automatic proxy discovery.
+func LocalProxy() *url.URL { return localProxy(currentUserProxy()) }
 
 func configPath() (string, error) {
 	dir, err := windows.KnownFolderPath(windows.FOLDERID_LocalAppData, 0)

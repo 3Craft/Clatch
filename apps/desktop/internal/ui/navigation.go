@@ -25,11 +25,11 @@ const (
 // A page change never discards the Windows draft or editor selection.
 // Gateway policy reads can prompt, so they are only requested by Refresh.
 func (m *Model) Navigate(page Page) {
-	if m.Control.State().Prompt != nil {
+	st := m.Control.State()
+	if st.Prompt != nil || st.UpdatingDesktop() {
 		return
 	}
 	m.page.Set(page)
-	st := m.Control.State()
 	if page == Addresses && st.Mac && st.Can(client.List) {
 		m.Control.Request(client.List, "")
 	}
@@ -131,7 +131,7 @@ func (m *Model) titleBar(l i18n.Locale) {
 			{Diagnostics, t("Diagnostics", "诊断"), "pulse"},
 		} {
 			active := func() bool { return m.page.Get() == tab.page }
-			ui.Button("").Label(tab.name).AccessSelected(active).OnClick(func() { m.Navigate(tab.page) }).Style(
+			ui.Button("").Label(tab.name).Disabled(m.updatingDesktop).AccessSelected(active).OnClick(func() { m.Navigate(tab.page) }).Style(
 				plain, s.Radius(0), s.Height(s.Fill), s.Gap(8), s.Dynamic(func() s.Attr {
 					if size.Get().Width < 850 {
 						return s.Padding(3, 8, 0)
@@ -160,7 +160,7 @@ func (m *Model) titleBar(l i18n.Locale) {
 			ui.Text(t("Admin", "管理员")).Style(caption)
 		}
 		title := t("Settings", "设置")
-		ui.Button("").Label(title).Tooltip(title).Style(plain, s.Padding(9), s.TextColor(accent),
+		ui.Button("").Label(title).Disabled(m.updatingDesktop).Tooltip(title).Style(plain, s.Padding(9), s.TextColor(accent),
 			s.Background(func() s.Color {
 				if m.page.Get() == Settings || m.page.Get() == ScoreSettings || m.page.Get() == Recovery {
 					return tint

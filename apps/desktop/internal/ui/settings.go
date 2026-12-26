@@ -83,9 +83,11 @@ func (m *Model) settings(l i18n.Locale) {
 	st := m.state.Peek()
 	ui.Column().Style(s.Padding(26, 36), s.Gap(15), s.Width(s.Fill)).Children(func() {
 		ui.Row().Style(s.Gap(14)).Children(func() {
-			pageHeading(t("Settings", "设置"), t("Preferences for this device", "此设备上的使用偏好"))
+			pageHeading(t("Settings", "设置"), l.AppVersion(*st))
+			m.checkUpdateButton(l)
 			ui.Button(t("Open setup", "打开启用向导")).Disabled(m.locked).OnClick(func() { m.Navigate(Setup) })
 		})
+		m.updateStatus(l)
 		ui.Divider()
 		ui.Row().Style(s.Gap(6)).Children(func() {
 			ui.Text(t("Appearance", "外观"))
@@ -150,7 +152,7 @@ func (m *Model) settings(l i18n.Locale) {
 			ui.Row().Children(func() {
 				ui.Text(t("Exit IP score", "出口 IP 评分")).Style(heading)
 				ui.Spacer()
-				ui.Button(t("Configure scoring…", "配置评分…")).OnClick(func() { m.Navigate(ScoreSettings) })
+				ui.Button(t("Configure scoring…", "配置评分…")).Disabled(m.updatingDesktop).OnClick(func() { m.Navigate(ScoreSettings) })
 			})
 		}
 		ui.Divider()

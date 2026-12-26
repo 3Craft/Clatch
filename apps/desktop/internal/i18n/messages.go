@@ -67,6 +67,8 @@ func (l Locale) Status(s client.State) string {
 func (l Locale) Feedback(s client.State) string {
 	t := l.Text
 	switch s.Busy {
+	case client.DownloadUpdate, client.InstallUpdate:
+		return ""
 	case client.UpdateComponents:
 		return t("Authorizing and verifying the component update…", "正在请求授权、升级并核验组件…")
 	case client.InstallComponents:
@@ -194,6 +196,8 @@ func (l Locale) Confirm(s client.State) Prompt {
 	t := l.Text
 	p := s.Prompt
 	switch p.Action {
+	case client.DownloadUpdate:
+		return l.confirmUpdate(s)
 	case client.FollowNode:
 		return Prompt{t("Follow this node domain?", "持续同步此节点域名？"), t("The system resolver will be trusted for future IPv4 changes. All apps can reach those addresses on all ports, even after quitting. Only approve a domain you control and a trusted resolver.", "将信任系统 DNS 后续解析出的公网 IPv4。所有应用均可直连这些地址的任意端口，退出桌面端后仍生效。请仅授权可控域名，并确保 DNS 可信。"), p.Summary, t("Authorize sync", "授权同步")}
 	case client.UnfollowNode:

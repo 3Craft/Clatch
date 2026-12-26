@@ -21,6 +21,12 @@ const (
 	installLock = "/run/lock/clatch-install.lock"
 )
 
+// WithInstallLock serializes desktop file replacement with gateway trials,
+// recovery and CLI upgrades. Do not hold it while downloading.
+func WithInstallLock(action func() error) error {
+	return system.WithLock(installLock, action)
+}
+
 type fileState struct {
 	Exists bool        `json:"exists"`
 	Mode   os.FileMode `json:"mode"`
