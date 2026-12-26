@@ -5,11 +5,13 @@ package shell
 
 import (
 	"log"
+	"os"
 	"time"
 
 	"clatch-gateway/apps/desktop/assets"
 	"clatch-gateway/apps/desktop/internal/i18n"
 	desktop "clatch-gateway/apps/desktop/internal/ui"
+	"clatch-gateway/apps/desktop/internal/updater"
 	"clatch-gateway/internal/client"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -40,9 +42,19 @@ func Run(c *client.Controller) error {
 	if !app.RequestSingleInstanceLock() {
 		return nil
 	}
+	c.SetUpdater(updater.New())
 	a := &application{model: desktop.New(c)}
+	if len(os.Args) == 2 && os.Args[1] == "--clatch-updated="+c.State().AppUpdate.Current {
+		a.model.JustUpdated = true
+		a.model.Navigate(desktop.Settings)
+	}
 	a.bindPreferences()
 	a.model.Quit, a.model.OpenLog = app.Quit, a.openLog
+	a.model.ReleaseNotes = func() {
+		if err := mygo.Shell.OpenExternal(c.State().AppUpdate.Release.NotesURL()); err != nil {
+			log.Print(err)
+		}
+	}
 	a.model.Guide = func() {
 		st := c.State()
 		lang := ""
@@ -125,7 +137,9 @@ func Run(c *client.Controller) error {
 		c.Observe(func(s client.State) {
 			a.model.Update(s)
 			a.sync(s)
-			if s.Exit {
+			if s.Exit && s.AppUpdate.Installed {
+				app.Relaunch("--clatch-updated=" + s.AppUpdate.Release.Tag)
+			} else if s.Exit {
 				app.Quit()
 			}
 		})

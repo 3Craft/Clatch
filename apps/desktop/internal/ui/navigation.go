@@ -25,11 +25,11 @@ const (
 // A page change never discards the Windows draft or editor selection.
 // Gateway policy reads can prompt, so they are only requested by Refresh.
 func (m *Model) Navigate(page Page) {
-	if m.Control.State().Prompt != nil {
+	st := m.Control.State()
+	if st.Prompt != nil || st.Busy == client.DownloadUpdate || st.Busy == client.InstallUpdate {
 		return
 	}
 	m.page.Set(page)
-	st := m.Control.State()
 	if page == Addresses && st.Mac && st.Can(client.List) {
 		m.Control.Request(client.List, "")
 	}

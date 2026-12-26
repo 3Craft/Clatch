@@ -43,6 +43,8 @@ const (
 	RepairRules
 	InstallComponents
 	UpdateComponents
+	DownloadUpdate
+	InstallUpdate
 )
 
 type Confirmation struct {
@@ -62,6 +64,7 @@ type State struct {
 	Diagnostics, Installer bool
 	ComponentsMissing      bool
 	Components             Components
+	AppUpdate              AppUpdate
 	Health                 Health
 	Recovery               *RecoveryReport
 	Reconnect              ReconnectReport
@@ -123,6 +126,9 @@ func (s State) Can(a Action) bool {
 		return a == Resume && !s.Retrying
 	}
 	switch a {
+	case DownloadUpdate:
+		return s.AppUpdate.Available() && !s.Admin && !s.Edited() && !s.Retrying &&
+			!s.Status.CanResume && !s.Status.ExternalTrial && s.Status.State != "paused" && s.Status.State != "pending"
 	case InstallComponents:
 		return s.NeedsComponents() && !s.Inspecting && !s.Components.Failed && !s.Components.HasUpdate()
 	case UpdateComponents:
@@ -181,6 +187,8 @@ type Controller struct {
 	unix            Unix
 	cancelCheck     context.CancelFunc
 	cancelReconnect context.CancelFunc
+	updater         DesktopUpdater
+	cancelUpdate    context.CancelFunc
 	scoreSession    scoreSession
 	recovery        recoverySession
 	win             Windows
@@ -261,6 +269,7 @@ func (c *Controller) publish() {
 }
 func (c *Controller) Close() {
 	c.closed = true
+	c.CancelUpdate()
 	c.syncReconnect()
 	c.stopRecovery()
 	c.stopScore()
@@ -361,11 +370,13 @@ func (c *Controller) Request(a Action, value string) {
 	if c.closed || !s.Can(a) {
 		return
 	}
-	if a != ConfirmQuit {
+	if a != ConfirmQuit && a != DownloadUpdate {
 		s.clearFeedback()
 	}
 	p := &Confirmation{Action: a}
 	switch a {
+	case DownloadUpdate:
+		p.Summary = s.AppUpdate.Release.Tag
 	case InstallComponents, UpdateComponents:
 		p.components = s.Components
 		c.execute(*p)
@@ -496,6 +507,10 @@ func (c *Controller) Confirm(p *Confirmation) {
 	if p.Action == ConfirmQuit {
 		c.state.Exit = true
 		c.publish()
+		return
+	}
+	if p.Action == DownloadUpdate {
+		c.downloadUpdate(p.Summary)
 		return
 	}
 	if c.state.Windows() && p.Action == Delete {

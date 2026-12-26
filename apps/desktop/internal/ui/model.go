@@ -29,6 +29,8 @@ type Model struct {
 	Control                       *client.Controller
 	state                         *ui.Signal[*client.State]
 	Quit, Guide                   func()
+	ReleaseNotes                  func()
+	JustUpdated                   bool
 	OpenLog                       func()
 	query                         ui.Element
 	Blocks                        *BlockView
@@ -237,6 +239,10 @@ func (m *Model) confirm(l i18n.Locale) {
 		}
 		ui.Row().Style(s.Gap(10), s.Justify(s.End)).Children(func() {
 			ui.Button(l.Text("Cancel", "取消")).OnClick(m.Control.Cancel).Focus()
+			if p.Action == client.DownloadUpdate {
+				ui.PrimaryButton(spec.Action).OnClick(func() { m.Control.Confirm(p) })
+				return
+			}
 			ui.Button(spec.Action).Style(s.TextColor(s.Palette.Danger)).OnClick(func() { m.Control.Confirm(p) })
 		})
 	})

@@ -65,6 +65,8 @@ jobs:
           go vet -C apps/desktop ./...
           go test -C apps/desktop ./...
           make desktop-preview
+          CLATCH_TEST_LINUX_DESKTOP="$PWD/dist/clatch-desktop-linux-amd64.tar.gz" \
+            go test -count=1 -run '^TestPackagedLinuxDesktop$' ./internal/client/linuxcli
           for arch in amd64 arm64; do
             name="clatch-desktop-linux-$arch"
             tar -xzf "dist/$name.tar.gz" -C "$RUNNER_TEMP"
@@ -160,8 +162,12 @@ jobs:
         run: |
           make desktop-verify
           make desktop-preview
-          make macos-menu macos-packages
+          make macos-menu VERSION=v0.0.1
+          make macos-packages VERSION=v0.0.2
           codesign --verify --strict dist/Clatch.app
+          CLATCH_TEST_CURRENT=v0.0.1 CLATCH_TEST_TARGET=v0.0.2 CLATCH_TEST_OLD_APP="$PWD/dist/Clatch.app" \
+            CLATCH_TEST_UPDATE_ZIP="$PWD/dist/clatch-desktop-darwin-$(go env GOARCH)-adhoc.zip" \
+            go test -C apps/desktop -count=1 -run '^TestPackagedMacUpdate$' ./internal/updater
           for arch in arm64 amd64; do
             ditto -x -k "dist/clatch-desktop-darwin-$arch-adhoc.zip" "$RUNNER_TEMP/$arch"
             codesign --verify --strict --deep "$RUNNER_TEMP/$arch/Clatch.app"

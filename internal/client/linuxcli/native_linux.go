@@ -107,6 +107,9 @@ func RunHelper(args []string, stdout io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 160*time.Second)
 	defer cancel()
+	if args[0] == "desktop-update" {
+		return runDesktopUpdate(ctx, args, os.Stdin)
+	}
 	r, err := serve(ctx, args)
 	switch {
 	case errors.Is(err, client.ErrGeoIPChanged):
