@@ -16,9 +16,6 @@ func trayMenu(s client.State, l i18n.Locale) wintray.Menu {
 	if !s.Score.Checked.IsZero() {
 		title += " · IP " + l.ScoreSummary(s.Score)
 	}
-	if s.Recovery != nil && s.Recovery.Alert {
-		title += l.Text(" · Network warning", " · 网络警告")
-	}
 	return wintray.Menu{
 		Show: title, Whitelist: l.Whitelist(), Log: l.BlockLog(), Quit: l.Quit(),
 		Check: l.Text("Check connection", "检查连接"), Settings: l.Text("Settings", "设置"),

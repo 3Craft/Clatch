@@ -163,11 +163,6 @@ func (a *application) notify(st client.State, l i18n.Locale) {
 	if st.Score.Grade == client.ScoreDanger || st.Score.Grade == client.ScoreWarning || st.Score.Unexpected || st.Score.WrongCountry {
 		a.lastScoreAlert = l.ScoreLabel(st.Score)
 	}
-	lastNetwork := a.lastNetworkAlert
-	a.lastNetworkAlert = ""
-	if st.Recovery != nil && st.Recovery.Alert {
-		a.lastNetworkAlert = st.Recovery.Issue()
-	}
 	if !a.model.Options.Peek().Notify {
 		return
 	}
@@ -177,8 +172,6 @@ func (a *application) notify(st client.State, l i18n.Locale) {
 		body = l.Text("Protection has not resumed. Clatch is retrying.", "防护尚未恢复，Clatch 正在重试。")
 	case (prev == "paused" || prev == "pending" || prev == "healthy") && (st.Status.State == "degraded" || st.Status.State == "" && st.Problem != nil):
 		body = l.Text("Please verify the protection rules on this device.", "请重新核验此设备的防护规则。")
-	case a.lastNetworkAlert != "" && a.lastNetworkAlert != lastNetwork:
-		body = l.Recovery(st.Recovery) + l.Text(" · Open Network recovery", " · 请查看网络自愈")
 	case a.lastScoreAlert != "" && previousAlert != a.lastScoreAlert:
 		body = l.Text("Exit IP · ", "出口 IP · ") + l.ScoreSummary(st.Score) + l.Text(". See Diagnostics for details.", "，请查看诊断详情。")
 	default:

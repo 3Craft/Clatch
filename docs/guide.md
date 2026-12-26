@@ -491,7 +491,7 @@ To uninstall the current reader, quit the menu bar app. From the directory conta
 
 #### Switch between Wi-Fi, Ethernet and phone hotspots
 
-Under **Diagnostics → Network recovery → Diagnose & repair…**, enable **Reconnect Clash Verge on network switches** and choose **Save & return**. This option defaults to off and works independently of scheduled diagnostics. Keep the menu app running with protection healthy. Pausing protection, starting a trial or quitting the app stops monitoring. Reconnection leaves PF unchanged.
+Under **Settings → Protection**, enable **Reconnect Clash Verge on network switches**. The toggle takes effect immediately, defaults to off and works independently. Keep the menu app running with protection healthy. Pausing protection, starting a trial or quitting the app stops monitoring. Reconnection leaves PF unchanged.
 
 Clatch listens for macOS routing and address events and periodically checks the physical IPv4 default route. It waits for a new path to remain stable for 150 ms before rechecking the route and sessions. The displayed duration runs from the first usable new path observation through local processing. Wi-Fi association, DHCP and application retries take additional time.
 

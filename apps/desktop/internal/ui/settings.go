@@ -55,6 +55,29 @@ func (m *Model) optionSwitch(label string, field func(*Options) *bool) {
 	})
 }
 
+func (m *Model) fastReconnectOption(l i18n.Locale) {
+	t := l.Text
+	label := t("Reconnect Clash Verge on network switches", "切换网络时快速重连 Clash Verge")
+	val := ui.NewSignal(m.Options.Peek().Recovery.FastReconnect)
+	ui.Watch(val.Get, func(v, _ bool) {
+		o := m.Options.Peek()
+		o.Recovery.FastReconnect = v
+		if !m.save(o) {
+			val.Set(!v)
+			return
+		}
+		m.Control.ConfigureRecovery(o.Recovery)
+	})
+	ui.Row().Style(s.Gap(12)).Children(func() {
+		ui.Text(label).Style(grow)
+		ui.Switch(val, "").Label(label).Disabled(m.locked)
+	})
+	ui.Text(t("While Clatch runs, close idle proxy TCP sessions on the old IPv4 path. Working sessions may also be interrupted and reconnected by apps.", "Clatch 运行期间，切换网络时关闭旧 IPv4 出口上暂无流量的代理 TCP 会话。仍可用的会话也可能中断，由应用重新建立。")).Style(caption)
+	ui.Show(func() bool { return m.Options.Get().Recovery.FastReconnect }, func() {
+		ui.Text(func() string { return l.Reconnect(m.state.Get()) }).Style(caption)
+	})
+}
+
 func (m *Model) settings(l i18n.Locale) {
 	t := l.Text
 	st := m.state.Peek()
@@ -111,6 +134,7 @@ func (m *Model) settings(l i18n.Locale) {
 		m.pause(l)
 		if st.Mac {
 			m.watchService(l)
+			m.fastReconnectOption(l)
 			m.recoveryLink(l)
 			m.componentVersions(l, true)
 		}

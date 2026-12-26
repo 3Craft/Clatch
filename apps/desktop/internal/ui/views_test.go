@@ -175,10 +175,13 @@ func setup(t *testing.T, view, lang string, n int) (*Model, *ui.Tester) {
 		}
 	case "recovery":
 		m.page.Set(Recovery)
-		o := m.Options.Peek()
-		o.Recovery.FastReconnect = true
-		m.Options.Set(o)
-		state.Reconnect = client.ReconnectReport{When: state.Updated, From: "en0", To: "en9", Candidates: 5, Closed: 5, Elapsed: 154 * time.Millisecond}
+		state.Status.WatchService = "loaded"
+		state.Recovery = &client.RecoveryReport{
+			Checked: state.Updated, Host: "node.example.org",
+			Network: true, TrustedTUN: true, ReaderOK: true, RulesOK: true,
+			Nodes:   []string{"node.example.org", "203.0.113.8"},
+			Results: []client.NodeCheck{{IP: "203.0.113.8", Decision: "allow_direct"}},
+		}
 	case "diagnostics":
 		m.page.Set(Diagnostics)
 		m.address.Set("203.0.113.8")
@@ -186,6 +189,10 @@ func setup(t *testing.T, view, lang string, n int) (*Model, *ui.Tester) {
 	case "settings":
 		m.page.Set(Settings)
 		state.Status.WatchService = "loaded"
+		o := m.Options.Peek()
+		o.Recovery.FastReconnect = true
+		m.Options.Set(o)
+		state.Reconnect = client.ReconnectReport{When: state.Updated, From: "en0", To: "en9", Candidates: 5, Closed: 5, Elapsed: 154 * time.Millisecond}
 	case "setup":
 		m.page.Set(Setup)
 		state.Status = client.Status{State: "unconfigured"}
