@@ -9,7 +9,7 @@ on:
 
 permissions:
   contents: write
-  pull-requests: read
+  pull-requests: write
 
 jobs:
   update:
@@ -22,22 +22,27 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: main
+          persist-credentials: false
 
       - name: Refresh the contributor snapshot
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node .github/scripts/update-contributors.mjs
 
-      - name: Publish updated contributor credits
-        run: |
-          if git diff --quiet -- README.md README.zh_CN.md; then
-            echo 'Contributor statistics are unchanged.'
-            exit 0
-          fi
+      - name: Open or update the contributor credits PR
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          base: main
+          branch: automation/update-contributors
+          delete-branch: true
+          add-paths: |
+            README.md
+            README.zh_CN.md
+          author: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>
+          commit-message: 'docs: refresh contributor credits'
+          title: 'docs: refresh contributor credits'
+          body: |
+            Updates the contributor counts in the English and Simplified Chinese READMEs.
+            Automated credits PRs are excluded from the counts.
 
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add README.md README.zh_CN.md
-          git commit -m 'docs: refresh contributor credits'
-          # The checkout token is GITHUB_TOKEN, so this push does not start another run.
-          git push origin HEAD:refs/heads/main
+            If prompted, select **Approve workflows to run** to start the required CI checks.

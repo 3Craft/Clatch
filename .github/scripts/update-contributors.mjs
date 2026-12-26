@@ -9,6 +9,16 @@ const headers = {
   ...(token ? { Authorization: `Bearer ${token}` } : {}),
 }
 
+function countsTowardCredits(pull) {
+  if (!pull.merged_at || !pull.user?.login) return false
+  // Counting our own update would open another PR after every merge.
+  return !(
+    pull.user.login === 'github-actions[bot]' &&
+    pull.head?.ref === 'automation/update-contributors' &&
+    pull.head.repo?.full_name === repository
+  )
+}
+
 async function getMergedPulls() {
   const pulls = []
   for (let page = 1; ; page += 1) {
@@ -20,7 +30,7 @@ async function getMergedPulls() {
       throw new Error(`GitHub API ${response.status}: ${await response.text()}`)
     }
     const pagePulls = await response.json()
-    pulls.push(...pagePulls.filter((pull) => pull.merged_at && pull.user?.login))
+    pulls.push(...pagePulls.filter(countsTowardCredits))
     if (pagePulls.length < 100) return pulls
   }
 }
