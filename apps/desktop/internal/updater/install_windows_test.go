@@ -3,6 +3,7 @@ package updater
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"clatch-gateway/internal/desktopupdate"
 )
@@ -35,7 +37,9 @@ func TestReplaceRunningEXE(t *testing.T) {
 	if err := os.WriteFile(exe, old, 0700); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestReplaceRunningEXE$")
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestReplaceRunningEXE$")
 	cmd.Env = append(os.Environ(), "CLATCH_UPDATE_TEST_CHILD=1")
 	in, err := cmd.StdinPipe()
 	if err != nil {

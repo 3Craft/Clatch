@@ -18,8 +18,12 @@ import (
 	"golang.org/x/mod/semver"
 )
 
-// Version is set by the release build for both the GUI and the Linux helper.
-var Version = "dev"
+// The packagers stamp both the GUI and Linux helper. Use a delimited value
+// that can be checked before installation even in stripped, trimpath builds.
+const stampPrefix = "clatch-desktop-version["
+
+var buildStamp = stampPrefix + "dev]"
+var Version = strings.TrimSuffix(strings.TrimPrefix(buildStamp, stampPrefix), "]")
 
 const (
 	latestURL   = "https://api.github.com/repos/3Craft/Clatch/releases/latest"
@@ -29,13 +33,15 @@ const (
 )
 
 var (
-	ErrNetwork   = errors.New("could not reach GitHub releases")
-	ErrRateLimit = errors.New("GitHub rate limit exceeded")
-	ErrRelease   = errors.New("invalid or incomplete desktop release")
-	ErrIntegrity = errors.New("desktop package verification failed")
-	ErrLocation  = errors.New("cannot update this installation in place")
-	ErrInstall   = errors.New("desktop installation failed")
-	ErrTrial     = errors.New("finish the gateway trial before updating the desktop")
+	ErrNetwork       = errors.New("could not reach GitHub releases")
+	ErrRateLimit     = errors.New("GitHub rate limit exceeded")
+	ErrRelease       = errors.New("invalid or incomplete desktop release")
+	ErrIntegrity     = errors.New("desktop package verification failed")
+	ErrLocation      = errors.New("cannot update this installation in place")
+	ErrInstall       = errors.New("desktop installation failed")
+	ErrRecord        = errors.New("invalid gateway installation record")
+	ErrHelperNetwork = errors.New("system helper could not confirm the release on GitHub")
+	ErrTrial         = errors.New("finish the gateway trial before updating the desktop")
 )
 
 func Stable(v string) bool {

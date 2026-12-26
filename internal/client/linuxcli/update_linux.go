@@ -10,9 +10,8 @@ import (
 	"path/filepath"
 
 	"clatch-gateway/internal/client"
+	"clatch-gateway/internal/deploy"
 	"clatch-gateway/internal/desktopupdate"
-	"clatch-gateway/internal/policy"
-	"clatch-gateway/internal/system"
 	"golang.org/x/sys/unix"
 )
 
@@ -20,6 +19,7 @@ const (
 	updateNetworkExit = 13
 	updateInvalidExit = 14
 	updateTrialExit   = 15
+	updateRecordExit  = 16
 )
 
 // UpdateDesktop authorizes only the selected release. Deliver the package
@@ -41,7 +41,9 @@ func UpdateDesktop(tag string, data []byte) error {
 			case 127:
 				return client.ErrVerifyPermission
 			case updateNetworkExit:
-				return desktopupdate.ErrNetwork
+				return desktopupdate.ErrHelperNetwork
+			case updateRecordExit:
+				return desktopupdate.ErrRecord
 			case updateInvalidExit:
 				return desktopupdate.ErrIntegrity
 			case updateTrialExit:
@@ -70,22 +72,23 @@ func runDesktopUpdate(ctx context.Context, args []string, in io.Reader) int {
 	if err != nil {
 		return updateInvalidExit
 	}
-	files, err := unpackDesktop(data)
+	files, err := unpackDesktop(data, r.Tag)
 	if err != nil {
 		return updateInvalidExit
 	}
-	err = system.WithLock(filepath.Dir(helperPath)+"/.clatch-desktop.lock", func() error {
+	err = deploy.WithInstallLock(func() error {
 		// Another user may already have completed an update.
 		running, err := os.Stat("/proc/self/exe")
 		installed, statErr := os.Stat(helperPath)
 		if err != nil || statErr != nil || !os.SameFile(running, installed) {
 			return desktopupdate.ErrLocation
 		}
-		if !missing(recordPath) {
-			var record struct{ State string }
-			if trusted(recordPath, false) != nil || policy.ReadJSONFile(recordPath, &record, true) != nil || record.State != "confirmed" {
-				return desktopupdate.ErrTrial
-			}
+		record, err := currentInstallRecord()
+		if err != nil {
+			return desktopupdate.ErrRecord
+		}
+		if record.pending() {
+			return desktopupdate.ErrTrial
 		}
 		for _, f := range files {
 			if err := trusted(f.path, f.mode == 0755); err != nil {
@@ -100,6 +103,9 @@ func runDesktopUpdate(ctx context.Context, args []string, in io.Reader) int {
 		}
 		return replaceDesktop(files, exchange)
 	})
+	if errors.Is(err, desktopupdate.ErrRecord) {
+		return updateRecordExit
+	}
 	if errors.Is(err, desktopupdate.ErrTrial) {
 		return updateTrialExit
 	}

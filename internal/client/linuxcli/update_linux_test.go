@@ -73,7 +73,7 @@ func TestRejectUntrustedTarMembers(t *testing.T) {
 		if err := errors.Join(tw.Close(), gz.Close()); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := unpackDesktop(out.Bytes()); err == nil {
+		if _, err := unpackDesktop(out.Bytes(), "ci"); err == nil {
 			t.Fatal("accepted", h.Name)
 		}
 	}
@@ -88,7 +88,7 @@ func TestPackagedLinuxDesktop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files, err := unpackDesktop(pkg)
+	files, err := unpackDesktop(pkg, "ci")
 	if err != nil {
 		t.Fatal(err)
 	}

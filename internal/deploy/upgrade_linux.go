@@ -10,14 +10,13 @@ import (
 
 	"clatch-gateway/internal/gateway"
 	"clatch-gateway/internal/policy"
-	"clatch-gateway/internal/system"
 )
 
 func withUpgradeLock(action func() error) error {
 	if os.Geteuid() != 0 {
 		return action()
 	}
-	return system.WithLock(installLock, action)
+	return WithInstallLock(action)
 }
 
 func defaultUpgradeBackupDir(targetPath string) string {

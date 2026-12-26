@@ -152,7 +152,7 @@ func (m *Model) settings(l i18n.Locale) {
 			ui.Row().Children(func() {
 				ui.Text(t("Exit IP score", "出口 IP 评分")).Style(heading)
 				ui.Spacer()
-				ui.Button(t("Configure scoring…", "配置评分…")).OnClick(func() { m.Navigate(ScoreSettings) })
+				ui.Button(t("Configure scoring…", "配置评分…")).Disabled(m.updatingDesktop).OnClick(func() { m.Navigate(ScoreSettings) })
 			})
 		}
 		ui.Divider()

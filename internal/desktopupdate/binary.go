@@ -1,15 +1,18 @@
 package desktopupdate
 
 import (
+	"bytes"
 	"debug/buildinfo"
-	"io"
 	"runtime"
 )
 
 // CheckBinary rejects packaging mistakes without executing a downloaded
 // program. The hash check against GitHub is still required.
-func CheckBinary(r io.ReaderAt, path string) error {
-	info, err := buildinfo.Read(r)
+func CheckBinary(data []byte, path, version string) error {
+	if version != "" && !bytes.Contains(data, []byte(stampPrefix+version+"]")) {
+		return ErrIntegrity
+	}
+	info, err := buildinfo.Read(bytes.NewReader(data))
 	if err != nil || info.Path != path {
 		return ErrIntegrity
 	}

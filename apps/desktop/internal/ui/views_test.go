@@ -194,6 +194,9 @@ func setup(t *testing.T, view, lang string, n int) (*Model, *ui.Tester) {
 		o := m.Options.Peek()
 		o.Recovery.FastReconnect = true
 		m.Options.Set(o)
+		// Match shell.bindPreferences before MyGo's first switch callback.
+		// A later ConfigureRecovery would replace the preview snapshot.
+		c.ConfigureRecovery(o.Recovery)
 		state.Reconnect = client.ReconnectReport{When: state.Updated, From: "en0", To: "en9", Candidates: 5, Closed: 5, Elapsed: 154 * time.Millisecond}
 		if view != "settings" {
 			state.AppUpdate.Release = desktopupdate.Release{Tag: "v0.14.1", Package: desktopupdate.Asset{
@@ -282,6 +285,9 @@ func TestRenderPreviews(t *testing.T) {
 				_, tt := setup(t, view, lang, 3)
 				tt.SetScale(2)
 				tt.Advance(time.Second)
+				if view == "update" && !tt.HasText("v0.14.1") || view == "downloading" && !tt.HasText("64%") {
+					t.Fatalf("missing desktop update state: %q", tt.Texts())
+				}
 				if len(tt.Texts()) < 5 || len(tt.Untracked()) != 0 {
 					t.Fatalf("invalid view %q, stale reads: %v", tt.Texts(), tt.Untracked())
 				}

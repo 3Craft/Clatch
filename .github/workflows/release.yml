@@ -116,14 +116,15 @@ jobs:
             "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA" >> macos-release.md
           make finalize-release MACOS_ZIP_SUFFIX="$suffix"
           cd dist
+          stamp="clatch-desktop-version[$GITHUB_REF_NAME]"
           for arch in amd64 arm64; do
-            grep -aFq "$GITHUB_REF_NAME" "clatch-desktop-windows-$arch.exe"
+            grep -aFq "$stamp" "clatch-desktop-windows-$arch.exe"
             unzip -p "clatch-desktop-darwin-$arch$suffix.zip" Clatch.app/Contents/MacOS/Clatch > "$RUNNER_TEMP/Clatch"
-            grep -aFq "$GITHUB_REF_NAME" "$RUNNER_TEMP/Clatch"
+            grep -aFq "$stamp" "$RUNNER_TEMP/Clatch"
             name="clatch-desktop-linux-$arch"
             tar -xzf "$name.tar.gz" -C "$RUNNER_TEMP" "$name/clatch-desktop" "$name/clatch-desktop-helper"
-            grep -aFq "$GITHUB_REF_NAME" "$RUNNER_TEMP/$name/clatch-desktop"
-            grep -aFq "$GITHUB_REF_NAME" "$RUNNER_TEMP/$name/clatch-desktop-helper"
+            grep -aFq "$stamp" "$RUNNER_TEMP/$name/clatch-desktop"
+            grep -aFq "$stamp" "$RUNNER_TEMP/$name/clatch-desktop-helper"
           done
           sha256sum -c SHA256SUMS
           test "$(wc -l < SHA256SUMS)" -eq 14

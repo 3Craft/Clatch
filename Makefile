@@ -54,7 +54,7 @@ VET_TARGETS := $(LINUX_GO_TARGETS) $(CROSS_NONLINUX_TARGETS)
 LDFLAGS := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.buildTime=$(BUILD_TIME)
 GO_BUILD_FLAGS := -trimpath -ldflags='$(LDFLAGS)'
 DESKTOP_BUILD_FLAGS := -trimpath -tags=mygo_noinspector,mygo_nodownload
-DESKTOP_VERSION := -X clatch-gateway/internal/desktopupdate.Version=$(VERSION)
+DESKTOP_VERSION := -X clatch-gateway/internal/desktopupdate.buildStamp=clatch-desktop-version[$(VERSION)]
 DESKTOP_LDFLAGS := -s -w -X github.com/egoist/mygo.production=1 $(DESKTOP_VERSION)
 TEST_FLAGS ?= -race
 SMOKE_BIN ?=

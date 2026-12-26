@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -22,6 +23,24 @@ const (
 	backupPath    = "/root/clatch-install"
 	recordPath    = policy.DefaultConfigDir + "/clatch-install.json"
 )
+
+// Both gateway commands and desktop updates must recognize the same
+// deployment record, including the backup path retained after confirmation.
+type installRecord struct {
+	Backup string `json:"backup"`
+	State  string `json:"state"`
+}
+
+func (r installRecord) pending() bool { return r.State == "armed" || r.State == "applied" }
+
+func readInstallRecord(file string) (installRecord, error) {
+	var r installRecord
+	if policy.ReadJSONFile(file, &r, true) != nil || (!r.pending() && r.State != "confirmed") ||
+		!path.IsAbs(r.Backup) || path.Clean(r.Backup) != r.Backup || r.Backup == "/" {
+		return installRecord{}, client.ErrReaderQuery
+	}
+	return r, nil
+}
 
 // The preview is single-use. The helper recomputes it after authorization,
 // before applying the profile, so edits between dialogs require a new plan.

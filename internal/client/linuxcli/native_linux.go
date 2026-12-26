@@ -129,6 +129,15 @@ func missing(path string) bool {
 	return errors.Is(trusted(path, false), os.ErrNotExist)
 }
 
+func currentInstallRecord() (installRecord, error) {
+	if err := trusted(recordPath, false); errors.Is(err, os.ErrNotExist) {
+		return installRecord{}, nil
+	} else if err != nil {
+		return installRecord{}, client.ErrReaderQuery
+	}
+	return readInstallRecord(recordPath)
+}
+
 func trustedOptional(path string) error {
 	if err := trusted(path, false); !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -210,17 +219,11 @@ func serve(ctx context.Context, args []string) (receipt, error) {
 			return receipt{}, err
 		}
 	}
-	var record struct {
-		Backup string `json:"backup"`
-		State  string `json:"state"`
+	record, err := currentInstallRecord()
+	if err != nil {
+		return receipt{}, err
 	}
-	if !missing(recordPath) {
-		if trusted(recordPath, false) != nil || policy.ReadJSONFile(recordPath, &record, true) != nil ||
-			(record.State != "applied" && record.State != "confirmed" && record.State != "armed") {
-			return receipt{}, client.ErrReaderQuery
-		}
-	}
-	pending := record.State == "applied" || record.State == "armed"
+	pending := record.pending()
 	if pending && slices.Contains([]string{"pause", "add", "remove", "geoip"}, args[0]) {
 		return receipt{}, client.ErrReaderQuery
 	}

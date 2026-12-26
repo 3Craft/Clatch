@@ -16,7 +16,7 @@ func (m *Model) recoveryLink(l i18n.Locale) {
 	ui.Row().Style(s.Gap(12)).Children(func() {
 		ui.Text(l.Text("Network recovery", "网络自愈")).Style(heading)
 		ui.Text(func() string { return l.Recovery(m.state.Get().Recovery) }).Style(caption, grow)
-		ui.Button(l.Text("Diagnose & repair…", "诊断与修复…")).OnClick(func() { m.Navigate(Recovery) })
+		ui.Button(l.Text("Diagnose & repair…", "诊断与修复…")).Disabled(m.updatingDesktop).OnClick(func() { m.Navigate(Recovery) })
 	})
 }
 

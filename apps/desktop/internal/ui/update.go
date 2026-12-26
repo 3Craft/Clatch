@@ -7,6 +7,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func (m *Model) updatingDesktop() bool { return m.state.Get().UpdatingDesktop() }
+
 func (m *Model) checkUpdateButton(l i18n.Locale) {
 	t := l.Text
 	ui.Show(func() bool { return m.state.Get().AppUpdate.Checking }, func() {
@@ -24,7 +26,7 @@ func (m *Model) updateStatus(l i18n.Locale) {
 	t := l.Text
 	running := func() bool {
 		st := m.state.Get()
-		return st.AppUpdate.Checking || st.Busy == client.DownloadUpdate || st.Busy == client.InstallUpdate || st.AppUpdate.Installed
+		return st.AppUpdate.Checking || st.UpdatingDesktop()
 	}
 	ui.Show(func() bool {
 		u := m.state.Get().AppUpdate

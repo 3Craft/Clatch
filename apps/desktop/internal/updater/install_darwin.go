@@ -109,12 +109,11 @@ func verifyApp(ctx context.Context, app, version string) (string, error) {
 	if err != nil || "v"+strings.TrimSpace(string(value)) != version {
 		return "", desktopupdate.ErrIntegrity
 	}
-	file, err := os.Open(filepath.Join(app, "Contents/MacOS/Clatch"))
+	file, err := os.ReadFile(filepath.Join(app, "Contents/MacOS/Clatch"))
 	if err != nil {
 		return "", desktopupdate.ErrIntegrity
 	}
-	defer file.Close()
-	if err := desktopupdate.CheckBinary(file, "clatch-gateway/apps/desktop"); err != nil {
+	if err := desktopupdate.CheckBinary(file, "clatch-gateway/apps/desktop", version); err != nil {
 		return "", err
 	}
 	out, err := macTool(ctx, "/usr/bin/codesign", "-dv", "--verbose=4", app)

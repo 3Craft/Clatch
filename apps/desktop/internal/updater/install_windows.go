@@ -1,7 +1,6 @@
 package updater
 
 import (
-	"bytes"
 	"errors"
 	"net/http"
 	"net/url"
@@ -27,7 +26,7 @@ func transport() http.RoundTripper {
 	return t
 }
 
-func install(exe string, _ desktopupdate.Release, data []byte) error {
+func install(exe string, r desktopupdate.Release, data []byte) error {
 	// Never relaunch a portable, user-writable program across a UAC boundary.
 	if windows.GetCurrentProcessToken().IsElevated() || !filepath.IsAbs(exe) || !strings.EqualFold(filepath.Ext(exe), ".exe") {
 		return desktopupdate.ErrLocation
@@ -35,7 +34,7 @@ func install(exe string, _ desktopupdate.Release, data []byte) error {
 	if info, err := os.Lstat(exe); err != nil || !info.Mode().IsRegular() {
 		return desktopupdate.ErrLocation
 	}
-	if err := desktopupdate.CheckBinary(bytes.NewReader(data), "clatch-gateway/apps/desktop"); err != nil {
+	if err := desktopupdate.CheckBinary(data, "clatch-gateway/apps/desktop", r.Tag); err != nil {
 		return err
 	}
 	return replaceEXE(exe, data, move)

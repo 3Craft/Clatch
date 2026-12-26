@@ -23,6 +23,10 @@ type AppUpdate struct {
 	Problem             error
 }
 
+func (s State) UpdatingDesktop() bool {
+	return s.Busy == DownloadUpdate || s.Busy == InstallUpdate || s.AppUpdate.Installed
+}
+
 func (u AppUpdate) Available() bool {
 	return !u.Checking && u.Problem == nil && !u.Installed && u.Release.NewerThan(u.Current)
 }

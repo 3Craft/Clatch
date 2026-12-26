@@ -21,7 +21,7 @@ type desktopFile struct {
 
 // Match Makefile's Linux desktop tarball exactly. No archive name becomes
 // a destination path. Never run install.sh or replace the managed gateway CLI.
-func unpackDesktop(data []byte) ([]desktopFile, error) {
+func unpackDesktop(data []byte, tag string) ([]desktopFile, error) {
 	root := "clatch-desktop-linux-" + runtime.GOARCH + "/"
 	gz, err := gzip.NewReader(bytes.NewReader(data))
 	if err != nil {
@@ -70,12 +70,15 @@ func unpackDesktop(data []byte) ([]desktopFile, error) {
 		name := filepath.Base(f.path)
 		files[i].data = contents[name]
 		if f.mode == 0755 {
-			main := map[string]string{
-				"clatch-desktop":        "clatch-gateway/apps/desktop",
-				"clatch-installer":      "clatch-gateway/cmd/clatch",
-				"clatch-desktop-helper": "clatch-gateway/cmd/clatch-desktop-helper",
-			}[name]
-			if err := desktopupdate.CheckBinary(bytes.NewReader(contents[name]), main); err != nil {
+			main, version := "clatch-gateway/apps/desktop", tag
+			switch name {
+			case "clatch-installer":
+				// This is the separately built CLI with its own version contract.
+				main, version = "clatch-gateway/cmd/clatch", ""
+			case "clatch-desktop-helper":
+				main = "clatch-gateway/cmd/clatch-desktop-helper"
+			}
+			if err := desktopupdate.CheckBinary(contents[name], main, version); err != nil {
 				return nil, err
 			}
 		}

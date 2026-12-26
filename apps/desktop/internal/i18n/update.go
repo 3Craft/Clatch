@@ -38,6 +38,10 @@ func (l Locale) UpdateStatus(s client.State) string {
 		return t("No complete stable package for this device. Check again later.", "暂未找到适合此设备的完整正式版，请稍后再检查。")
 	case errors.Is(u.Problem, desktopupdate.ErrIntegrity):
 		return t("Verification failed. Check for updates again to get a fresh package.", "更新包未通过校验，请重新检查更新并下载。")
+	case errors.Is(u.Problem, desktopupdate.ErrRecord):
+		return t("Check the gateway installation record before updating.", "无法核验网关安装记录，请检查安装状态后重试。")
+	case errors.Is(u.Problem, desktopupdate.ErrHelperNetwork):
+		return t("The system helper needs access to api.github.com to confirm the release. Retry or use the desktop installer.", "系统辅助程序需访问 api.github.com 核验发行版。请稍后重试，或使用桌面端安装包。")
 	case errors.Is(u.Problem, desktopupdate.ErrTrial):
 		return t("Finish the gateway trial before updating.", "请先结束网关试用，再更新桌面端。")
 	case errors.Is(u.Problem, client.ErrVerifyPermission):
