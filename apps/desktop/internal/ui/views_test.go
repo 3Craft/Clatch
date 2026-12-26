@@ -158,7 +158,7 @@ func setup(t *testing.T, view, lang string, n int) (*Model, *ui.Tester) {
 		if view != "score-home" {
 			m.page.Set(Diagnostics)
 		}
-		cfg := client.ScoreSettings{ExpectedIP: "192.0.2.42", DirectIP: "203.0.113.7", Country: "US", Proxy: "127.0.0.1:7890"}
+		cfg := client.ScoreSettings{ExpectedIP: "192.0.2.42", DirectIP: "203.0.113.7", Country: "US"}
 		m.saveScore(cfg, client.ScoreKeys{}, false, false)
 		zero := 0
 		state.Score = client.ScoreResult{IP: cfg.ExpectedIP, Country: "US", Network: "Hosting", ASN: "AS64500", Checked: state.Updated, Fetched: state.Updated, Grade: client.ScoreSafe, Coverage: 100, Abuse: &zero, Risk: &zero, IPPoints: 30, CountryPoints: 15, AbusePoints: 30, RiskPoints: 15, NetworkPoints: 5}
@@ -700,7 +700,7 @@ func TestScoreSettingsAndAlerts(t *testing.T) {
 		tt.Resize(960, 850)
 		tt.Frame()
 		click(t, tt, "保存设置")
-		if !tt.HasText("请检查公网 IPv4（两个地址须不同）、两位地区代码及本机代理或 TUN。") {
+		if !tt.HasText("请检查公网 IPv4（两个地址须不同）和两位地区代码。") {
 			t.Fatal(tt.Texts())
 		}
 		for _, input := range [][2]string{{"预期出口 IPv4", "1.1.1.1"}, {"预期国家或地区", "us"}, {"AbuseIPDB Key", "dummy"}} {
@@ -709,7 +709,7 @@ func TestScoreSettingsAndAlerts(t *testing.T) {
 		}
 		click(t, tt, "保存设置")
 		tt.Frame()
-		if m.Options.Peek().ScoreSettings.Country != "US" || m.scoreKeys.Abuse != "dummy" || m.state.Peek().Scoring || !tt.HasText("检测 IP") {
+		if m.Options.Peek().ScoreSettings.Country != "US" || m.scoreKeys.Abuse != "dummy" || m.state.Peek().Scoring || !tt.HasText("检测 IP") || !tt.HasText("检测遵循系统路由") {
 			t.Fatal(tt.Texts())
 		}
 		st := m.Control.State()

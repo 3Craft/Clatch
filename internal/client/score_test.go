@@ -1,57 +1,47 @@
-package client_test
+package client
 
 import (
-	"net/http"
-	"net/http/httptest"
-	"strings"
+	"context"
 	"testing"
 	"time"
-
-	"clatch-gateway/internal/client"
 )
 
-func TestScoreUsesLocalProxyAndDiscardsSupersededResult(t *testing.T) {
-	// Refuse CONNECT locally. No request can reach the real IP service.
-	connections := make(chan string, 4)
-	p := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		connections <- r.Method + " " + r.Host
-		w.WriteHeader(http.StatusBadGateway)
-	}))
-	defer p.Close()
-	cfg := client.ScoreSettings{ExpectedIP: "1.1.1.1", Country: "US", Proxy: strings.TrimPrefix(p.URL, "http://")}
-	q := make(queue, 2)
-	c := client.NewMac(&desktopHost{testHost: &testHost{status: client.Status{State: "healthy"}}}, q.post)
+func TestScoreDiscardsSupersededResult(t *testing.T) {
+	cfg := ScoreSettings{ExpectedIP: "1.1.1.1", Country: "US"}
+	q := make(chan func(), 2)
+	c := &Controller{
+		state:    State{Mac: true, Diagnostics: true, Status: Status{State: "healthy"}},
+		dispatch: func(fn func()) { q <- fn },
+	}
 	defer c.Close()
-	c.Request(client.Refresh, "")
-	q.next(t)
-	c.ConfigureScore(cfg, client.ScoreKeys{}, true)
+	c.ConfigureScore(cfg, ScoreKeys{}, true)
 	if c.State().Scoring {
 		t.Fatal("saving initiated a probe")
 	}
+	probe := func(_ context.Context, settings ScoreSettings, _ ScoreKeys, _ ScoreResult) ScoreResult {
+		return ScoreResult{IP: settings.ExpectedIP, Checked: time.Now()}
+	}
 	for i := 0; i < 2; i++ {
-		c.CheckScore()
-		c.CheckScore()
-		if !c.State().Scoring || !c.State().Can(client.Pause) {
+		c.checkScore(probe)
+		c.checkScore(func(context.Context, ScoreSettings, ScoreKeys, ScoreResult) ScoreResult {
+			t.Error("duplicate request")
+			return ScoreResult{}
+		})
+		if !c.State().Scoring || !c.State().Can(Pause) {
 			t.Fatal("probe locked protection")
 		}
 		select {
-		case got := <-connections:
-			if got != "CONNECT ip.fm:443" {
-				t.Fatal(got)
+		case done := <-q:
+			if i == 0 {
+				c.ConfigureScore(cfg, ScoreKeys{}, false)
 			}
+			done()
 		case <-time.After(3 * time.Second):
-			t.Fatal("no local proxy request")
+			t.Fatal("missing score result")
 		}
-		if i == 0 {
-			c.ConfigureScore(cfg, client.ScoreKeys{}, false)
-		}
-		q.next(t)
 		st := c.State()
-		if st.Scoring || st.Score.Checked.IsZero() != (i == 0) || st.Score.IP != "" || st.Score.Coverage != 0 {
+		if st.Scoring || st.Score.Checked.IsZero() != (i == 0) || (i == 1 && st.Score.IP != cfg.ExpectedIP) {
 			t.Fatalf("unexpected result %+v", st.Score)
 		}
-	}
-	if len(connections) != 0 {
-		t.Fatal("duplicate requests")
 	}
 }

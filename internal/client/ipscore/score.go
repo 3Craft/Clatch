@@ -11,18 +11,12 @@ import (
 const TTL = 10 * time.Minute
 
 type Settings struct {
-	ExpectedIP, Country, DirectIP, Proxy string
+	ExpectedIP, Country, DirectIP string
 }
 
 func (s Settings) Valid() bool {
-	if !public(s.ExpectedIP) || !country(s.Country) || s.DirectIP != "" && (!public(s.DirectIP) || s.DirectIP == s.ExpectedIP) {
-		return false
-	}
-	if s.Proxy == "TUN" {
-		return true
-	}
-	endpoint, err := netip.ParseAddrPort(s.Proxy)
-	return err == nil && endpoint.Addr().IsLoopback() && endpoint.Addr().Zone() == "" && endpoint.Port() != 0
+	return public(s.ExpectedIP) && country(s.Country) &&
+		(s.DirectIP == "" || public(s.DirectIP) && s.DirectIP != s.ExpectedIP)
 }
 
 func public(raw string) bool {
