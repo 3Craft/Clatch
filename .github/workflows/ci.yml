@@ -125,13 +125,13 @@ jobs:
           if-no-files-found: error
 
   test-macos:
-    # Only main and trusted, same-repository PRs use the dedicated Mac.
+    # Only main and human PRs from branches in this repository use the Mac.
     # Keep approval for all outside contributors enabled in repository settings.
     runs-on: >-
       ${{ github.repository == '3Craft/Clatch' &&
           (github.event_name == 'push' ||
            (github.event.pull_request.head.repo.full_name == github.repository &&
-            contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association))) &&
+            github.event.pull_request.user.type == 'User')) &&
           fromJSON('["self-hosted","macOS","ARM64","clatch-macos"]') || 'macos-latest' }}
     timeout-minutes: 45
     steps:

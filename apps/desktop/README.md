@@ -42,7 +42,7 @@ Use a standard user session to check the actual authorization dialog and its can
 
 ## macOS CI and release runner
 
-In `3Craft/Clatch`, pushes to `main`, same-repository PRs from owners, members or collaborators, and `v*` tag builds use a dedicated runner with the labels `self-hosted`, `macOS`, `ARM64` and `clatch-macos`. Other PRs use GitHub-hosted macOS. The self-hosted machine keeps its own Go caches. Linux, Windows and the final publishing job stay on GitHub-hosted runners.
+In `3Craft/Clatch`, pushes to `main`, human-authored PRs from branches in this repository, and `v*` tag builds use a dedicated runner with the labels `self-hosted`, `macOS`, `ARM64` and `clatch-macos`. Fork and bot PRs use GitHub-hosted macOS. The self-hosted machine keeps its own Go caches. Linux, Windows and the final publishing job stay on GitHub-hosted runners.
 
 Keep **Require approval for all outside collaborators** enabled. Review workflow changes and code executed by the build before approving a fork. A PR can change its own workflow, so the routing expression alone cannot protect the host. Use a dedicated unprivileged account with no personal credentials or access to other runners' workspaces. Keep signing credentials in GitHub secrets.
 
@@ -108,7 +108,7 @@ Linux 桌面端以普通用户运行，自动读取不触发授权。只有明�
 
 ### macOS 持续集成和发布
 
-`3Craft/Clatch` 的 `main` 推送、仓库所有者、组织成员或协作者从本仓库分支发起的 PR，以及 `v*` 标签构建，使用同时带有 `self-hosted`、`macOS`、`ARM64` 和 `clatch-macos` 标签的专用 Runner。其他 PR 使用 GitHub 托管的 macOS。自建机保留本机 Go 缓存。Linux、Windows 和最终发布任务继续使用 GitHub 托管机。
+`3Craft/Clatch` 的 `main` 推送、用户从本仓库分支发起的 PR，以及 `v*` 标签构建，使用同时带有 `self-hosted`、`macOS`、`ARM64` 和 `clatch-macos` 标签的专用 Runner。外部 fork 和机器人发起的 PR 使用 GitHub 托管的 macOS。自建机保留本机 Go 缓存。Linux、Windows 和最终发布任务继续使用 GitHub 托管机。
 
 保持开启 **Require approval for all outside collaborators**。批准外部 PR 前，检查工作流及构建中执行的代码。PR 可以修改自身的工作流，仅靠分流表达式无法保护主机。使用独立的低权限账户，不存放个人凭据，不允许访问其他 Runner 的工作目录。签名凭据保存在 GitHub Secrets 中。
 
