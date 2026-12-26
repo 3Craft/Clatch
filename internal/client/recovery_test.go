@@ -101,3 +101,63 @@ func TestRecoveryHistoryAndReason(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+type reconnectMac struct {
+	Mac
+	started chan context.Context
+}
+
+func (h *reconnectMac) WatchReconnect(ctx context.Context, report func(ReconnectReport)) {
+	h.started <- ctx
+	report(ReconnectReport{Closed: 1})
+	<-ctx.Done()
+}
+
+func TestFastReconnectLifecycle(t *testing.T) {
+	h := &reconnectMac{started: make(chan context.Context, 2)}
+	q := make(chan func(), 2)
+	c := &Controller{unix: h, state: State{Mac: true, Status: Status{State: "healthy"}}, dispatch: func(fn func()) { q <- fn }}
+	defer c.Close()
+	c.ConfigureRecovery(RecoveryOptions{})
+	if c.cancelReconnect != nil {
+		t.Fatal("reconnect enabled by default")
+	}
+	c.ConfigureRecovery(RecoveryOptions{FastReconnect: true})
+	next := func() context.Context {
+		select {
+		case ctx := <-h.started:
+			return ctx
+		case <-time.After(time.Second):
+			t.Fatal("monitor not started")
+		}
+		return nil
+	}
+	first := next()
+	c.state.Busy = Pause
+	c.publish()
+	if first.Err() == nil {
+		t.Fatal("pause did not cancel monitor")
+	}
+	select {
+	case fn := <-q:
+		fn()
+	case <-time.After(time.Second):
+		t.Fatal("missing callback")
+	}
+	if c.state.Reconnect.Closed != 0 {
+		t.Fatal("stale report")
+	}
+	c.state.Busy = Idle
+	c.publish()
+	second := next()
+	c.ConfigureRecovery(RecoveryOptions{})
+	if second.Err() == nil {
+		t.Fatal("setting did not cancel monitor")
+	}
+	c.ConfigureRecovery(RecoveryOptions{FastReconnect: true})
+	third := next()
+	c.Close()
+	if third.Err() == nil {
+		t.Fatal("quit did not cancel monitor")
+	}
+}

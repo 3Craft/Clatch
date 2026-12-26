@@ -10,8 +10,52 @@ import (
 // in the administrator-owned policy and are never inferred from this file.
 type RecoveryOptions struct {
 	Monitor, ObserveNodes            bool
+	FastReconnect                    bool `json:",omitempty"`
 	Node, ConfigPath                 string
 	Port, Interval, Settle, Failures int
+}
+
+// ReconnectReport deliberately excludes addresses, node names and session IDs.
+type ReconnectReport struct {
+	When               time.Time
+	From, To           string
+	Elapsed            time.Duration
+	Closed, Candidates int
+	Skipped            string
+	Polling            bool
+}
+
+type reconnectHost interface {
+	WatchReconnect(context.Context, func(ReconnectReport))
+}
+
+// This observer is independent of the slow diagnostic timer and manual checks.
+// A new observer starts with no remembered network or pending connections.
+func (c *Controller) syncReconnect() {
+	h, ok := c.unix.(reconnectHost)
+	s := &c.state
+	if !ok || c.closed || !s.Mac || !c.recovery.opts.FastReconnect ||
+		s.Status.CanResume || s.Status.ExternalTrial || s.Status.State != "healthy" ||
+		s.Busy == Pause || s.Busy == StartTrial || s.Busy == RollbackTrial {
+		if c.cancelReconnect != nil {
+			c.cancelReconnect()
+			c.cancelReconnect = nil
+		}
+		return
+	}
+	if c.cancelReconnect != nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	c.cancelReconnect = cancel
+	go h.WatchReconnect(ctx, func(r ReconnectReport) {
+		c.dispatch(func() {
+			if ctx.Err() == nil && !c.closed {
+				c.state.Reconnect = r
+				c.publish()
+			}
+		})
+	})
 }
 
 func (o RecoveryOptions) Defaults() RecoveryOptions {
@@ -152,6 +196,9 @@ func (c *Controller) ConfigureRecovery(opts RecoveryOptions) {
 	opts = opts.Defaults()
 	if !opts.Valid() {
 		opts = RecoveryOptions{}.Defaults()
+	}
+	if c.recovery.opts.FastReconnect != opts.FastReconnect {
+		c.state.Reconnect = ReconnectReport{}
 	}
 	c.recovery = recoverySession{revision: c.recovery.revision, opts: opts}
 	c.state.Recovery = nil

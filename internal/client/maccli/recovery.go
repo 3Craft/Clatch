@@ -176,7 +176,11 @@ func observedNodes(data []byte, nodes []string) ([]string, bool) {
 	var waiting, active []string
 	for line := range strings.SplitSeq(string(data), "\n") {
 		f := strings.Fields(line)
-		if len(f) < 11 || f[0] != "tcp4" || !(strings.HasPrefix(f[10], "mihomo:") || strings.HasPrefix(f[10], "clash:")) {
+		if len(f) < 11 || f[0] != "tcp4" {
+			continue
+		}
+		name, _, ok := strings.Cut(f[10], ":")
+		if !ok || (name != "mihomo" && name != "clash" && name != "verge-mihomo") {
 			continue
 		}
 		idx := strings.LastIndexByte(f[4], '.')

@@ -1,6 +1,45 @@
 package i18n
 
-import "clatch-gateway/internal/client"
+import (
+	"fmt"
+
+	"clatch-gateway/internal/client"
+)
+
+func (l Locale) Reconnect(s *client.State) string {
+	t := l.Text
+	if s.Status.State != "healthy" || s.Status.CanResume || s.Status.ExternalTrial {
+		return t("Waiting for verified protection", "等待防护核验通过")
+	}
+	r := s.Reconnect
+	mode := t("Watching for network switches", "正在监听切网事件")
+	if r.Polling {
+		mode = t("Notifications unavailable, polling routes", "系统通知不可用，正在轮询路由")
+	}
+	if r.When.IsZero() {
+		return mode
+	}
+	message := fmt.Sprintf(t("Closed %d of %d", "已关闭 %d/%d 条"), r.Closed, r.Candidates)
+	switch r.Skipped {
+	case "ambiguous":
+		message = t("Source address unchanged", "源地址未变，已跳过")
+	case "controller":
+		message = t("Could not verify Clash Verge sessions", "无法核对 Clash Verge 连接")
+	case "tcp":
+		message = t("TCP table unavailable, skipped cleanup", "无法读取完整 TCP 表，已跳过清理")
+	case "changed":
+		message = t("Route changed again", "路由再次变化，已跳过")
+	case "guard":
+		message = t("Could not verify protection", "防护未通过核验，已跳过")
+	case "partial":
+		message += t(" · incomplete verification", " · 未全部确认")
+	default:
+		if r.Candidates == 0 {
+			message = t("No matching sessions", "无符合条件的连接")
+		}
+	}
+	return fmt.Sprintf("%s · %s %s → %s · %s · %d ms", mode, r.When.Local().Format("15:04:05"), r.From, r.To, message, r.Elapsed.Milliseconds())
+}
 
 func (l Locale) Recovery(r *client.RecoveryReport) string {
 	t := l.Text

@@ -488,6 +488,14 @@ Upgrade the CLI, menu app and reader together. Older readers show the group as r
 
 To uninstall the current reader, quit the menu bar app. From the directory containing the verified app, run `bash Clatch.app/Contents/Resources/install-reader.sh --uninstall` as the original desktop user. It checks ownership and removes the managed query service and its socket. The PF rules, watch job and policy remain in place.
 
+#### Switch between Wi-Fi, Ethernet and phone hotspots
+
+Under **Diagnostics → Network recovery → Diagnose & repair…**, enable **Reconnect Clash Verge on network switches** and choose **Save & return**. This option defaults to off and works independently of scheduled diagnostics. Keep the menu app running with protection healthy. Pausing protection, starting a trial or quitting the app stops monitoring. Reconnection leaves PF unchanged.
+
+Clatch listens for macOS routing and address events and periodically checks the physical IPv4 default route. It waits for a new path to remain stable for 150 ms before rechecking the route and sessions. The displayed duration runs from the first usable new path observation through local processing. Wi-Fi association, DHCP and application retries take additional time.
+
+This feature supports the current user's private Clash Verge service Unix socket. Clatch checks the controller PID, old source address, kernel TCP peers and proxy adapter type. It closes pre-switch proxy TCP sessions individually by ID when byte counters stay unchanged across two samples, then verifies the result. It skips direct traffic, new sessions, UDP, IPv6, unchanged source addresses and ambiguous matches. Idle sessions may still be usable. Closing them can interrupt work and applications must retry. Clatch skips cleanup when the TCP table is unavailable or the reader cannot verify protection. Return to this page for the latest result.
+
 #### Inspect blocked traffic
 
 Open **Block log…** before reproducing a connection problem. Each row represents one outbound packet blocked by Clatch. Retries can appear more than once. Press ⌘F to search by app, IP address, port or rule. Select a row for both endpoints, protocol, interface, packet size, timestamp to the millisecond and matching PF rule.

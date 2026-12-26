@@ -25,7 +25,7 @@ func TestRecoveryPrivilegedCommands(t *testing.T) {
 
 func TestRecoveryObservedNodes(t *testing.T) {
 	data := []byte(`tcp4 0 0 10.0.0.1.50000 1.1.1.1.443 ESTABLISHED 0 0 0 0 mihomo:123
-tcp4 0 0 10.0.0.1.50001 8.8.8.8.443 SYN_SENT 0 0 0 0 mihomo:123
+tcp4 0 0 10.0.0.1.50001 8.8.8.8.443 SYN_SENT 0 0 0 0 verge-mihomo:123
 tcp4 0 0 10.0.0.1.50000 9.9.9.9.443 SYN_SENT 0 0 0 0 other:123
 tcp4 0 0 10.0.0.1.50002 8.8.4.4.443 SYN_SENT 0 0 0 0 mihomo:123
 tcp4 0 0 10.0.0.1.50003 1.1.1.1.443 SYN_SENT 0 0 0 0 mihomo:123`)
