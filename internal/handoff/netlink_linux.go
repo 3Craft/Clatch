@@ -24,7 +24,7 @@ func WatchNetlink(ctx context.Context, out chan<- TransitionTrigger) error {
 
 	sa := &unix.SockaddrNetlink{
 		Family: unix.AF_NETLINK,
-		Groups: unix.RTMGRP_LINK | unix.RTMGRP_IPV4_IFADDR | unix.RTMGRP_IPV4_ROUTE,
+		Groups: unix.RTMGRP_LINK | unix.RTMGRP_IPV4_IFADDR | unix.RTMGRP_IPV4_ROUTE | unix.RTMGRP_IPV4_RULE,
 	}
 	if err := unix.Bind(fd, sa); err != nil {
 		return fmt.Errorf("bind netlink route socket: %w", err)
@@ -92,7 +92,7 @@ func classifyNetlinkPayload(raw []byte, observedAt time.Time) (TransitionTrigger
 			} else {
 				hasLinkUp = true
 			}
-		case unix.RTM_NEWROUTE, unix.RTM_DELROUTE:
+		case unix.RTM_NEWROUTE, unix.RTM_DELROUTE, unix.RTM_NEWRULE, unix.RTM_DELRULE:
 			hasRoute = true
 		case unix.RTM_NEWADDR, unix.RTM_DELADDR:
 			hasAddr = true

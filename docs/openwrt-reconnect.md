@@ -21,8 +21,10 @@ It is independent of the Clatch guard. Keep any existing guard in place.
   shared CDN IPs that also host unrelated services. No domain, wildcard,
   provider or subscription expansion occurs. Review changed IPs and restart
   the watcher after replacing the file.
-- Only established, connected IPv4 TCP sockets owned by that process are
+- Only established or `SYN_SENT` IPv4 TCP sockets owned by that process are
   eligible. UDP, QUIC, IPv6, marked and device-bound sockets are skipped.
+  A pending handshake requires a matching socket inode, local address and
+  port in `/proc/net/tcp`. If the kernel omits that evidence, it is skipped.
   TCP streams need application retries. The helper cannot migrate sessions.
 
 ## Configuration and verification
@@ -49,18 +51,22 @@ clatch-reconnect reconnect --config /etc/clatch/reconnect.json --once --json
 clatch-reconnect reconnect --config /etc/clatch/reconnect.json --json
 ```
 
-The first inspection reports the number of currently matching established
-sockets on the active uplink. The second runs continuously in observation
+The first inspection reports the number of currently matching established and
+`SYN_SENT` sockets on the active uplink. The second runs continuously in observation
 mode. Cross-check both directions against actual endpoint route lookups
 and a controlled, proxied HTTPS request. Verify that no other cleanup service
 is running. Stop the foreground observer before enabling the supplied service.
 
-The command samples the selected endpoint source address without sending
-datagrams every 110 ms, and confirms device, address and ifindex. A second
-sample after at least 100 ms confirms a change. A reversal cancels a pending
-drain. `failback_ms` (0–60000, default 0) is a minimum stable time from the
-first observation of the restored primary, subject to the same debounce.
-New connections follow the router immediately.
+The command watches Linux `NETLINK_ROUTE` link, address, route and rule events
+with a 40 ms fallback poll, and samples the selected endpoint source
+address without sending datagrams, confirming device, address and ifindex. A
+stabilization window (`debounce_ms`, 0–5000, default 50 ms) confirms a change
+using a deadline timer. When the old uplink is already down or stripped
+of its IP, the confirmation window shortens to at most 15 ms. A reversal cancels
+a pending drain. `failback_ms` (0–60000, default 0) is a minimum stable time from
+the first observation of the restored primary while the backup uplink remains
+alive, subject to the same debounce. New connections follow the router
+immediately.
 
 ## Explicit activation and rollback
 
@@ -80,7 +86,7 @@ When applying a change the helper duplicates the socket with pidfd_getfd,
 checks its actual local IP, peer, mark, device binding and the new route
 before shutdown. No process signal or broad reset is used. The event field
 `shutdown` counts successful system calls. A subsequent `verify` event
-reports matching established sockets still present if the new route held.
+reports matching established and `SYN_SENT` sockets if the new route held.
 Missing verification is inconclusive. `elapsed_ms` starts at route
 observation, so it excludes link detection, and does not measure application
 recovery. A `problem` or nonzero `skipped` merits investigation.

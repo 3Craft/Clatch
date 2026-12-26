@@ -88,7 +88,7 @@ func (s LinuxSnapshotter) Snapshot(parent context.Context, origin string) (Snaps
 	}
 
 	// Best-effort read of per-uplink TCX kernel drop counters (never blocks snapshot).
-	if stats, sErr := gateway.RoutedUplinkStats(s.ConfigPath); sErr == nil {
+	if stats, sErr := gateway.RoutedUplinkStatsForConfig(s.Config); sErr == nil {
 		for key, counters := range stats {
 			var denies uint64
 			for name, val := range counters {
@@ -133,6 +133,25 @@ func resolveProxyEndpointRoute(ctx context.Context, endpoints []netip.Prefix, cf
 		}
 	}
 	return device, matchedEndpoint
+}
+
+// A preferred source may belong to a different interface. Use it only as
+// a wakeup hint, and confirm each endpoint's device with the kernel route.
+func routeSourceUDP(dst netip.Addr) (netip.Addr, bool) {
+	c, err := net.DialUDP("udp4", nil, net.UDPAddrFromAddrPort(netip.AddrPortFrom(dst, 443)))
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	defer c.Close()
+	la, ok := c.LocalAddr().(*net.UDPAddr)
+	if !ok {
+		return netip.Addr{}, false
+	}
+	src := la.AddrPort().Addr().Unmap()
+	if !src.Is4() {
+		return netip.Addr{}, false
+	}
+	return src, true
 }
 
 // LinuxGuardChecker bridges Coordinator guard checks to gateway.VerifyRoutedTarget.
@@ -265,6 +284,18 @@ func RunLinuxDaemon(ctx context.Context, coord *Coordinator, pollInterval time.D
 		nlErrCh <- WatchNetlink(ctx, triggers)
 	}()
 
+	// Lightweight zero-fork UDP route sentinel detects silent kernel route
+	// managers (such as GL.iNet kmwan soft failover) without waiting for pollInterval.
+	var sentinelAddr netip.Addr
+	if hosts, err := endpointHosts(&coord.hcfg); err == nil && len(hosts) > 0 {
+		sentinelAddr = hosts[0].Addr()
+	} else {
+		sentinelAddr = netip.MustParseAddr("1.1.1.1")
+	}
+	lastSentinelSrc, _ := routeSourceUDP(sentinelAddr)
+	sentinelTicker := time.NewTicker(50 * time.Millisecond)
+	defer sentinelTicker.Stop()
+
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 
@@ -278,7 +309,19 @@ func RunLinuxDaemon(ctx context.Context, coord *Coordinator, pollInterval time.D
 				nlErrCh = nil
 			}
 		case trig := <-triggers:
+			if src, ok := routeSourceUDP(sentinelAddr); ok {
+				lastSentinelSrc = src
+			}
 			coord.Notify(ctx, trig)
+		case <-sentinelTicker.C:
+			if src, ok := routeSourceUDP(sentinelAddr); ok && src != lastSentinelSrc {
+				lastSentinelSrc = src
+				coord.Notify(ctx, TransitionTrigger{
+					Origin:     OriginPollDetect,
+					Reason:     "route_source_changed",
+					ObservedAt: time.Now(),
+				})
+			}
 		case <-ticker.C:
 			coord.Notify(ctx, TransitionTrigger{
 				Origin:     OriginPollDetect,

@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"clatch-gateway/internal/firewall"
@@ -59,14 +60,71 @@ func routedUplinkPresence(u policy.Uplink, lookup func(string) (int, error)) Upl
 	return item
 }
 
-// Caller holds the routed lock. Evaluate the target exactly once so its result
-// and its quarantine membership always come from the same verification.
+// Caller holds the routed lock. Evaluate shared rules and per-uplink guards
+// concurrently on multi-core gateways, while computing target protection and
+// quarantine membership from the exact same verification snapshot.
 func inspectRoutedTargetLocked(cfg policy.RoutedConfig, target policy.Uplink, enforce bool, prepareErr error) (RoutedTargetVerification, error) {
-	common := checkRoutedCommon(cfg)
 	entries := guard.FromRuleSet(cfg.PolicyEntries())
+	var (
+		common  RoutedCommonStatus
+		results = make(map[string]UplinkStatus, len(cfg.Uplinks))
+		mu      sync.Mutex
+		wg      sync.WaitGroup
+	)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		common = checkRoutedCommon(cfg)
+	}()
+
+	// Verify per-uplink TCX/netifd state concurrently with nftables check.
+	// Common OK is applied deterministically below so results match sequential verification.
+	assumedCommon := RoutedCommonStatus{OK: true, NFTVerified: true, OffloadClean: true}
+	toCheck := []policy.Uplink{target}
+	if enforce && routedQuarantineEnabled(cfg) {
+		toCheck = cfg.Uplinks
+	}
+	for _, u := range toCheck {
+		wg.Add(1)
+		go func(uplink policy.Uplink) {
+			defer wg.Done()
+			st := verifySingleUplinkLocked(cfg, entries, assumedCommon, uplink)
+			mu.Lock()
+			results[uplink.Device] = st
+			mu.Unlock()
+		}(u)
+	}
+	wg.Wait()
+
 	return evaluateRoutedTarget(cfg, target, common, enforce, prepareErr, func(u policy.Uplink) UplinkStatus {
-		return verifySingleUplinkLocked(cfg, entries, common, u)
+		st, ok := results[u.Device]
+		if !ok {
+			st = verifySingleUplinkLocked(cfg, entries, common, u)
+		}
+		return confirmRoutedUplink(st, common, lookupInterfaceIndex)
 	}, applyQuarantineDevices)
+}
+
+// A fast per-device check may finish well before the shared checks. Never
+// release a reused or newly appeared device name based on that earlier result.
+func confirmRoutedUplink(st UplinkStatus, common RoutedCommonStatus, lookup func(string) (int, error)) UplinkStatus {
+	if !common.OK && st.Present {
+		st.Error = strings.Join(common.Issues, "; ")
+	} else if st.Verified || st.GuardState == UplinkGuardAbsent {
+		current, err := lookup(st.Device)
+		if err == nil && current == st.Ifindex {
+			return st
+		}
+		st.Error = fmt.Sprintf("ifindex changed during guard checks: %d to %d", st.Ifindex, current)
+		if err != nil {
+			st.Error = err.Error()
+		}
+	} else {
+		return st
+	}
+	st.Verified, st.GuardState = false, UplinkGuardUnprotected
+	st.Link, st.Stats = nil, nil
+	return st
 }
 
 func evaluateRoutedTarget(cfg policy.RoutedConfig, target policy.Uplink, common RoutedCommonStatus, enforce bool, prepareErr error,

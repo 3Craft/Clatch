@@ -485,7 +485,10 @@ func (c *Coordinator) executeTransition(
 	}
 
 	// Active mode enforces the guard. Connection handling remains read-only.
+	// Start any configured readiness probe immediately so slow read-only socket/conntrack
+	// previews never add artificial latency to business recovery measurement.
 	ev.Confidence = ConfidenceEstimated
+	var probeCh chan ProbeResult
 	switch direction {
 	case DirectionFailback:
 		if c.hcfg.FailbackDrainSec > 0 {
@@ -496,18 +499,27 @@ func (c *Coordinator) executeTransition(
 		}
 	case DirectionFailover:
 		ev.Action = "failover_preview"
-		c.previewConnections(ctx, &ev, oldDev, oldIP)
 	default:
 		ev.Action = "unclassified_route_change"
 		ev.Confidence = ConfidenceUnobserved
 		return &ev
 	}
 	if c.prober != nil && c.hcfg.ReadinessProbe != nil && !c.isSuperseded(gen) && ctx.Err() == nil {
-		pr := c.prober.Probe(ctx, c.cfg, trig.ObservedAt)
+		probeCh = make(chan ProbeResult, 1)
+		go func() {
+			probeCh <- c.prober.Probe(ctx, c.cfg, trig.ObservedAt)
+		}()
+	}
+	if direction == DirectionFailover {
+		c.previewConnections(ctx, &ev, oldDev, oldIP)
+	}
+	if probeCh != nil {
+		pr := <-probeCh
 		if c.isSuperseded(gen) || ctx.Err() != nil {
-			ev.Action = "aborted_superseded"
+			// Guard verification and transition handling already completed; only the
+			// observational readiness probe was interrupted by a newer transition.
 			ev.Confidence = ConfidenceUnobserved
-			ev.ConfidenceReason = "probe_cancelled"
+			ev.ConfidenceReason = joinUnique([]string{ev.ConfidenceReason, "probe_cancelled"})
 		} else {
 			ev.LocalProxyTCPMS, ev.ProxyTCPMS, ev.ProxyReadyMS = pr.LocalProxyTCPMS, pr.ProxyTCPMS, pr.ProxyReadyMS
 			if !pr.Succeeded {

@@ -10,18 +10,30 @@ import (
 	"net/http/httptrace"
 	"net/netip"
 	"net/url"
+	"os"
+	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"clatch-gateway/internal/policy"
+	"clatch-gateway/internal/system"
 	"golang.org/x/net/proxy"
 )
+
+// ProbeAuth holds local proxy credentials loaded from a private file or UCI option.
+// Credentials must never be embedded in proxy_url or emitted in logs and errors.
+type ProbeAuth struct {
+	Username string
+	Password string
+}
 
 // DefaultProber verifies business recovery through the real proxy path with a target that
 // is strictly forbidden from direct egress by the Clatch policy.
 type DefaultProber struct {
-	Now func() time.Time
+	Now      func() time.Time
+	LoadAuth func(ctx context.Context, cfg policy.HandoffProbeConfig) (ProbeAuth, error)
 }
 
 func (p DefaultProber) now() time.Time {
@@ -102,16 +114,6 @@ func (p DefaultProber) Probe(ctx context.Context, cfg policy.RoutedConfig, start
 		}
 	}
 	probeCfg := *cfg.Handoff.ReadinessProbe
-	if err := VerifyProbeTargetForbidden(cfg, probeCfg); err != nil {
-		return ProbeResult{
-			Attempted:        false,
-			DirectForbidden:  false,
-			Confidence:       ConfidenceDegraded,
-			ConfidenceReason: "probe_target_not_direct_forbidden",
-			Error:            err.Error(),
-		}
-	}
-
 	reqTimeout := time.Duration(probeCfg.TimeoutMS) * time.Millisecond
 	if reqTimeout <= 0 {
 		reqTimeout = policy.DefaultProbeTimeoutMS * time.Millisecond
@@ -125,7 +127,50 @@ func (p DefaultProber) Probe(ctx context.Context, cfg policy.RoutedConfig, start
 		retryInterval = policy.DefaultProbeRetryIntervalMS * time.Millisecond
 	}
 
-	transport, err := buildProbeTransport(probeCfg.ProxyURL, reqTimeout)
+	authLoader := p.LoadAuth
+	if authLoader == nil {
+		authLoader = func(loadCtx context.Context, cfg policy.HandoffProbeConfig) (ProbeAuth, error) {
+			return loadProbeAuth(loadCtx, cfg, reqTimeout)
+		}
+	}
+
+	var (
+		policyErr error
+		auth      ProbeAuth
+		authErr   error
+		prepWG    sync.WaitGroup
+	)
+	prepWG.Add(2)
+	go func() {
+		defer prepWG.Done()
+		policyErr = VerifyProbeTargetForbidden(cfg, probeCfg)
+	}()
+	go func() {
+		defer prepWG.Done()
+		auth, authErr = authLoader(ctx, probeCfg)
+	}()
+	prepWG.Wait()
+
+	if policyErr != nil {
+		return ProbeResult{
+			Attempted:        false,
+			DirectForbidden:  false,
+			Confidence:       ConfidenceDegraded,
+			ConfidenceReason: "probe_target_not_direct_forbidden",
+			Error:            policyErr.Error(),
+		}
+	}
+	if authErr != nil {
+		return ProbeResult{
+			Attempted:        false,
+			DirectForbidden:  true,
+			Confidence:       ConfidenceDegraded,
+			ConfidenceReason: "probe_auth_error",
+			Error:            authErr.Error(),
+		}
+	}
+
+	transport, err := buildProbeTransport(probeCfg.ProxyURL, auth, reqTimeout)
 	if err != nil {
 		return ProbeResult{
 			Attempted:        false,
@@ -223,7 +268,69 @@ func (p DefaultProber) probeOnce(ctx context.Context, client *http.Client, targe
 	return connectDone.Load(), &ms, resp.StatusCode, nil
 }
 
-func buildProbeTransport(proxyRaw string, timeout time.Duration) (*http.Transport, error) {
+func loadProbeAuth(ctx context.Context, cfg policy.HandoffProbeConfig, timeout time.Duration) (ProbeAuth, error) {
+	switch {
+	case cfg.ProxyAuthFile != "":
+		return readRestrictedProbeAuthFile(cfg.ProxyAuthFile)
+	case cfg.ProxyUsernameUCIOption != "" || cfg.ProxyPasswordUCIOption != "":
+		if cfg.ProxyUsernameUCIOption == "" || cfg.ProxyPasswordUCIOption == "" {
+			return ProbeAuth{}, fmt.Errorf("probe proxy UCI credentials require both username and password options")
+		}
+		uciCtx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		userOut, err := system.CommandStdoutContext(uciCtx, "", "uci", "-q", "get", cfg.ProxyUsernameUCIOption)
+		if err != nil {
+			return ProbeAuth{}, fmt.Errorf("failed to read probe proxy username from local UCI")
+		}
+		passOut, err := system.CommandStdoutContext(uciCtx, "", "uci", "-q", "get", cfg.ProxyPasswordUCIOption)
+		if err != nil {
+			return ProbeAuth{}, fmt.Errorf("failed to read probe proxy password from local UCI")
+		}
+		user := strings.TrimSpace(string(userOut))
+		pass := strings.TrimSpace(string(passOut))
+		if user == "" || strings.ContainsAny(user, "\r\n") || strings.ContainsAny(pass, "\r\n") {
+			return ProbeAuth{}, fmt.Errorf("invalid probe proxy credentials from local UCI")
+		}
+		return ProbeAuth{Username: user, Password: pass}, nil
+	default:
+		return ProbeAuth{}, nil
+	}
+}
+
+func readRestrictedProbeAuthFile(path string) (ProbeAuth, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return ProbeAuth{}, fmt.Errorf("probe proxy auth file is unreadable")
+	}
+	if !info.Mode().IsRegular() || info.Size() > 4096 || (runtime.GOOS != "windows" && info.Mode().Perm()&0137 != 0) {
+		return ProbeAuth{}, fmt.Errorf("use a private regular probe proxy auth file (0600 or 0640)")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return ProbeAuth{}, fmt.Errorf("probe proxy auth file read failed")
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) || !opened.Mode().IsRegular() ||
+		(runtime.GOOS != "windows" && opened.Mode().Perm()&0137 != 0) {
+		return ProbeAuth{}, fmt.Errorf("probe proxy auth file changed during open")
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, 4097))
+	if err != nil || len(raw) > 4096 {
+		return ProbeAuth{}, fmt.Errorf("probe proxy auth file read failed")
+	}
+	line := strings.TrimRight(string(raw), "\r\n")
+	if strings.ContainsAny(line, "\r\n") {
+		return ProbeAuth{}, fmt.Errorf("probe proxy auth file must contain a single username:password line")
+	}
+	user, pass, ok := strings.Cut(line, ":")
+	if !ok || user == "" {
+		return ProbeAuth{}, fmt.Errorf("probe proxy auth file must use username:password format")
+	}
+	return ProbeAuth{Username: user, Password: pass}, nil
+}
+
+func buildProbeTransport(proxyRaw string, auth ProbeAuth, timeout time.Duration) (*http.Transport, error) {
 	trimmed := strings.TrimSpace(proxyRaw)
 	dialer := &net.Dialer{Timeout: timeout, KeepAlive: -1}
 	tr := &http.Transport{
@@ -241,10 +348,18 @@ func buildProbeTransport(proxyRaw string, timeout time.Duration) (*http.Transpor
 	}
 	switch pu.Scheme {
 	case "http":
-		tr.Proxy = http.ProxyURL(pu)
+		proxyURL := *pu
+		if auth.Username != "" {
+			proxyURL.User = url.UserPassword(auth.Username, auth.Password)
+		}
+		tr.Proxy = http.ProxyURL(&proxyURL)
 		tr.DialContext = dialer.DialContext
 	case "socks5", "socks5h":
-		d, err := proxy.FromURL(pu, dialer)
+		var sockAuth *proxy.Auth
+		if auth.Username != "" {
+			sockAuth = &proxy.Auth{User: auth.Username, Password: auth.Password}
+		}
+		d, err := proxy.SOCKS5("tcp", pu.Host, sockAuth, dialer)
 		if err != nil {
 			return nil, fmt.Errorf("cannot configure local SOCKS proxy")
 		}

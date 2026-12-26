@@ -21,6 +21,34 @@ func handoffGuardConfig() policy.RoutedConfig {
 	}
 }
 
+func TestParallelGuardRejectsStaleInterface(t *testing.T) {
+	healthy := UplinkStatus{Device: "eth2", Present: true, Ifindex: 7, Verified: true, GuardState: UplinkGuardVerified}
+	absent := UplinkStatus{Device: "eth2", GuardState: UplinkGuardAbsent}
+	common := RoutedCommonStatus{OK: true}
+	for _, tc := range []struct {
+		before UplinkStatus
+		index  int
+		err    error
+		want   string
+	}{
+		{healthy, 7, nil, UplinkGuardVerified},
+		{healthy, 8, nil, UplinkGuardUnprotected},
+		{healthy, 0, nil, UplinkGuardUnprotected},
+		{absent, 0, nil, UplinkGuardAbsent},
+		{absent, 8, nil, UplinkGuardUnprotected},
+		{absent, 0, errors.New("lookup failed"), UplinkGuardUnprotected},
+	} {
+		got := confirmRoutedUplink(tc.before, common, func(string) (int, error) { return tc.index, tc.err })
+		if got.GuardState != tc.want || got.Verified != (tc.want == UplinkGuardVerified) {
+			t.Errorf("before=%+v index=%d result=%+v", tc.before, tc.index, got)
+		}
+	}
+	got := confirmRoutedUplink(healthy, RoutedCommonStatus{Issues: []string{"shared rules failed"}}, nil)
+	if got.Verified || got.GuardState != UplinkGuardUnprotected || got.Error != "shared rules failed" {
+		t.Fatal(got)
+	}
+}
+
 func TestQuarantineRequiresExplicitUnpausedHandover(t *testing.T) {
 	cfg := handoffGuardConfig()
 	path := filepath.Join(t.TempDir(), "config.json")

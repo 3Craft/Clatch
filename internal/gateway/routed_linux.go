@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"clatch-gateway/internal/firewall"
@@ -474,6 +475,11 @@ func RoutedUplinkStats(path string) (map[string]map[string]uint64, error) {
 	if err != nil {
 		return nil, err
 	}
+	return RoutedUplinkStatsForConfig(cfg)
+}
+
+// RoutedUplinkStatsForConfig reads per-CPU TCX counters using an already validated RoutedConfig.
+func RoutedUplinkStatsForConfig(cfg policy.RoutedConfig) (map[string]map[string]uint64, error) {
 	out := make(map[string]map[string]uint64, len(cfg.Uplinks))
 	for _, u := range cfg.Uplinks {
 		pins, err := wanPinsFor(u.Device)
@@ -601,13 +607,28 @@ func wanPinsFor(iface string) (string, error) {
 
 func checkRoutedCommon(cfg policy.RoutedConfig) RoutedCommonStatus {
 	st := RoutedCommonStatus{NFTVerified: true, OffloadClean: true}
-	if err := verifyRoutedTable(cfg); err != nil {
+	var (
+		nftErr     error
+		offloadErr error
+		wg         sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		nftErr = verifyRoutedTable(cfg)
+	}()
+	go func() {
+		defer wg.Done()
+		offloadErr = checkRoutedGlobalOffload()
+	}()
+	wg.Wait()
+	if nftErr != nil {
 		st.NFTVerified = false
-		st.Issues = append(st.Issues, "nftables: "+err.Error())
+		st.Issues = append(st.Issues, "nftables: "+nftErr.Error())
 	}
-	if err := checkRoutedGlobalOffload(); err != nil {
+	if offloadErr != nil {
 		st.OffloadClean = false
-		st.Issues = append(st.Issues, "offload: "+err.Error())
+		st.Issues = append(st.Issues, "offload: "+offloadErr.Error())
 	}
 	st.OK = st.NFTVerified && st.OffloadClean && len(st.Issues) == 0
 	return st
@@ -711,6 +732,7 @@ func checkRoutedGlobalOffload() error {
 			return fmt.Errorf("bridger acceleration bypasses the guarded routing path")
 		}
 	}
+	// Inspect all address families, including inet tables managed by fw4.
 	kernel, err := system.Command("", "nft", "--json", "list", "ruleset")
 	if err != nil {
 		return err

@@ -1,12 +1,19 @@
 package handoff
 
 import (
+	"bufio"
 	"context"
+	"encoding/base64"
 	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,7 +105,7 @@ func TestProbeRejectsConflictingTargetsAndReloadedPolicy(t *testing.T) {
 	if err := VerifyProbeTargetForbidden(cfg, h); err != nil {
 		t.Fatal(err)
 	}
-	tr, err := buildProbeTransport("http://127.0.0.1:7893", time.Second)
+	tr, err := buildProbeTransport("http://127.0.0.1:7893", ProbeAuth{}, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,10 +119,171 @@ func TestProbeRejectsConflictingTargetsAndReloadedPolicy(t *testing.T) {
 	if err := VerifyProbeTargetForbidden(cfg, h); err == nil {
 		t.Fatal("probe ignored a live policy update")
 	}
-	for _, raw := range []string{"transparent", "http://192.168.8.1:7893"} {
-		if _, err := buildProbeTransport(raw, time.Second); err == nil {
+	for _, raw := range []string{"transparent", "http://192.168.8.1:7893", "http://u:p@127.0.0.1:7893"} {
+		if _, err := buildProbeTransport(raw, ProbeAuth{}, time.Second); err == nil {
 			t.Fatalf("accepted unsafe proxy %q", raw)
 		}
+	}
+}
+
+func TestProbeHTTPProxyAuthenticationAndRedaction(t *testing.T) {
+	const wantUser = "Clash"
+	const wantPass = "s3cr3t:p@ss"
+	wantHeader := "Basic " + base64.StdEncoding.EncodeToString([]byte(wantUser+":"+wantPass))
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Proxy-Authorization") != wantHeader {
+			w.WriteHeader(http.StatusProxyAuthRequired)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	authFile := filepath.Join(t.TempDir(), "probe.auth")
+	if err := os.WriteFile(authFile, []byte(wantUser+":"+wantPass+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := testRoutedConfig(t, &policy.UplinkHandoffConfig{
+		Mode: policy.HandoffModeActive,
+		ReadinessProbe: &policy.HandoffProbeConfig{
+			ProxyURL:        srv.URL,
+			ProxyAuthFile:   authFile,
+			TargetURL:       "http://203.0.113.10/generate_204",
+			TargetIP:        "203.0.113.10",
+			TimeoutMS:       1000,
+			MaxWindowMS:     2000,
+			RetryIntervalMS: 50,
+		},
+	})
+	res := (DefaultProber{}).Probe(t.Context(), cfg, time.Now())
+	if !res.Succeeded || res.HTTPStatus != http.StatusNoContent || res.ProxyReadyMS == nil || res.Confidence != ConfidenceConfirmed {
+		t.Fatalf("expected authenticated HTTP probe to succeed, got %+v", res)
+	}
+
+	// Wrong credentials must fail without leaking secrets in the error message.
+	badProber := DefaultProber{
+		LoadAuth: func(context.Context, policy.HandoffProbeConfig) (ProbeAuth, error) {
+			return ProbeAuth{Username: wantUser, Password: "wrong-password-token"}, nil
+		},
+	}
+	badRes := badProber.Probe(t.Context(), cfg, time.Now())
+	if badRes.Succeeded || strings.Contains(badRes.Error, "wrong-password-token") || strings.Contains(badRes.Error, wantUser) {
+		t.Fatalf("expected failed auth probe with sanitized error, got %+v", badRes)
+	}
+
+	// World-readable auth file must be rejected on POSIX hosts.
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(authFile, 0644); err != nil {
+			t.Fatal(err)
+		}
+		permRes := (DefaultProber{}).Probe(t.Context(), cfg, time.Now())
+		if permRes.Attempted || permRes.ConfidenceReason != "probe_auth_error" {
+			t.Fatalf("expected permissive auth file to fail closed, got %+v", permRes)
+		}
+	}
+}
+
+func TestProbeSOCKS5Authentication(t *testing.T) {
+	const wantUser = "Clash"
+	const wantPass = "tok3n"
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				r := bufio.NewReader(c)
+				// Greeting: VER=5, NMETHODS, METHODS...
+				ver, err := r.ReadByte()
+				if err != nil || ver != 0x05 {
+					return
+				}
+				nm, err := r.ReadByte()
+				if err != nil {
+					return
+				}
+				methods := make([]byte, nm)
+				if _, err := io.ReadFull(r, methods); err != nil {
+					return
+				}
+				// Require RFC 1929 username/password auth (method 0x02).
+				_, _ = c.Write([]byte{0x05, 0x02})
+				if aver, err := r.ReadByte(); err != nil || aver != 0x01 {
+					return
+				}
+				ulen, err := r.ReadByte()
+				if err != nil {
+					return
+				}
+				ubuf := make([]byte, ulen)
+				if _, err := io.ReadFull(r, ubuf); err != nil {
+					return
+				}
+				plen, err := r.ReadByte()
+				if err != nil {
+					return
+				}
+				pbuf := make([]byte, plen)
+				if _, err := io.ReadFull(r, pbuf); err != nil {
+					return
+				}
+				if string(ubuf) != wantUser || string(pbuf) != wantPass {
+					_, _ = c.Write([]byte{0x01, 0x01})
+					return
+				}
+				_, _ = c.Write([]byte{0x01, 0x00})
+				// CONNECT request: VER, CMD, RSV, ATYP, ADDR, PORT
+				hdr := make([]byte, 4)
+				if _, err := io.ReadFull(r, hdr); err != nil || hdr[1] != 0x01 {
+					return
+				}
+				switch hdr[3] {
+				case 0x01:
+					_, _ = io.CopyN(io.Discard, r, 4+2)
+				case 0x03:
+					dlen, _ := r.ReadByte()
+					_, _ = io.CopyN(io.Discard, r, int64(dlen)+2)
+				default:
+					return
+				}
+				_, _ = c.Write([]byte{0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 80})
+				if _, err := http.ReadRequest(r); err != nil {
+					return
+				}
+				_, _ = c.Write([]byte("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
+			}(conn)
+		}
+	}()
+
+	cfg := testRoutedConfig(t, &policy.UplinkHandoffConfig{
+		Mode: policy.HandoffModeActive,
+		ReadinessProbe: &policy.HandoffProbeConfig{
+			ProxyURL:        "socks5://" + ln.Addr().String(),
+			TargetURL:       "http://203.0.113.10/generate_204",
+			TargetIP:        "203.0.113.10",
+			TimeoutMS:       1000,
+			MaxWindowMS:     2000,
+			RetryIntervalMS: 50,
+		},
+	})
+	prober := DefaultProber{
+		LoadAuth: func(context.Context, policy.HandoffProbeConfig) (ProbeAuth, error) {
+			return ProbeAuth{Username: wantUser, Password: wantPass}, nil
+		},
+	}
+	res := prober.Probe(t.Context(), cfg, time.Now())
+	if !res.Succeeded || res.HTTPStatus != http.StatusNoContent || res.Confidence != ConfidenceConfirmed {
+		t.Fatalf("expected authenticated SOCKS5 probe to succeed, got %+v", res)
 	}
 }
 
@@ -128,5 +296,52 @@ func TestProbeRedirectIsNotReadiness(t *testing.T) {
 	res := (DefaultProber{}).Probe(t.Context(), cfg, time.Now())
 	if res.Succeeded || res.ProxyReadyMS != nil || res.ProxyTCPMS != nil || res.LocalProxyTCPMS == nil || res.Confidence != ConfidenceTimeout {
 		t.Fatalf("misleading readiness %+v", res)
+	}
+}
+
+type blockingProber struct {
+	started chan struct{}
+}
+
+func (p *blockingProber) Probe(ctx context.Context, _ policy.RoutedConfig, _ time.Time) ProbeResult {
+	close(p.started)
+	<-ctx.Done()
+	return ProbeResult{Attempted: true, Confidence: ConfidenceUnobserved, ConfidenceReason: "probe_cancelled"}
+}
+
+func TestCancelledProbePreservesVerifiedAction(t *testing.T) {
+	cfg := testRoutedConfig(t, &policy.UplinkHandoffConfig{
+		Mode:              policy.HandoffModeActive,
+		HandoverConfirmed: true,
+		PrimaryNetwork:    "USB",
+		BackupNetwork:     "wan",
+		ProxyEndpoints:    []string{"198.51.100.10/32"},
+		ReadinessProbe: &policy.HandoffProbeConfig{
+			ProxyURL:  "http://127.0.0.1:7893",
+			TargetURL: "http://203.0.113.10/",
+		},
+	})
+	sn := &fakeSnapshotter{snap: snapUSB()}
+	gd := &fakeGuard{res: GuardCheckResult{CommonOK: true, Protected: true, Present: true, Ifindex: 2}}
+	bp := &blockingProber{started: make(chan struct{})}
+	coord, err := NewCoordinator(cfg, Dependencies{Snapshotter: sn, Guard: gd, Prober: bp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := coord.EstablishBaseline(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	sn.set(snapWANAfterUSBUnplug())
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan *Event, 1)
+	go func() {
+		done <- coord.ProcessNow(ctx, 0, TransitionTrigger{Origin: OriginNetlinkLinkDown})
+	}()
+	<-bp.started
+	cancel()
+	ev := <-done
+	if ev == nil || ev.Action != "failover_preview" || ev.GuardStatus != GuardStatusVerified ||
+		ev.Confidence != ConfidenceUnobserved || !strings.Contains(ev.ConfidenceReason, "probe_cancelled") {
+		t.Fatalf("cancelled probe should preserve verified action, got %+v", ev)
 	}
 }

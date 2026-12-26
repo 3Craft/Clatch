@@ -74,12 +74,14 @@ func TestRoutedConfigHandoffValidation(t *testing.T) {
 			MaxRetries:      1,
 		},
 		ReadinessProbe: &HandoffProbeConfig{
-			ProxyURL:        "http://127.0.0.1:7893",
-			TargetURL:       "https://203.0.113.10/healthz",
-			TargetIP:        "203.0.113.10",
-			TimeoutMS:       2000,
-			MaxWindowMS:     5000,
-			RetryIntervalMS: 200,
+			ProxyURL:               "http://127.0.0.1:7893",
+			ProxyUsernameUCIOption: "openclash.@authentication[0].username",
+			ProxyPasswordUCIOption: "openclash.@authentication[0].password",
+			TargetURL:              "https://203.0.113.10/healthz",
+			TargetIP:               "203.0.113.10",
+			TimeoutMS:              2000,
+			MaxWindowMS:            5000,
+			RetryIntervalMS:        200,
 		},
 	}
 	if _, err := writeTempRoutedConfig(t, valid); err != nil {
@@ -112,6 +114,15 @@ func TestRoutedConfigHandoffValidation(t *testing.T) {
 		{"both_secret_sources", func(h *UplinkHandoffConfig) { h.Mihomo.SecretFile = "/etc/clatch/mihomo.secret" }},
 		{"bad_uci_option", func(h *UplinkHandoffConfig) { h.Mihomo.SecretUCIOption = "openclash.config.pass;id" }},
 		{"non_loopback_probe_proxy", func(h *UplinkHandoffConfig) { h.ReadinessProbe.ProxyURL = "http://192.168.56.1:7893" }},
+		{"embedded_probe_proxy_user", func(h *UplinkHandoffConfig) { h.ReadinessProbe.ProxyURL = "http://user:pass@127.0.0.1:7893" }},
+		{"probe_auth_file_and_uci", func(h *UplinkHandoffConfig) { h.ReadinessProbe.ProxyAuthFile = "/etc/clatch/probe.auth" }},
+		{"probe_relative_auth_file", func(h *UplinkHandoffConfig) {
+			h.ReadinessProbe.ProxyUsernameUCIOption = ""
+			h.ReadinessProbe.ProxyPasswordUCIOption = ""
+			h.ReadinessProbe.ProxyAuthFile = "probe.auth"
+		}},
+		{"probe_unpaired_uci_user", func(h *UplinkHandoffConfig) { h.ReadinessProbe.ProxyPasswordUCIOption = "" }},
+		{"probe_bad_uci_option", func(h *UplinkHandoffConfig) { h.ReadinessProbe.ProxyUsernameUCIOption = "openclash.@auth[0].user;id" }},
 		{"bad_probe_target_ip", func(h *UplinkHandoffConfig) { h.ReadinessProbe.TargetIP = "2001:db8::1" }},
 	}
 
