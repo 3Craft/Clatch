@@ -45,9 +45,17 @@ These opt-in tests change live protection. Run them only in a disposable VM from
 
 Use a standard user session to check the actual authorization dialog and its cancel path separately. An elevated test cannot establish that the dialog appeared. Check status after switching clients and after every failed operation.
 
-## macOS CI and release runner
+## CI and release runners
 
-In `3Craft/Clatch`, pushes to `main`, human-authored PRs from branches in this repository, and `v*` tag builds use a dedicated runner with the labels `self-hosted`, `macOS`, `ARM64` and `clatch-macos`. Fork and bot PRs use GitHub-hosted macOS. The self-hosted machine keeps its own Go caches. Linux, Windows and the final publishing job stay on GitHub-hosted runners.
+In `3Craft/Clatch`, pushes to `main` and human-authored PRs from branches in this repository use dedicated runners with local Go caches. Fork and bot PRs use GitHub-hosted runners.
+
+| Self-hosted CI runner | Prerequisites |
+| --- | --- |
+| `Linux`, `X64`, `clatch-linux` | Preinstall the [CI build and desktop dependencies](../../.github/workflows/ci.yml), including Clang, BPF headers, GTK 4, Xvfb and `dbus-run-session`. The runner has no sudo access. |
+| `Windows`, `X64`, `clatch-windows` | Use a non-administrator service account with Git and PowerShell 7. |
+| `macOS`, `ARM64`, `clatch-macos` | Also builds and signs macOS packages for `v*` tags. |
+
+The elevated `TestWFPAbortedTransaction` runs separately on GitHub-hosted Windows. For tagged releases, GitHub-hosted Linux still builds the Linux and Windows artifacts and publishes the release.
 
 Keep **Require approval for all outside collaborators** enabled. Review workflow changes and code executed by the build before approving a fork. A PR can change its own workflow, so the routing expression alone cannot protect the host. Use a dedicated unprivileged account with no personal credentials or access to other runners' workspaces. Keep signing credentials in GitHub secrets.
 
@@ -116,9 +124,17 @@ Linux 桌面端以普通用户运行，自动读取不触发授权。只有明�
 
 另用普通用户会话检查系统授权弹窗及取消操作。已提权的测试无法证明实际弹出了授权框。切换客户端或操作失败后，都要重新核验系统状态。
 
-### macOS 持续集成和发布
+### 持续集成和发布
 
-`3Craft/Clatch` 的 `main` 推送、用户从本仓库分支发起的 PR，以及 `v*` 标签构建，使用同时带有 `self-hosted`、`macOS`、`ARM64` 和 `clatch-macos` 标签的专用 Runner。外部 fork 和机器人发起的 PR 使用 GitHub 托管的 macOS。自建机保留本机 Go 缓存。Linux、Windows 和最终发布任务继续使用 GitHub 托管机。
+`3Craft/Clatch` 的 `main` 推送和用户从本仓库分支发起的 PR 使用专用自建 Runner，各自保留本机 Go 缓存。外部 fork 和机器人发起的 PR 使用 GitHub 托管机。
+
+| 自建 CI Runner 标签 | 环境要求 |
+| --- | --- |
+| `Linux`、`X64`、`clatch-linux` | 预装 [CI 构建和桌面测试依赖](../../.github/workflows/ci.yml)，包括 Clang、BPF 头文件、GTK 4、Xvfb 和 `dbus-run-session`。运行账户没有 sudo 权限。 |
+| `Windows`、`X64`、`clatch-windows` | 使用非管理员服务账户，预装 Git 和 PowerShell 7。 |
+| `macOS`、`ARM64`、`clatch-macos` | 同时负责 `v*` 标签的 macOS 打包与签名。 |
+
+需要提权的 `TestWFPAbortedTransaction` 单独在 GitHub 托管 Windows 上执行。标签发布时，Linux 和 Windows 产物的构建以及最终发布仍在 GitHub 托管 Linux 上执行。
 
 保持开启 **Require approval for all outside collaborators**。批准外部 PR 前，检查工作流及构建中执行的代码。PR 可以修改自身的工作流，仅靠分流表达式无法保护主机。使用独立的低权限账户，不存放个人凭据，不允许访问其他 Runner 的工作目录。签名凭据保存在 GitHub Secrets 中。
 

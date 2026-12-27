@@ -11,16 +11,26 @@ permissions:
 env:
   GOWORK: "off"
 
-# Both toolchains share the module and build caches. Restore them once per job.
+# Keep approval for all outside contributors enabled. Only main and human PRs
+# from branches in this repository use the dedicated runners and local caches.
 jobs:
   test-and-build:
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ github.repository == '3Craft/Clatch' &&
+          (github.event_name == 'push' ||
+           (github.event.pull_request.head.repo.full_name == github.repository &&
+            github.event.pull_request.user.type == 'User')) &&
+          fromJSON('["self-hosted","Linux","X64","clatch-linux"]') || 'ubuntu-latest' }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          cache: ${{ runner.environment == 'github-hosted' }}
           cache-dependency-path: '**/go.sum'
 
       - name: Check Go formatting
@@ -39,6 +49,7 @@ jobs:
         run: make check-sh
 
       - name: Install BPF build headers and the Linux desktop test environment
+        if: runner.environment == 'github-hosted'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang libbpf-dev linux-libc-dev \
@@ -127,8 +138,6 @@ jobs:
           if-no-files-found: error
 
   test-macos:
-    # Only main and human PRs from branches in this repository use the Mac.
-    # Keep approval for all outside contributors enabled in repository settings.
     runs-on: >-
       ${{ github.repository == '3Craft/Clatch' &&
           (github.event_name == 'push' ||
@@ -183,19 +192,26 @@ jobs:
           if-no-files-found: error
 
   test-windows:
-    runs-on: windows-latest
+    runs-on: >-
+      ${{ github.repository == '3Craft/Clatch' &&
+          (github.event_name == 'push' ||
+           (github.event.pull_request.head.repo.full_name == github.repository &&
+            github.event.pull_request.user.type == 'User')) &&
+          fromJSON('["self-hosted","Windows","X64","clatch-windows"]') || 'windows-latest' }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          cache: ${{ runner.environment == 'github-hosted' }}
           cache-dependency-path: '**/go.sum'
 
       - name: Run native Windows unit tests
-        env:
-          CLATCH_TEST_WFP_TRANSACTION: '1'
-        run: go test ./...
+        run: go test -skip '^TestWFPAbortedTransaction$' ./...
 
       - name: Build and smoke-test the Windows CLI
         shell: pwsh
@@ -240,3 +256,27 @@ jobs:
           name: clatch-windows-previews
           path: dist/previews/*.png
           if-no-files-found: error
+
+  test-windows-wfp:
+    # Only a disposable GitHub-hosted machine should stage WFP filters.
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Verify an aborted WFP transaction on hosted Windows
+        shell: pwsh
+        env:
+          CLATCH_TEST_WFP_TRANSACTION: '1'
+        run: |
+          if ('${{ runner.environment }}' -ne 'github-hosted') { throw 'Hosted Windows required' }
+          $PSNativeCommandUseErrorActionPreference = $true
+          go test -count=1 -v -run '^TestWFPAbortedTransaction$' ./internal/winguard | Tee-Object -Variable results
+          if (-not ($results -match '^--- PASS: TestWFPAbortedTransaction ')) {
+            throw 'The WFP transaction test did not run to completion'
+          }
