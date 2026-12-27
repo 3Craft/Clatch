@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'self'; script-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>Clatch · 防护概览（交互演示）</title>
+  <link rel="icon" href="../assets/clatch-mark.svg">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="window">
+    <header>
+      <div class="brand"><img src="../assets/clatch-mark.svg" width="34" height="34" alt="">Clatch</div>
+      <nav aria-label="主导航"></nav>
+      <div id="tools"></div>
+    </header>
+    <main tabindex="-1"></main>
+  </div>
+  <dialog aria-labelledby="heading"></dialog>
+  <div id="toast" role="status"></div>
+
+  <!-- The same shield shows verification, pause, uncertainty and setup. -->
+  <template id="emblem">
+    <svg class="emblem" viewBox="0 0 480 248" preserveAspectRatio="xMaxYMid meet" aria-hidden="true" fill="none">
+      <defs>
+        <linearGradient id="fade">
+          <stop stop-color="white" stop-opacity="0"/>
+          <stop offset=".35" stop-color="white"/>
+        </linearGradient>
+        <mask id="edges"><path fill="url(#fade)" d="M0 0h480v248H0z"/></mask>
+        <pattern id="matrix" width="16" height="16" patternUnits="userSpaceOnUse">
+          <circle cx="4" cy="4" r=".94" fill="currentColor" opacity=".25"/>
+        </pattern>
+        <linearGradient id="edge" x1=".12" y1=".05" x2=".86" y2="1">
+          <stop stop-color="#ffffff"/><stop offset=".31" stop-color="var(--rim)"/>
+          <stop offset=".52" stop-color="white"/><stop offset=".82" stop-color="var(--rim)"/>
+          <stop offset="1" stop-color="var(--shine)"/>
+        </linearGradient>
+        <linearGradient id="metal" x1=".19" y1=".02" x2=".72" y2="1">
+          <stop stop-color="var(--shine)"/><stop offset=".48" stop-color="var(--middle)"/>
+          <stop offset="1" stop-color="var(--deep)"/>
+        </linearGradient>
+        <linearGradient id="gloss" x2=".85" y2=".54">
+          <stop stop-color="#fff" stop-opacity=".44"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+        </linearGradient>
+        <path id="shield" d="M0-86C17-76 45-66 65-63Q72-62 72-54V-13C72 35 48 65 5 87Q0 90-5 87C-48 65-72 35-72-13V-54Q-72-62-65-63C-45-66-17-76 0-86Z"/>
+        <g id="node">
+          <circle r="8.5" fill="currentColor" opacity=".14"/>
+          <circle r="5" fill="currentColor" stroke="white" stroke-width="2"/>
+        </g>
+        <g id="stop">
+          <circle r="9" fill="#f28a65" stroke="white" stroke-width="2.5"/>
+          <path d="M-3 0h6" stroke="white" stroke-width="2" stroke-linecap="round"/>
+        </g>
+      </defs>
+      <g mask="url(#edges)">
+        <path fill="url(#matrix)" opacity=".55" d="M0 0h480v248H0z"/>
+        <g stroke="currentColor">
+          <circle cx="274" cy="123" r="120" opacity=".16" stroke-dasharray="3 5"/>
+          <circle cx="274" cy="123" r="102" opacity=".11" fill="currentColor" fill-opacity=".25"/>
+        </g>
+        <g stroke="currentColor" stroke-width="1.5" opacity=".4">
+          <path d="M0 52h98l39 39h83M0 122h202M0 197h96l41-41h80M156 0v28l58 58"/>
+          <path d="M335 90h46l45-45h60M331 122h149M330 156h52l47 47h57M330 180l48 48v23"/>
+          <path opacity=".5" d="M0 68h90l38 38h88M0 179h91l37-39h70M332 106h56l46-46h50M335 140h55l45 46h45"/>
+        </g>
+        <use href="#node" x="78" y="122"/><use href="#node" x="137" y="156"/>
+        <use href="#node" x="410" y="61"/><use href="#node" x="451" y="122"/>
+        <use href="#node" x="381" y="156"/><use href="#node" x="156" y="27"/>
+        <g class="stops">
+          <use href="#stop" x="148" y="91"/><use href="#stop" x="108" y="185"/>
+        </g>
+      </g>
+      <g transform="translate(274 121)">
+        <use href="#shield" fill="var(--deep)" transform="translate(0 5)" class="depth"/>
+        <use href="#shield" fill="url(#edge)" stroke="white" stroke-width="1.5"/>
+        <use href="#shield" fill="url(#metal)" stroke="var(--deep)" stroke-opacity=".4" stroke-width="1.25" transform="scale(.91)"/>
+        <use href="#shield" stroke="white" stroke-opacity=".46" transform="scale(.86)"/>
+        <path d="M0-77Q-28-62-59-57Q-65-56-65-49V-11Q-65 49 0 80Z" fill="url(#gloss)"/>
+        <path d="M-65-12V-49Q-65-56-59-57Q-28-62 0-77Q28-62 59-57Q65-56 65-49V-32Q-21-12-57 26Q-65 11-65-12Z" fill="url(#gloss)" opacity=".38"/>
+        <g stroke="white" stroke-width="12" stroke-linecap="round" stroke-linejoin="round" class="symbol">
+          <path class="verified" d="M-29-3l20 20 38-41"/>
+          <path class="hold" d="M-13-22v41m26-41v41"/>
+          <path class="uncertain" d="M0-26V1m0 20v.5"/>
+          <path class="new" stroke-width="8" d="M9-23H-8Q-24-23-24-7V3Q-24 19-8 19H9M2-2H26V-12"/>
+          <g class="trial" stroke-width="7"><circle r="29" cy="-4"/><path d="M0-21v18l12 8"/></g>
+        </g>
+      </g>
+    </svg>
+  </template>
+</body>
+</html>
