@@ -19,13 +19,14 @@ import (
 
 // MihomoExtractResult contains non-secret networking metadata extracted from a Mihomo / Clash Verge YAML config.
 type MihomoExtractResult struct {
-	ConfigPath    string   `json:"config_path"`
-	ProxyCount    int      `json:"proxy_count"`
-	ProviderFiles []string `json:"provider_files,omitempty"`
-	ProxyIPv4s    []string `json:"proxy_ipv4s"`
-	ProxyDomains  []string `json:"proxy_domains"`
-	TUNMatchCIDRs []string `json:"tun_match_cidrs,omitempty"`
-	Nameservers   []string `json:"nameservers,omitempty"`
+	ConfigPath    string              `json:"config_path"`
+	ProxyCount    int                 `json:"proxy_count"`
+	ProviderFiles []string            `json:"provider_files,omitempty"`
+	ProxyIPv4s    []string            `json:"proxy_ipv4s"`
+	ProxyDomains  []string            `json:"proxy_domains"`
+	ServerNames   map[string][]string `json:"server_names,omitempty"`
+	TUNMatchCIDRs []string            `json:"tun_match_cidrs,omitempty"`
+	Nameservers   []string            `json:"nameservers,omitempty"`
 }
 
 // filterMihomoSections retains only the top-level YAML sections relevant to proxy/DNS/TUN extraction,
@@ -48,14 +49,18 @@ func filterMihomoSections(data []byte) []byte {
 			line = data[:lineEnd+1]
 			data = data[lineEnd+1:]
 		}
+		// Zero-indented sequence items ("- ...") belong to the current top-level key
+		// (e.g. Clash Verge writes `proxies:\n- name: ...`).
 		if len(line) > 0 && line[0] != ' ' && line[0] != '\t' && line[0] != '#' && line[0] != '\r' && line[0] != '\n' {
 			if bytes.HasPrefix(line, []byte("---")) || bytes.HasPrefix(line, []byte("...")) {
 				continue
 			}
-			keep = bytes.HasPrefix(line, []byte("proxies:")) ||
-				bytes.HasPrefix(line, []byte("proxy-providers:")) ||
-				bytes.HasPrefix(line, []byte("dns:")) ||
-				bytes.HasPrefix(line, []byte("tun:"))
+			if line[0] != '-' {
+				keep = bytes.HasPrefix(line, []byte("proxies:")) ||
+					bytes.HasPrefix(line, []byte("proxy-providers:")) ||
+					bytes.HasPrefix(line, []byte("dns:")) ||
+					bytes.HasPrefix(line, []byte("tun:"))
+			}
 		}
 		if keep {
 			out.Write(line)
@@ -114,6 +119,7 @@ func extractNodes(path string, read func(string) ([]byte, error)) (MihomoExtract
 	}
 	var doc struct {
 		Proxies []struct {
+			Name   string `yaml:"name"`
 			Server string `yaml:"server"`
 		} `yaml:"proxies"`
 		ProxyProviders map[string]struct {
@@ -140,33 +146,47 @@ func extractNodes(path string, read func(string) ([]byte, error)) (MihomoExtract
 		ProxyCount:   len(doc.Proxies),
 		ProxyIPv4s:   make([]string, 0),
 		ProxyDomains: make([]string, 0),
+		ServerNames:  map[string][]string{},
 	}
 
 	seenIP := map[netip.Addr]bool{}
 	var proxyPrefixes []netip.Prefix
 	seenDomain := map[string]bool{}
-	collectServer := func(raw string) {
+	recordName := func(host, name string) {
+		name = strings.TrimSpace(name)
+		if name == "" || slices.Contains(res.ServerNames[host], name) {
+			return
+		}
+		res.ServerNames[host] = append(res.ServerNames[host], name)
+	}
+	collectServer := func(raw, name string) {
 		host := strings.TrimSpace(raw)
 		if host == "" {
 			return
 		}
 		if addr, err := netip.ParseAddr(host); err == nil {
 			addr = addr.Unmap()
-			if addr.Is4() && !seenIP[addr] && !FakeIPPool.Contains(addr) {
-				seenIP[addr] = true
-				proxyPrefixes = append(proxyPrefixes, netip.PrefixFrom(addr, 32))
+			if addr.Is4() && !FakeIPPool.Contains(addr) {
+				if !seenIP[addr] {
+					seenIP[addr] = true
+					proxyPrefixes = append(proxyPrefixes, netip.PrefixFrom(addr, 32))
+				}
+				recordName(addr.String(), name)
 			}
 			return
 		}
 		lower := strings.ToLower(strings.TrimSuffix(host, "."))
-		if lower != "" && !seenDomain[lower] {
-			seenDomain[lower] = true
-			res.ProxyDomains = append(res.ProxyDomains, lower)
+		if lower != "" {
+			if !seenDomain[lower] {
+				seenDomain[lower] = true
+				res.ProxyDomains = append(res.ProxyDomains, lower)
+			}
+			recordName(lower, name)
 		}
 	}
 
 	for _, p := range doc.Proxies {
-		collectServer(p.Server)
+		collectServer(p.Server, p.Name)
 	}
 
 	baseDir := filepath.Dir(path)
@@ -185,6 +205,7 @@ func extractNodes(path string, read func(string) ([]byte, error)) (MihomoExtract
 		}
 		var provDoc struct {
 			Proxies []struct {
+				Name   string `yaml:"name"`
 				Server string `yaml:"server"`
 			} `yaml:"proxies"`
 		}
@@ -192,7 +213,7 @@ func extractNodes(path string, read func(string) ([]byte, error)) (MihomoExtract
 			res.ProviderFiles = append(res.ProviderFiles, fullPath)
 			res.ProxyCount += len(provDoc.Proxies)
 			for _, item := range provDoc.Proxies {
-				collectServer(item.Server)
+				collectServer(item.Server, item.Name)
 			}
 		}
 	}
@@ -201,6 +222,12 @@ func extractNodes(path string, read func(string) ([]byte, error)) (MihomoExtract
 	slices.SortFunc(proxyPrefixes, comparePrefix)
 	res.ProxyIPv4s = Strings(proxyPrefixes)
 	slices.Sort(res.ProxyDomains)
+	for host := range res.ServerNames {
+		slices.Sort(res.ServerNames[host])
+	}
+	if len(res.ServerNames) == 0 {
+		res.ServerNames = nil
+	}
 
 	seenNS := map[string]bool{}
 	for _, rawNS := range append(doc.DNS.DefaultNS, doc.DNS.Nameserver...) {
@@ -250,6 +277,61 @@ func extractNodes(path string, read func(string) ([]byte, error)) (MihomoExtract
 		res.TUNMatchCIDRs = Strings(tunPrefixes)
 	}
 	return res, nil
+}
+
+// LocalProxyNode is a non-secret server address extracted from a local proxy config.
+type LocalProxyNode struct {
+	Host  string
+	Names []string
+	IsIP  bool
+}
+
+// DiscoverLocalProxyNodes reads the first readable Clash / Mihomo YAML config
+// in priority order and returns its config basename and deduplicated public
+// IPv4 / domain servers.
+func DiscoverLocalProxyNodes(paths []string) (string, []LocalProxyNode) {
+	seenPath := map[string]bool{}
+	for _, raw := range paths {
+		p := filepath.Clean(strings.TrimSpace(raw))
+		if !filepath.IsAbs(p) || seenPath[p] {
+			continue
+		}
+		seenPath[p] = true
+		ext, err := ExtractLocalNodes(p)
+		if err != nil {
+			continue
+		}
+		var nodes []LocalProxyNode
+		for _, s := range ext.ProxyIPv4s {
+			prefix, err := netip.ParsePrefix(s)
+			if err != nil || prefix.Bits() != 32 || !PublicNodeIP(prefix.Addr()) {
+				continue
+			}
+			host := prefix.Addr().String()
+			nodes = append(nodes, LocalProxyNode{
+				Host:  host,
+				Names: slices.Clone(ext.ServerNames[host]),
+				IsIP:  true,
+			})
+		}
+		for _, host := range ext.ProxyDomains {
+			if !ValidNodeDomain(host) {
+				continue
+			}
+			nodes = append(nodes, LocalProxyNode{
+				Host:  host,
+				Names: slices.Clone(ext.ServerNames[host]),
+			})
+		}
+		if len(nodes) == 0 {
+			continue
+		}
+		slices.SortFunc(nodes, func(a, b LocalProxyNode) int {
+			return strings.Compare(a.Host, b.Host)
+		})
+		return filepath.Base(p), nodes
+	}
+	return "", nil
 }
 
 // ResolveDomainsIPv4 resolves domain names concurrently to real public/routable IPv4 /32 CIDR entries.

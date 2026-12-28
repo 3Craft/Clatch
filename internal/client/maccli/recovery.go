@@ -16,7 +16,10 @@ import (
 	"clatch-gateway/internal/policy"
 )
 
-var _ client.RecoveryHost = (*Host)(nil)
+var (
+	_ client.RecoveryHost         = (*Host)(nil)
+	_ client.LocalProxyDiscoverer = (*Host)(nil)
+)
 
 func (*Host) ValidNodeDomain(name string) bool { return policy.ValidNodeDomain(name) }
 
@@ -67,6 +70,39 @@ var commonClashConfigPaths = []string{
 	"~/.config/clash.meta/config.yaml",
 	"~/.config/mihomo/config.yaml",
 	"~/.config/clash/config.yaml",
+}
+
+var clashVergeMacConfigPaths = []string{
+	"~/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/clash-verge.yaml",
+	"~/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/config.yaml",
+}
+
+func (h *Host) DiscoverLocalNodes(ctx context.Context) client.LocalProxyReport {
+	var paths []string
+	if data, err := h.run(ctx, "", "/bin/ps", "-u", strconv.Itoa(os.Getuid()), "-ww", "-o", "args="); err == nil {
+		for _, p := range processClashConfigPaths(data) {
+			if strings.Contains(strings.ToLower(p), "clash-verge") {
+				paths = append(paths, p)
+			}
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		for _, p := range clashVergeMacConfigPaths {
+			if strings.HasPrefix(p, "~/") {
+				p = filepath.Join(home, p[2:])
+			}
+			paths = append(paths, p)
+		}
+	}
+	config, discovered := policy.DiscoverLocalProxyNodes(paths)
+	if len(discovered) == 0 {
+		return client.LocalProxyReport{}
+	}
+	nodes := make([]client.LocalProxyNode, len(discovered))
+	for i, n := range discovered {
+		nodes[i] = client.LocalProxyNode{Host: n.Host, Names: n.Names, IsIP: n.IsIP}
+	}
+	return client.LocalProxyReport{Source: "Clash Verge", Config: config, Nodes: nodes}
 }
 
 func (h *Host) discoverNodes(ctx context.Context) []string {

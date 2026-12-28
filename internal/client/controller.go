@@ -63,12 +63,15 @@ type State struct {
 	Preferences
 	Mac, Linux, Admin      bool
 	Diagnostics, Installer bool
+	CanDiscoverNodes       bool
 	ComponentsMissing      bool
 	Components             Components
 	AppUpdate              AppUpdate
 	Health                 Health
 	Recovery               *RecoveryReport
+	LocalProxy             *LocalProxyReport
 	Inspecting             bool
+	DiscoveringNodes       bool
 	CheckedAt              time.Time
 	Explanation            *Explanation
 	Status                 Status
@@ -185,19 +188,20 @@ func (s State) Can(a Action) bool {
 // completions back to that loop. A request captures an immutable snapshot;
 // windows may be hidden and reopened without affecting the operation.
 type Controller struct {
-	state        State
-	settings     Settings
-	unix         Unix
-	cancelCheck  context.CancelFunc
-	updater      DesktopUpdater
-	cancelUpdate context.CancelFunc
-	recovery     recoverySession
-	win          Windows
-	dispatch     func(func())
-	changed      func(State)
-	cancelPause  context.CancelFunc
-	generation   uint64
-	closed       bool
+	state          State
+	settings       Settings
+	unix           Unix
+	cancelCheck    context.CancelFunc
+	updater        DesktopUpdater
+	cancelUpdate   context.CancelFunc
+	recovery       recoverySession
+	localDiscovery localDiscoverySession
+	win            Windows
+	dispatch       func(func())
+	changed        func(State)
+	cancelPause    context.CancelFunc
+	generation     uint64
+	closed         bool
 }
 
 func NewMac(h Mac, dispatch func(func())) *Controller {
@@ -205,6 +209,7 @@ func NewMac(h Mac, dispatch func(func())) *Controller {
 	c.unix = h
 	_, c.state.Diagnostics = h.(Diagnoser)
 	_, c.state.Installer = h.(Installer)
+	_, c.state.CanDiscoverNodes = h.(LocalProxyDiscoverer)
 	c.state.Mac = true
 	return c
 }
@@ -214,6 +219,7 @@ func NewLinux(h Linux, dispatch func(func())) *Controller {
 	c.unix = h
 	_, c.state.Diagnostics = h.(Diagnoser)
 	_, c.state.Installer = h.(Installer)
+	_, c.state.CanDiscoverNodes = h.(LocalProxyDiscoverer)
 	c.state.Linux = true
 	return c
 }
@@ -222,6 +228,7 @@ func NewWindows(h Windows, dispatch func(func())) *Controller {
 	c := newController(h, dispatch)
 	c.win = h
 	_, c.state.Diagnostics = h.(DraftDiagnoser)
+	_, c.state.CanDiscoverNodes = h.(LocalProxyDiscoverer)
 	c.state.Admin = h.IsElevated()
 	draft, path, err := h.LoadEntries()
 	c.state.loadWindows(draft, path)
@@ -268,6 +275,7 @@ func (c *Controller) Close() {
 	c.closed = true
 	c.CancelUpdate()
 	c.stopRecovery()
+	c.stopLocalDiscovery()
 	if c.cancelCheck != nil {
 		c.cancelCheck()
 	}
