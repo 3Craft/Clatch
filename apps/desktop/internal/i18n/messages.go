@@ -24,6 +24,7 @@ func (l Locale) Text(en, zh string) string {
 
 func (l Locale) Whitelist() string { return l.Text("Direct list", "直连名单") }
 func (l Locale) BlockLog() string  { return l.Text("Block log", "拦截日志") }
+func (l Locale) Sentinel() string  { return l.Text("Clatch Sentinel", "Clatch Sentinel（哨兵）") }
 func (l Locale) Quit() string      { return l.Text("Quit Clatch", "退出客户端") }
 func (l Locale) Open() string      { return l.Text("Open Clatch", "打开 Clatch") }
 func (l Locale) PauseLabel(resume bool) string {
@@ -118,7 +119,7 @@ func (l Locale) Feedback(s client.State) string {
 		case errors.Is(err, client.ErrComponentBundle):
 			return t("Open the complete Clatch.app from a trusted build and try again.", "请从可信来源获取完整的 Clatch.app，重新打开后再试。")
 		case errors.Is(err, client.ErrComponentConflict):
-			return t("Check the existing CLI, its directory permissions and the service owner. Clatch cannot replace a conflicting installation.", "检测到安装冲突。请检查已有 CLI、目录权限和只读服务所属账户，再重试。")
+			return t("Installation conflict. Check the existing CLI, its directory permissions and the account that owns Clatch Sentinel.", "检测到安装冲突。请检查已有 CLI、目录权限和 Clatch Sentinel 所属账户，再重试。")
 		case errors.Is(err, client.ErrComponentChanged):
 			return t("The installed components changed. Recheck before continuing.", "本机组件已发生变化，请重新核验后再操作。")
 		case errors.Is(err, client.ErrComponentUpgrade):
@@ -126,7 +127,7 @@ func (l Locale) Feedback(s client.State) string {
 		case errors.Is(err, client.ErrComponentInstall):
 			return t("Could not verify installation. Recheck the status or see the setup guide.", "未能确认组件安装成功。请重新核验，或查看安装指南。")
 		case errors.Is(err, client.ErrReaderUnavailable):
-			return t("Read-only service unavailable. Open Overview to install the components or recheck.", "无法连接只读服务。请到防护概览安装组件或重新核验。")
+			return t("Clatch Sentinel is unavailable. Open Overview to install the components or recheck.", "无法连接 Clatch Sentinel。请到防护概览安装组件或重新核验。")
 		case errors.Is(err, client.ErrReaderQuery):
 			return t("Could not read Clatch data. Check the configuration and try again.", "读取失败，请检查 Clatch 配置后重试。")
 		case errors.Is(err, client.ErrTouchID):
@@ -140,7 +141,7 @@ func (l Locale) Feedback(s client.State) string {
 		}
 	}
 	if s.LastAction == client.InstallComponents && s.Status.State == "unconfigured" {
-		return t("The CLI and read-only service are ready. Protection is still off.", "CLI 和只读服务已就绪，尚未启用防护。")
+		return t("The CLI and Clatch Sentinel are ready. Protection is still off.", "CLI 和 Clatch Sentinel 已就绪，尚未启用防护。")
 	}
 	if result := s.GeoIPResult; result != nil {
 		if !result.Applied {
@@ -253,8 +254,8 @@ func (l Locale) Confirm(s client.State) Prompt {
 			"", t("Enable", "确认启用")}
 	case client.DisableWatch:
 		return Prompt{t("Disable background guard?", "停用后台守护？"),
-			t("Stop automatic checks and repairs and remove the startup job. Existing PF rules, pause timers and the read-only service stay in place.",
-				"停止自动检查和修复，并取消开机启动。现有 PF 规则、暂停计时和只读服务都会保留。"),
+			t("Stop automatic checks and repairs and remove the startup job. Existing PF rules, pause timers and Clatch Sentinel stay in place.",
+				"停止自动检查和修复，并取消开机启动。现有 PF 规则、暂停计时和 Clatch Sentinel 都会保留。"),
 			"", t("Disable", "确认停用")}
 	case client.ConfirmQuit:
 		msg := t("Unsaved whitelist changes will be lost.", "尚未保存的白名单改动将丢失。")

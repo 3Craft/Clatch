@@ -424,7 +424,7 @@ MACOS_LOCAL_VERSION = $(if $(filter file,$(origin VERSION)),$(shell git describe
 
 # Keep release assets and any running dist/Clatch.app intact. Local builds
 # use the same signing rules but never submit the checkout for notarization.
-macos-local-build: ## Build the native CLI and menu with its reader in a separate macos-local directory
+macos-local-build: ## Build the native CLI, Clatch Sentinel and menu in a separate macos-local directory
 	@test "$$(uname -s)" = Darwin && test "$$($(GO) env GOOS)" = darwin && \
 		test "$$($(GO) env GOARCH)" = "$(HOST_ARCH)" && test "$(HOST_ARCH)" = "$$($(GO) env GOHOSTARCH)" || \
 		{ echo "Run on macOS with native GOOS and GOARCH." >&2; exit 1; }
@@ -435,7 +435,7 @@ macos-local-build: ## Build the native CLI and menu with its reader in a separat
 macos-upgrade-plan: macos-local-build ## Build and preview a local upgrade without elevation or installation
 	@bash $(DESKTOP_DIR)/packaging/macos/upgrade-local.sh plan "$(MACOS_LOCAL_DIR)/clatch-darwin-$(HOST_ARCH)"
 
-macos-upgrade: macos-local-build ## Upgrade the installed CLI, reader and menu from this checkout (run without sudo)
+macos-upgrade: macos-local-build ## Upgrade the installed CLI, Clatch Sentinel and menu from this checkout (run without sudo)
 	@bash $(DESKTOP_DIR)/packaging/macos/upgrade-local.sh apply "$(MACOS_LOCAL_DIR)/clatch-darwin-$(HOST_ARCH)"
 
 ##@ Help

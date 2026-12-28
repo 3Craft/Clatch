@@ -108,7 +108,9 @@ jobs:
 
           **桌面应用更新** — 首次请手动安装 v0.14.0 或更高版本。以后在 **设置 → 检查更新** 查找适合本机的正式版，选择 **更新并重启…** 并确认，Clatch 会下载、校验和替换应用。Windows 请使用普通权限窗口，Linux 需要系统授权。更新保留现有防护规则。
 
-          **Mac upgrades** — Open the new Clatch.app and choose **Update components…** in Overview to update the CLI and reader with one administrator prompt. Existing PF anchors and watch jobs keep their names until you opt in. Run `sudo clatch install migrate-identity` to preview the migration.
+          **Mac upgrades** — Open the new Clatch.app and choose **Update components…** in Overview to update the CLI and Clatch Sentinel with one administrator prompt. Existing PF anchors and watch jobs keep their names until you opt in. Run `sudo clatch install migrate-identity` to preview the migration.
+
+          **Mac 组件升级** — 打开新版 Clatch.app，在**防护概览**中点**升级组件…**，授权一次即可升级 CLI 和 Clatch Sentinel（哨兵）。现有 PF 锚点和后台守护任务保留原名。运行 `sudo clatch install migrate-identity` 可预览迁移。
 
           **Linux desktop** — On a systemd gateway with GTK 4.14+, pkexec and a graphical polkit agent, extract the desktop archive for your CPU. Run `./install.sh --check` and then `sudo ./install.sh` inside the extracted directory. Start `clatch-desktop` as your regular user. The desktop installer leaves existing gateway installations untouched. For first-time setup, prepare a root-owned `/root/gateway-profile.json` for the bundled CLI.
           NOTES

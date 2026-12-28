@@ -153,7 +153,7 @@ func (v *BlockView) View() {
 								if !mac {
 									return t("Subscribing to WFP events…", "正在订阅 WFP 事件…")
 								}
-								return t("Connecting to the local reader…", "正在连接本机只读服务…")
+								return t("Connecting to Clatch Sentinel…", "正在连接 Clatch Sentinel…")
 							default:
 								return t("No records in this window.", "当前窗口没有记录。")
 							}

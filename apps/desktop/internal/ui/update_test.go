@@ -69,7 +69,7 @@ func TestSettingsUpdateFlow(t *testing.T) {
 			update := l.Text("Update and restart…", "更新并重启…")
 			click(t, tt, update)
 			tt.Advance(time.Second)
-			if !tt.Focused(l.Text("Cancel", "取消")) || !tt.HasText("Apple") {
+			if !tt.Focused(l.Text("Cancel", "取消")) || !tt.HasText("Apple") || !tt.HasText("Clatch Sentinel") {
 				t.Fatal(tt.Texts())
 			}
 			tt.Key(0, ui.KeyEnter)

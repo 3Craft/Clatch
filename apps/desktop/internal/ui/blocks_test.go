@@ -96,7 +96,7 @@ func TestBlockLogInterfaceConfirmation(t *testing.T) {
 		t.Fatal("Enter did not cancel")
 	}
 	v.state.Set(&client.BlockState{Problem: client.ErrLogReader})
-	if !tt.HasText("升级只读服务") || tt.HasText("启用日志接口…") {
+	if !tt.HasText("升级 Clatch Sentinel") || tt.HasText("启用日志接口…") {
 		t.Fatal(tt.Texts())
 	}
 	v.state.Set(&client.BlockState{Problem: client.ErrLogDisabled})
@@ -117,7 +117,7 @@ func TestWindowsBlockLog(t *testing.T) {
 		client.ErrLogCapture:       "无法读取 WFP",
 	} {
 		v.state.Set(&client.BlockState{Problem: err})
-		if !tt.HasText(want) || tt.HasText("pflog0") || tt.HasText("只读服务") {
+		if !tt.HasText(want) || tt.HasText("pflog0") || tt.HasText("Clatch Sentinel") {
 			t.Fatal(tt.Texts())
 		}
 	}

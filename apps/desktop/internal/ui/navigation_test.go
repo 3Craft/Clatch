@@ -160,12 +160,12 @@ func TestMacStartupGuidance(t *testing.T) {
 	m, tt := setup(t, "missing-reader", "zh", 3)
 	tt.Resize(760, 580)
 	tt.Frame()
-	if !tt.HasText("安装 CLI 和只读服务…") || tt.HasText("install-reader.sh") || tt.HasText("出口 IP 评分") || tt.HasText("打开启用向导") {
+	if !tt.HasText("安装 CLI 和 Clatch Sentinel…") || !tt.HasText("Clatch Sentinel（哨兵）") || tt.HasText("install-reader.sh") || tt.HasText("出口 IP 评分") || tt.HasText("打开启用向导") {
 		t.Fatal(tt.Texts())
 	}
 	m.Navigate(Setup)
 	tt.Frame()
-	if tt.HasText("预览变更") || !tt.HasText("安装 CLI 和只读服务…") {
+	if tt.HasText("预览变更") || !tt.HasText("安装 CLI 和 Clatch Sentinel…") {
 		t.Fatal(tt.Texts())
 	}
 	m.Navigate(Overview)
@@ -267,7 +267,7 @@ func TestComponentUpdateDoesNotMaskGuardState(t *testing.T) {
 	}
 	m.Navigate(Settings)
 	tt.Frame()
-	if !tt.HasText("本机组件") || !tt.HasText("v0.11.0") || len(tt.Untracked()) != 0 {
+	if !tt.HasText("本机组件") || !tt.HasText("Clatch Sentinel（哨兵）  v0.11.0") || len(tt.Untracked()) != 0 {
 		t.Fatal(tt.Texts(), tt.Untracked())
 	}
 }
