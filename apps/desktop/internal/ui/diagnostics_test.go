@@ -12,6 +12,18 @@ import (
 
 type lookupMac struct{ recoveryMac }
 
+func (lookupMac) DiscoverLocalNodes(context.Context) client.LocalProxyReport {
+	return client.LocalProxyReport{
+		Source: "Clash Verge",
+		Config: "clash-verge.yaml",
+		Nodes: []client.LocalProxyNode{
+			{Host: "1.1.1.1", Names: []string{"Tokyo-IP"}, IsIP: true},
+			{Host: "8.8.8.8", Names: []string{"US-IP"}, IsIP: true},
+			{Host: "node.example.org", Names: []string{"日本 01", "日本 02"}},
+		},
+	}
+}
+
 func (lookupMac) InspectNode(_ context.Context, host string, discover bool) (client.RecoveryReport, client.Status, client.Whitelist) {
 	report := client.RecoveryReport{Network: true, ReaderOK: true, RulesOK: true, Host: host}
 	if discover {
@@ -35,7 +47,7 @@ func (lookupMac) Explain(context.Context, netip.Addr) (client.Explanation, error
 
 func TestLookupAndDirectListNodeImport(t *testing.T) {
 	q := make(chan func(), 2)
-	c := client.NewMac(lookupMac{recoveryMac{testMac: testMac{&fixture{lang: "zh"}}}}, func(fn func()) { q <- fn })
+	c := client.NewMac(lookupMac{recoveryMac{testMac: testMac{&fixture{lang: "zh", networks: []string{"1.1.1.1/32"}}}}}, func(fn func()) { q <- fn })
 	t.Cleanup(c.Close)
 	m := New(c)
 	m.SaveOptions = func(Options) error { t.Fatal("lookup saved preferences"); return nil }
@@ -94,13 +106,13 @@ func TestLookupAndDirectListNodeImport(t *testing.T) {
 	next()
 	click(t, tt, "从本机配置读取…")
 	next()
-	if !tt.HasText("从本机配置读取节点") || !tt.HasText("node.example.org") || !tt.HasText("203.0.113.8") {
+	if !tt.HasText("Clash Verge（clash-verge.yaml）") || !tt.HasText("node.example.org") || !tt.HasText("日本 01 · 日本 02") || !tt.HasText("8.8.8.8") || !tt.HasText("已放行") {
 		t.Fatal(tt.Texts())
 	}
 	click(t, tt, "筛选节点")
-	tt.Type("node.example")
+	tt.Type("日本")
 	tt.Frame()
-	if !tt.HasText("node.example.org") || tt.HasText("203.0.113.8") {
+	if !tt.HasText("node.example.org") || tt.HasText("8.8.8.8") {
 		t.Fatal(tt.Texts())
 	}
 	click(t, tt, "查询")
@@ -165,5 +177,44 @@ func TestCmdFFocusesProtectionQuery(t *testing.T) {
 	tt.Advance(time.Second)
 	if m.page.Peek() != Overview || !tt.Focused("IPv4 地址或域名") || len(tt.Untracked()) > 0 {
 		t.Fatal(m.page.Peek(), tt.Texts(), tt.Untracked())
+	}
+}
+
+type discoverWindows struct{ testWindows }
+
+func (discoverWindows) DiscoverLocalNodes(context.Context) client.LocalProxyReport {
+	return client.LocalProxyReport{
+		Source: "Clash Verge",
+		Config: "clash-verge.yaml",
+		Nodes: []client.LocalProxyNode{
+			{Host: "1.1.1.1", Names: []string{"SG-01"}, IsIP: true},
+			{Host: "us.example.org", Names: []string{"US-01"}},
+		},
+	}
+}
+
+func TestWindowsClashVergeNodeImport(t *testing.T) {
+	q := make(chan func(), 2)
+	c := client.NewWindows(discoverWindows{testWindows{&fixture{lang: "zh", admin: true}}}, func(fn func()) { q <- fn })
+	t.Cleanup(c.Close)
+	m := New(c)
+	c.Observe(m.Update)
+	m.Navigate(Addresses)
+	tt := ui.NewTester(m.Panel, 960, 760)
+	click(t, tt, "从本机配置读取…")
+	select {
+	case fn := <-q:
+		fn()
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing discovery callback")
+	}
+	tt.Advance(time.Second)
+	if !tt.HasText("Clash Verge（clash-verge.yaml）") || !tt.HasText("SG-01") || !tt.HasText("加入草稿") || !tt.HasText("仅支持 IPv4") {
+		t.Fatal(tt.Texts())
+	}
+	click(t, tt, "加入草稿")
+	tt.Frame()
+	if !tt.HasText("已在草稿") || !c.State().Edited() || len(tt.Untracked()) > 0 {
+		t.Fatal(c.State().Draft, tt.Texts(), tt.Untracked())
 	}
 }

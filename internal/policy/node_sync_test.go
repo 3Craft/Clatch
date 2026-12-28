@@ -124,3 +124,53 @@ func TestRecoveryLocalDiscovery(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestExtractLocalNodesZeroIndentClashVerge(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "clash-verge.yaml")
+	body := `mode: rule
+proxies:
+- name: JP-02
+  type: vless
+  server: jp.example.org
+  port: 443
+  uuid: secret-never-exposed
+- name: JP-01
+  type: trojan
+  server: jp.example.org
+  port: 443
+  password: secret
+- name: Direct-IP
+  type: ss
+  server: 1.1.1.1
+  port: 8388
+proxy-groups:
+- name: PROXY
+  type: select
+  proxies:
+  - JP-01
+rules:
+- DOMAIN,example.com,DIRECT
+`
+	if err := os.WriteFile(cfg, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ExtractLocalNodes(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.ProxyDomains, []string{"jp.example.org"}) || !slices.Equal(got.ProxyIPv4s, []string{"1.1.1.1/32"}) {
+		t.Fatalf("unexpected servers: %+v", got)
+	}
+	if !slices.Equal(got.ServerNames["jp.example.org"], []string{"JP-01", "JP-02"}) || !slices.Equal(got.ServerNames["1.1.1.1"], []string{"Direct-IP"}) {
+		t.Fatalf("unexpected server names: %+v", got.ServerNames)
+	}
+	fallback := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(fallback, []byte("proxies:\n- name: Old\n  server: old.example.org\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	name, nodes := DiscoverLocalProxyNodes([]string{filepath.Join(dir, "missing.yaml"), cfg, fallback})
+	if name != "clash-verge.yaml" || len(nodes) != 2 || nodes[0].Host != "1.1.1.1" || !nodes[0].IsIP || nodes[1].Host != "jp.example.org" {
+		t.Fatalf("unexpected discovered nodes: %q %+v", name, nodes)
+	}
+}

@@ -42,8 +42,10 @@ func (m *Model) whitelistPage(l i18n.Locale) {
 				info = t("Devices using the gateway can reach these addresses directly.", "使用此网关的设备可以直接访问名单内的地址。")
 			}
 			pageHeading(l.Whitelist(), info)
-			if m.state.Peek().Mac {
-				ui.Button(t("Read local proxy config…", "从本机配置读取…")).Disabled(m.lookupBusy).OnClick(m.openNodeImport)
+			if m.state.Peek().CanDiscoverNodes {
+				ui.Button(t("Read local proxy config…", "从本机配置读取…")).Disabled(func() bool {
+					return m.locked() || m.state.Get().DiscoveringNodes
+				}).OnClick(m.openNodeImport)
 			}
 			if m.state.Peek().Windows() {
 				ui.Show(func() bool { return !m.bulk.Get() }, func() {

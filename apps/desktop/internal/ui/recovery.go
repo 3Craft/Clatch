@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
@@ -12,104 +13,203 @@ import (
 )
 
 func (m *Model) openNodeImport() {
-	if m.locked() || m.state.Peek().Inspecting {
+	if m.locked() || m.state.Peek().DiscoveringNodes {
 		return
 	}
 	m.nodeFilter.Set("")
 	m.nodeImportOpen.Set(true)
-	m.Control.DiagnoseNode("", true)
+	m.Control.DiscoverLocalNodes()
 }
 
 type nodeImportItem struct {
-	node   string
-	status uint8 // 0=domain, 1=synced, 2=allowed-ip, 3=blocked-ip
+	host   string
+	label  string
+	status uint8 // 0=mac-domain, 1=synced, 2=allowed-or-in-draft-ip, 3=allowable-ip, 4=win-domain
+}
+
+func formatNodeNames(names []string) string {
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return names[0]
+	case 2:
+		return names[0] + " · " + names[1]
+	default:
+		return fmt.Sprintf("%s · %s  +%d", names[0], names[1], len(names)-2)
+	}
+}
+
+func matchesNodeFilter(node client.LocalProxyNode, q string) bool {
+	if q == "" {
+		return true
+	}
+	if strings.Contains(strings.ToLower(node.Host), q) {
+		return true
+	}
+	for _, name := range node.Names {
+		if strings.Contains(strings.ToLower(name), q) {
+			return true
+		}
+	}
+	return false
+}
+
+func draftContainsIP(st *client.State, ip string) bool {
+	cidr := ip + "/32"
+	for _, row := range whitelistRows(st) {
+		if row.text == ip || row.text == cidr {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Model) nodeImportDialog(l i18n.Locale) {
 	t := l.Text
+	win := m.state.Peek().Windows()
 	ui.Dialog(m.nodeImportOpen, func(panel ui.Element) {
-		panel.Label(t("Read from local proxy config", "从本机配置读取节点")).Style(s.Width(500), s.MaxWidth(s.Percent(92)), s.Gap(12), s.Padding(20))
+		panel.Label(t("Read from local proxy config", "从本机配置读取节点")).Style(s.Width(540), s.MaxWidth(s.Percent(92)), s.Gap(12), s.Padding(20))
 		ui.Text(t("Read from local proxy config", "从本机配置读取节点")).Style(heading)
-		ui.Text(t("Reads server addresses from running Clash or Mihomo processes and common config folders. No subscription links or credentials are saved. Add servers manually for other proxies.", "仅从运行中的 Clash / Mihomo 进程或常见配置目录读取服务器地址，不保存订阅链接或凭据。使用其他代理时请手动添加。")).Style(caption)
+		ui.Text(func() string {
+			st := m.state.Get()
+			if st.DiscoveringNodes {
+				return t("Reading local Clash Verge configuration…", "正在读取本机 Clash Verge 配置…")
+			}
+			if r := st.LocalProxy; r != nil && len(r.Nodes) > 0 {
+				source := r.Source
+				if source == "" {
+					source = "Clash Verge"
+				}
+				if r.Config != "" {
+					if l {
+						return fmt.Sprintf("已从 %s（%s）读取 %d 个服务器地址，不保存订阅链接或凭据。", source, r.Config, len(r.Nodes))
+					}
+					return fmt.Sprintf("Read %d server addresses from %s (%s). No subscription links or credentials are saved.", len(r.Nodes), source, r.Config)
+				}
+				if l {
+					return fmt.Sprintf("已从 %s 读取 %d 个服务器地址，不保存订阅链接或凭据。", source, len(r.Nodes))
+				}
+				return fmt.Sprintf("Read %d server addresses from %s. No subscription links or credentials are saved.", len(r.Nodes), source)
+			}
+			return t("Reads server addresses from Clash Verge (clash-verge.yaml) without saving subscription links or credentials. Add servers manually for other proxies.", "仅从本机 Clash Verge（clash-verge.yaml）读取服务器地址，不保存订阅链接或凭据。使用其他代理时请手动添加。")
+		}).Style(caption)
 		filtered := ui.NewMemoFunc(func() []nodeImportItem {
 			st := m.state.Get()
-			r := st.Recovery
+			r := st.LocalProxy
 			if r == nil || len(r.Nodes) == 0 {
 				return nil
 			}
 			q := strings.ToLower(strings.TrimSpace(m.nodeFilter.Get()))
 			var matches []nodeImportItem
 			for _, node := range r.Nodes {
-				if q != "" && !strings.Contains(strings.ToLower(node), q) {
+				if !matchesNodeFilter(node, q) {
 					continue
 				}
 				var status uint8
-				if _, followed := st.FollowedNodes[node]; followed {
+				if st.Windows() {
+					if !node.IsIP {
+						status = 4
+					} else if draftContainsIP(st, node.Host) {
+						status = 2
+					} else {
+						status = 3
+					}
+				} else if _, followed := st.FollowedNodes[node.Host]; followed {
 					status = 1
-				} else if ip, err := netip.ParseAddr(node); err == nil && ip.Is4() {
-					if slices.Contains(st.Networks, ip.String()+"/32") {
+				} else if node.IsIP {
+					if slices.Contains(st.Networks, node.Host+"/32") {
 						status = 2
 					} else {
 						status = 3
 					}
 				}
-				matches = append(matches, nodeImportItem{node: node, status: status})
+				matches = append(matches, nodeImportItem{
+					host:   node.Host,
+					label:  formatNodeNames(node.Names),
+					status: status,
+				})
 			}
 			return matches
 		}, slices.Equal)
-		ui.Show(func() bool { return m.state.Get().Inspecting && m.state.Get().LookupAddress == "" }, func() {
-			ui.Text(t("Reading local proxy configs…", "正在读取本机代理配置…")).Style(caption, s.Padding(12, 0))
+		ui.Show(func() bool { return m.state.Get().DiscoveringNodes }, func() {
+			ui.Text(t("Scanning Clash Verge config…", "正在扫描本机 Clash Verge 配置…")).Style(caption, s.Padding(12, 0))
 		}, func() {
 			ui.Show(func() bool {
-				r := m.state.Get().Recovery
+				r := m.state.Get().LocalProxy
 				return r == nil || len(r.Nodes) == 0
 			}, func() {
-				ui.Text(t("No local Clash or Mihomo nodes found. Add addresses manually in the direct list.", "未找到本机 Clash 或 Mihomo 节点，请在直连名单中手动添加。")).Style(caption, s.Padding(8, 0))
+				ui.Text(t("No Clash Verge server addresses found. Check that Clash Verge has an active profile, or add addresses manually in the direct list.", "未检测到 Clash Verge 中的有效服务器地址。请确认 Clash Verge 已启用配置，或在直连名单中手动添加。")).Style(caption, s.Padding(8, 0))
 			}, func() {
-				ui.TextInput(m.nodeFilter).Placeholder(t("Filter nodes", "筛选节点地址或域名")).Label(t("Filter nodes", "筛选节点")).Style(s.Width(s.Fill))
-				ui.Column().Style(s.Height(220), s.Background(faint), s.Radius(10), s.Padding(6)).Children(func() {
+				ui.TextInput(m.nodeFilter).Placeholder(t("Filter by node name, domain or IP", "按节点名、域名或 IP 筛选")).Label(t("Filter nodes", "筛选节点")).Style(s.Width(s.Fill))
+				ui.Column().Style(s.Height(250), s.Background(faint), s.Radius(10), s.Padding(6)).Children(func() {
 					ui.Show(func() bool { return len(filtered.Get()) > 0 }, func() {
 						ui.List(filtered, func(item nodeImportItem) nodeImportItem { return item }, func(item nodeImportItem, _ ui.ListRow) {
-							m.nodeImportRow(l, item)
-						}).RowLabel(func(item nodeImportItem) string { return item.node }).Label(t("Local nodes", "本机节点")).Style(grow)
+							m.nodeImportRow(l, item, win)
+						}).RowLabel(func(item nodeImportItem) string { return item.host }).Label(t("Local nodes", "本机节点")).Style(grow)
 					}, func() {
 						ui.Text(t("No matching node.", "没有匹配的节点。")).Style(caption, s.Padding(8, 10))
 					})
 				})
-				ui.Text(t("Domains are only resolved on demand when you choose Look up.", "域名仅在你点击“查询”时按需解析，不会批量发起 DNS 请求。")).Style(caption)
+				if win {
+					ui.Text(t("Added IPv4 addresses go to your draft. Choose Apply changes… to update protection.", "加入的 IPv4 地址会先写入草稿，点击“应用更改…”确认后生效。")).Style(caption)
+				} else {
+					ui.Text(t("Domains are only resolved on demand when you choose Look up.", "域名仅在你点击“查询”时按需解析，不会批量发起 DNS 请求。")).Style(caption)
+				}
 			})
 		})
-		ui.Row().Style(s.Justify(s.End), s.Gap(10)).Children(func() {
+		ui.Row().Style(s.Gap(10)).Children(func() {
+			ui.Button(t("Refresh", "重新读取")).Disabled(func() bool {
+				return m.locked() || m.state.Get().DiscoveringNodes
+			}).OnClick(m.Control.DiscoverLocalNodes)
+			ui.Spacer()
 			ui.Button(t("Close", "关闭")).OnClick(func() { m.nodeImportOpen.Set(false) }).Focus()
 		})
 	})
 }
 
-func (m *Model) nodeImportRow(l i18n.Locale, item nodeImportItem) {
+func (m *Model) nodeImportRow(l i18n.Locale, item nodeImportItem, win bool) {
 	t := l.Text
-	node := item.node
-	ui.Row().Style(s.Padding(5, 10), s.Gap(10), s.Width(s.Fill)).Children(func() {
-		ui.Text(node).Style(s.FontSize(14), grow, s.MaxLines(1))
+	host := item.host
+	ui.Row().Style(s.Padding(6, 10), s.Gap(10), s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+		ui.Column().Style(grow, s.Gap(2)).Children(func() {
+			ui.Text(host).Style(s.FontSize(14), s.FontWeight(s.Semibold), s.MaxLines(1))
+			if item.label != "" {
+				ui.Text(item.label).Style(caption, s.MaxLines(1))
+			}
+		})
 		switch item.status {
 		case 1:
 			ui.Text(t("Synced", "已同步")).Style(caption, s.TextColor(accent))
 			ui.Button(t("Stop sync…", "停止同步…")).Disabled(m.blocked(client.UnfollowNode)).OnClick(func() {
 				m.nodeImportOpen.Set(false)
-				m.Control.Request(client.UnfollowNode, node)
+				m.Control.Request(client.UnfollowNode, host)
 			})
 		case 2:
-			ui.Text(t("Allowed", "已放行")).Style(caption, s.TextColor(accent))
+			if win {
+				ui.Text(t("In draft", "已在草稿")).Style(caption, s.TextColor(accent))
+			} else {
+				ui.Text(t("Allowed", "已放行")).Style(caption, s.TextColor(accent))
+			}
 		case 3:
-			ui.Button(t("Allow IP…", "放行 IP…")).Disabled(m.blocked(client.Add)).OnClick(func() {
-				m.nodeImportOpen.Set(false)
-				m.Control.Request(client.Add, node)
-			})
+			if win {
+				ui.Button(t("Add to draft", "加入草稿")).Disabled(m.blocked(client.Add)).OnClick(func() {
+					m.Control.Request(client.Add, host)
+				})
+			} else {
+				ui.Button(t("Allow IP…", "放行 IP…")).Disabled(m.blocked(client.Add)).OnClick(func() {
+					m.nodeImportOpen.Set(false)
+					m.Control.Request(client.Add, host)
+				})
+			}
+		case 4:
+			ui.Text(t("IPv4 only", "仅支持 IPv4")).Style(caption)
 		default:
 			ui.Button(t("Look up", "查询")).Disabled(m.lookupBusy).OnClick(func() {
 				m.nodeImportOpen.Set(false)
-				m.address.Set(node)
+				m.address.Set(host)
 				m.Navigate(Overview)
-				m.Control.DiagnoseNode(node, false)
+				m.Control.DiagnoseNode(host, false)
 			})
 		}
 	})

@@ -314,7 +314,7 @@ On Mac you can also enter a domain. **Look up** or Enter uses system DNS and che
 
 Domain results can offer **Allow IP…** or a rules reload. Each requires confirmation. To sync a proxy domain you control, enable the watch service under **Settings → Protection**, look up the domain and confirm **Follow domain…**. This trusts future public IPv4 answers from system DNS. Manage or stop synced domains under **Direct list** or directly in a lookup result.
 
-On Mac, **Direct list → Read local proxy config…** reads server addresses from running Clash or Mihomo processes and common local config folders without saving subscription links or credentials. Domains are only resolved on demand when you choose **Look up**.
+On macOS and Windows, **Direct list → Read local proxy config…** reads server addresses and node names from Clash Verge (`clash-verge.yaml`) without saving subscription links or credentials. Filter by node name, domain, or IP. On macOS, domains are only resolved on demand when you choose **Look up**; on Windows, public IPv4 servers can be added directly to the draft.
 
 Use **System rules** on the **Protection** page to verify protection and review the protected scope. On macOS, Clatch protects all network interfaces on the Mac while allowing the detected proxy tunnel. Mac and Windows collect blocks while the log window is open and clear them on close. Linux shows the gateway’s cumulative drop count when available.
 

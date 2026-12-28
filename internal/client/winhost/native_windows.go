@@ -19,13 +19,14 @@ var _ client.Windows = (*Host)(nil)
 
 func New() *Host {
 	return &Host{
-		configPath:  configPath,
-		executable:  os.Executable,
-		proxyServer: currentUserProxy,
-		apply:       winguard.Apply,
-		verify:      winguard.Verify,
-		remove:      winguard.Remove,
-		pause:       winguard.TimedPause,
+		configPath:       configPath,
+		roamingConfigDir: os.UserConfigDir,
+		executable:       os.Executable,
+		proxyServer:      currentUserProxy,
+		apply:            winguard.Apply,
+		verify:           winguard.Verify,
+		remove:           winguard.Remove,
+		pause:            winguard.TimedPause,
 	}
 }
 

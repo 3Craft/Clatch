@@ -87,7 +87,7 @@ func (m *Model) Panel() {
 				})
 			})
 		})
-		if m.state.Peek().Mac {
+		if m.state.Peek().CanDiscoverNodes {
 			m.nodeImportDialog(l)
 		}
 		m.confirm(l)
