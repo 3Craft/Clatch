@@ -62,9 +62,13 @@ Offline checks do not prove that the OS enforces rules. Test live changes on an 
 
 ## Refresh the contributor list / 更新贡献者名单
 
-After a push to `3Craft/Clatch`'s `main` branch, including a PR merge, [Update contributor credits](https://github.com/3Craft/Clatch/actions/workflows/update-contributors.yml) counts merged PRs and commits both README files directly to `main` if the credits changed. It also runs weekly. Maintainers can run it manually on `main` to catch up after a missed update.
+After pushes to `main`, [Update contributor credits](https://github.com/3Craft/Clatch/actions/workflows/update-contributors.yml) prepares both READMEs on `automation/update-contributors` when counts change. It also runs weekly and on demand on `main`. Reserve this branch for generated updates. Its PRs to `main` are excluded from the count so merging an update does not generate another one.
 
-每次向 `3Craft/Clatch` 的 `main` 分支推送代码（包括合并 PR）后，[Update contributor credits](https://github.com/3Craft/Clatch/actions/workflows/update-contributors.yml) 会统计已合并的 PR。贡献者信息有变化时，工作流会将两份 README 一起提交到 `main`。工作流每周还会检查一次。若有遗漏，维护者可以在 `main` 上手动运行。
+每次推送到 `main` 后，[Update contributor credits](https://github.com/3Craft/Clatch/actions/workflows/update-contributors.yml) 会统计已合并的 PR。名单有变化时，工作流会在 `automation/update-contributors` 分支同步两份 README。工作流每周也会检查一次，还可在 `main` 上手动运行。该分支专供自动更新使用，从本仓库该分支合入 `main` 的 PR 不计入统计，以免合并后反复生成更新。
+
+When an update is pending, follow the link in the run summary to open the prefilled PR or review the existing one. If prompted, select **Approve workflows to run**. Merge only after the required checks pass.
+
+有待合并的更新时，点击运行摘要中的链接即可打开预填的 PR 表单或查看已有的 PR。如有提示，请点击 **Approve workflows to run**，待必需检查通过后再合并。
 
 To reproduce the calculation locally, use the GitHub CLI in a Unix shell to count merged PRs by author, highest count first, breaking ties by username (case-insensitive).
 
@@ -72,7 +76,9 @@ To reproduce the calculation locally, use the GitHub CLI in a Unix shell to coun
 
 ```sh
 gh api --paginate 'repos/3Craft/Clatch/pulls?state=closed&per_page=100' \
-  --jq '.[] | select(.merged_at) | [.user.login, .user.avatar_url] | @tsv' |
+  --jq '.[] | select(.merged_at and .user.login) |
+    select(.head.repo.full_name != "3Craft/Clatch" or .head.ref != "automation/update-contributors" or .base.ref != "main") |
+    [.user.login, .user.avatar_url] | @tsv' |
   sort | uniq -c | sort -k1,1nr -k2,2f
 ```
 
