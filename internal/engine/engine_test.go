@@ -142,9 +142,9 @@ func TestEngineUnifiedWorkflows(t *testing.T) {
 	}
 }
 
-func TestEnginePauseResumeAndWatchIntegration(t *testing.T) {
-	defer pause.SetRuntimeDirForTest(t.TempDir())()
-
+func watchConfig(t *testing.T) string {
+	t.Helper()
+	t.Cleanup(pause.SetRuntimeDirForTest(t.TempDir()))
 	dir := t.TempDir()
 	polPath := filepath.Join(dir, "policy.json")
 	cfgPath := filepath.Join(dir, "macos.json")
@@ -155,7 +155,11 @@ func TestEnginePauseResumeAndWatchIntegration(t *testing.T) {
 	if err := os.WriteFile(cfgPath, []byte(`{"schema":1,"platform":"macos","policy":`+strconv.Quote(polPath)+`,"state_dir":`+strconv.Quote(stateDir)+`}`), 0600); err != nil {
 		t.Fatal(err)
 	}
+	return cfgPath
+}
 
+func TestEnginePauseResumeAndWatchIntegration(t *testing.T) {
+	cfgPath := watchConfig(t)
 	reg := NewRegistry()
 	macDrv := &stubDriver{mode: policy.ModeMacOS, guardMode: "pf-single-layer"}
 	reg.Register(macDrv)

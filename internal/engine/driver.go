@@ -33,6 +33,12 @@ type WatchDriver interface {
 	ReconcileOnce(ctx context.Context, cfg policy.LoadedConfig, opts WatchOptions, fullVerify bool) WatchEvent
 }
 
+// NetworkChangeDriver optionally wakes the continuous watch loop. Notifications
+// carry no trusted state. A closed or nil channel leaves periodic checks running.
+type NetworkChangeDriver interface {
+	NetworkChanges(context.Context) <-chan struct{}
+}
+
 // WatchServiceDriver reports supervision independently of active enforcement.
 type WatchServiceDriver interface {
 	WatchServiceStatus(ctx context.Context, cfg policy.LoadedConfig) string
