@@ -9,6 +9,16 @@ const headers = {
   ...(token ? { Authorization: `Bearer ${token}` } : {}),
 }
 
+function countsTowardCredits(pull) {
+  if (!pull.merged_at || !pull.user?.login) return false
+  // A maintainer opens the credits PR. Counting it would always require another update.
+  return !(
+    pull.head?.repo?.full_name === repository &&
+    pull.head.ref === 'automation/update-contributors' &&
+    pull.base?.ref === 'main'
+  )
+}
+
 async function getMergedPulls() {
   const pulls = []
   for (let page = 1; ; page += 1) {
@@ -20,7 +30,7 @@ async function getMergedPulls() {
       throw new Error(`GitHub API ${response.status}: ${await response.text()}`)
     }
     const pagePulls = await response.json()
-    pulls.push(...pagePulls.filter((pull) => pull.merged_at && pull.user?.login))
+    pulls.push(...pagePulls.filter(countsTowardCredits))
     if (pagePulls.length < 100) return pulls
   }
 }
@@ -92,12 +102,14 @@ function replaceBlock(markdown, block, language) {
     : markdown.replace(marker, generated)
 }
 
-const stats = contributorStats(await getMergedPulls())
-const now = new Date()
-const today = now.toISOString().slice(0, 10)
-const chineseToday = `${now.getUTCFullYear()} 年 ${now.getUTCMonth() + 1} 月 ${now.getUTCDate()} 日`
+const pulls = await getMergedPulls()
+const stats = contributorStats(pulls)
+// Keep a pending snapshot stable across scheduled runs on different days.
+const latest = new Date(pulls.map((pull) => pull.merged_at).sort().at(-1) ?? Date.now())
+const date = latest.toISOString().slice(0, 10)
+const chineseDate = `${latest.getUTCFullYear()} 年 ${latest.getUTCMonth() + 1} 月 ${latest.getUTCDate()} 日`
 const english = await fs.readFile('README.md', 'utf8')
 const chinese = await fs.readFile('README.zh_CN.md', 'utf8')
-await fs.writeFile('README.md', replaceBlock(english, englishBlock(stats, today), 'English'), 'utf8')
-await fs.writeFile('README.zh_CN.md', replaceBlock(chinese, chineseBlock(stats, chineseToday), '简体中文'), 'utf8')
+await fs.writeFile('README.md', replaceBlock(english, englishBlock(stats, date), 'English'), 'utf8')
+await fs.writeFile('README.zh_CN.md', replaceBlock(chinese, chineseBlock(stats, chineseDate), '简体中文'), 'utf8')
 console.log(`Contributor snapshot: ${stats.length} authors, ${stats.reduce((sum, item) => sum + item.count, 0)} merged PRs`)
