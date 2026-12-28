@@ -251,11 +251,37 @@ jobs:
           $env:CLATCH_PREVIEW_DIR = Join-Path $env:GITHUB_WORKSPACE 'dist/previews'
           New-Item -ItemType Directory -Force -Path $env:CLATCH_PREVIEW_DIR
           go test -count=1 -run '^TestRenderPreviews$' ./internal/ui
-      - uses: actions/upload-artifact@v7
+
+      # CreateArtifact can fail immediately with ECONNRESET on the Windows runner.
+      # Retry only the upload and let the last attempt fail the job.
+      - name: Upload Windows previews
+        id: upload_previews
+        uses: actions/upload-artifact@v7
+        continue-on-error: true
         with:
           name: clatch-windows-previews
           path: dist/previews/*.png
           if-no-files-found: error
+      - if: steps.upload_previews.outcome == 'failure'
+        shell: pwsh
+        run: Start-Sleep -Seconds 5
+      - name: Retry Windows preview upload
+        id: retry_previews
+        if: steps.upload_previews.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        continue-on-error: true
+        with: &windows-preview-retry
+          name: clatch-windows-previews
+          path: dist/previews/*.png
+          if-no-files-found: error
+          overwrite: true
+      - if: steps.retry_previews.outcome == 'failure'
+        shell: pwsh
+        run: Start-Sleep -Seconds 15
+      - name: Final Windows preview upload attempt
+        if: steps.retry_previews.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with: *windows-preview-retry
 
   test-windows-wfp:
     # Only a disposable GitHub-hosted machine should stage WFP filters.
