@@ -65,6 +65,13 @@ func (l Locale) Status(s client.State) string {
 	return t("Unverified", "待核验")
 }
 
+func (l Locale) LookupInput(mac bool) string {
+	if mac {
+		return l.Text("Enter one IPv4 address or domain without a URL scheme, port, path or subnet mask.", "请输入单个 IPv4 地址或完整域名，去掉协议、端口、路径或网段掩码。")
+	}
+	return l.Text("Enter a single IPv4 address such as 192.0.2.8. Domains and networks aren’t supported.", "只支持单个 IPv4 地址，例如 192.0.2.8。不支持域名或网段。")
+}
+
 func (l Locale) Feedback(s client.State) string {
 	t := l.Text
 	switch s.Busy {
@@ -102,6 +109,8 @@ func (l Locale) Feedback(s client.State) string {
 			return t("GeoIP CN applied. Could not refresh the whitelist or protection status.", "GeoIP CN 已应用，未能重新读取白名单或防护状态。")
 		case errors.Is(err, client.ErrGeoIPChanged):
 			return t("GeoIP settings changed. Refresh the whitelist before updating.", "GeoIP 设置已变更，请先刷新白名单。")
+		case errors.Is(err, client.ErrInput) && s.FeedbackAction == client.ExplainAddress:
+			return l.LookupInput(s.Mac)
 		case errors.Is(err, client.ErrInput):
 			return t("Enter one IPv4 address or an aligned CIDR such as 192.0.2.0/24.", "请输入一个 IPv4 地址或对齐的网段，例如 192.0.2.0/24。")
 		case errors.Is(err, client.ErrMinutes):
@@ -127,7 +136,7 @@ func (l Locale) Feedback(s client.State) string {
 		case errors.Is(err, client.ErrComponentInstall):
 			return t("Could not verify installation. Recheck the status or see the setup guide.", "未能确认组件安装成功。请重新核验，或查看安装指南。")
 		case errors.Is(err, client.ErrReaderUnavailable):
-			return t("Clatch Sentinel is unavailable. Open Overview to install the components or recheck.", "无法连接 Clatch Sentinel。请到防护概览安装组件或重新核验。")
+			return t("Clatch Sentinel is unavailable. Open Protection to install the components or recheck.", "无法连接 Clatch Sentinel。请到防护页安装组件或重新核验。")
 		case errors.Is(err, client.ErrReaderQuery):
 			return t("Could not read Clatch data. Check the configuration and try again.", "读取失败，请检查 Clatch 配置后重试。")
 		case errors.Is(err, client.ErrTouchID):
@@ -249,8 +258,8 @@ func (l Locale) Confirm(s client.State) Prompt {
 				"将从草稿中移除 CN 分组，保留自定义条目。应用更改后生效。"), "", t("Remove group", "移除分组")}
 	case client.EnableWatch:
 		return Prompt{t("Enable background guard?", "启用后台守护？"),
-			t("After authorization, macOS will start Clatch now and at boot. It checks PF rules and proxy interfaces every 3 seconds and repairs changes, even after you quit the menu app. Pauses are respected.",
-				"授权后立即注册并启动守护进程，开机自动运行。每 3 秒检查 PF 规则和代理接口，发现异常会尝试修复。退出客户端后仍有效，暂停防护期间不会自动修复。"),
+			t("After authorization, macOS will start Clatch now and at boot. It checks protection every 3 seconds and when networks change, and repairs drift even after you quit the desktop app. Pauses are respected.",
+				"授权后立即注册并启动守护进程，开机自动运行。每 3 秒巡检一次，网络变化时也会核验防护并尝试修复异常。退出客户端后仍有效，暂停防护期间不会自动修复。"),
 			"", t("Enable", "确认启用")}
 	case client.DisableWatch:
 		return Prompt{t("Disable background guard?", "停用后台守护？"),

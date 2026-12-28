@@ -51,7 +51,7 @@ const time = millis => new Date(millis).toTimeString().slice(0, 8);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const platforms = {
-  mac: { name: 'macOS', scope: '本机', engine: 'PF', iface: 'utun5' },
+  mac: { name: 'macOS', scope: '本机所有网络接口', engine: 'PF', iface: 'utun5' },
   win: { name: 'Windows', scope: '本机所有网卡', engine: 'WFP', iface: '本机 HTTP / SOCKS 代理' },
   linux: { name: 'Linux 网关', scope: '网关及接入设备', engine: 'TCX + nftables', iface: 'enp1s0' },
 };
@@ -119,7 +119,6 @@ function example(platform, scenario) {
     launchAtLogin: true,
     notifyAnomaly: true,
     watchEnabled: platform === 'mac' && !fresh,
-    fastReconnect: platform === 'mac' && !fresh,
     admin: platform !== 'win',
     appVersion: 'v0.14.2',
     componentUpdate: scenario === 'compUpdate',
@@ -388,7 +387,7 @@ function renderVerdict(r) {
 function summarySection() {
   const extraLink = isLinux()
     ? link('details', '规则详情')
-    : `${button('verifyRules', '核验规则', 'refresh', 'sm')}${button('go:logs', '拦截日志…', '', 'sm')}`;
+    : button('go:logs', '拦截日志…', '', 'sm');
   const blockText = demo.events.length
     ? `${time(demo.observed - demo.events[0][4] * 1000)} · ${demo.events[0][3]} → ${demo.events[0][0]}:${demo.events[0][2]}`
     : '本次尚未记录到拦截';
@@ -403,7 +402,7 @@ function summarySection() {
         value('block', '累计拦截', '1,284 个数据包', ''),
       ]
     : [
-        value('laptop', '防护状态', `${pf().scope} · ${pf().engine} · ${isMac() ? '代理接口 ' + pf().iface : pf().iface} · 核验于 ${time(demo.checked)}`, link('details', '详情')),
+        value('laptop', '防护状态', `${pf().scope} · ${pf().engine}${isMac() ? ' · 已放行代理隧道 ' + pf().iface : ''} · 核验于 ${time(demo.checked)}`, link('details', '详情')),
         value('list', '直连白名单', listDesc, link('go:list', '管理')),
         value('block', '最近拦截', blockText, link('go:logs', '查看日志'), 'rose'),
       ];
@@ -553,19 +552,10 @@ function settingsPage() {
     <div class="setting-row">
       <div class="setting-text">
         <b>后台守护 <span class="pill ${demo.watchEnabled ? 'ok' : ''}">${demo.watchEnabled ? '运行中' : '未启用'}</span></b>
-        <small>开机自动运行，每 3 秒巡检并修复脱落的 PF 规则、跟踪可信 TUN 接口，并同步已授权的节点域名。</small>
+        <small>开机自动运行。每 3 秒巡检一次，网络变化时也会核验防护，修复 PF 规则、跟踪可信隧道并同步已授权的节点域名。</small>
       </div>
       <div class="setting-control">
         ${button('toggleWatch', demo.watchEnabled ? '停用…' : '启用…', '', 'sm')}
-      </div>
-    </div>
-    <div class="setting-row">
-      <div class="setting-text">
-        <b>切换网络时快速重连代理</b>
-        <small>Clatch 运行期间，切网时关闭旧出口上闲置的代理 TCP 会话，帮助应用更快恢复（当前支持 Mihomo / Clash 内核）。</small>
-      </div>
-      <div class="setting-control">
-        ${toggleSwitch('toggleReconnect', demo.fastReconnect, '切换网络时快速重连代理')}
       </div>
     </div>` : isWin() ? `
     <div class="setting-row">
@@ -806,7 +796,7 @@ function showDetails() {
       : [
           ['包过滤器', `${pf().engine} · 已启用`],
           ['防护范围', pf().scope],
-          ['代理接口', pf().iface],
+          [isMac() ? '放行的代理隧道' : isWin() ? '代理方式' : '网关接口', pf().iface],
           ['自定义直连', `${demo.entries.length} 条`],
           ['公网 IPv6', '阻断'],
           ['上次核验', time(demo.checked)],
@@ -1053,17 +1043,12 @@ const actions = {
     const turningOn = !demo.watchEnabled;
     modal(turningOn ? '启用后台守护？' : '停用后台守护？',
       notice(turningOn
-        ? '授权后将开机自动运行，每 3 秒核验并修复 PF 规则与可信 TUN。暂停防护期间不会自动修复。'
+        ? '授权后将开机自动运行，每 3 秒巡检一次，网络变化时也会核验防护并尝试修复异常。暂停防护期间不会自动修复。'
         : '停止自动巡检与修复，并移除开机任务。现有 PF 规则保持不变。', 'amber'),
       turningOn ? '确认启用' : '确认停用', () => {
         demo.watchEnabled = turningOn; dialog.close(); render();
         toast(turningOn ? '后台守护已启用' : '后台守护已停用');
       }, { warn: true });
-  },
-  toggleReconnect: () => {
-    demo.fastReconnect = !demo.fastReconnect;
-    render();
-    toast(demo.fastReconnect ? '已开启切网快速重连' : '已关闭切网快速重连');
   },
   checkUpdate: () => {
     demo.updateState = 'checking';

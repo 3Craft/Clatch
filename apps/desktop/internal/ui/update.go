@@ -51,7 +51,7 @@ func (m *Model) updateStatus(l i18n.Locale) {
 					ui.Button(t("Release notes", "发行说明")).Style(plain).OnClick(m.ReleaseNotes)
 					ui.Show(func() bool { return m.state.Get().AppUpdate.Available() }, func() {
 						ui.PrimaryButton(t("Update and restart…", "更新并重启…")).Disabled(func() bool {
-							return m.savingKeys.Get() || !m.state.Get().Can(client.DownloadUpdate)
+							return !m.state.Get().Can(client.DownloadUpdate)
 						}).OnClick(m.action(client.DownloadUpdate))
 					})
 				})

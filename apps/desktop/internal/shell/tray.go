@@ -13,9 +13,6 @@ import (
 func trayMenu(s client.State, l i18n.Locale) wintray.Menu {
 	_, err := client.Minutes(s.MinutesText)
 	title := l.Open() + " · " + l.Status(s)
-	if !s.Score.Checked.IsZero() {
-		title += " · IP " + l.ScoreSummary(s.Score)
-	}
 	return wintray.Menu{
 		Show: title, Whitelist: l.Whitelist(), Log: l.BlockLog(), Quit: l.Quit(),
 		Check: l.Text("Check connection", "检查连接"), Settings: l.Text("Settings", "设置"),
@@ -48,7 +45,7 @@ func (a *application) handle(action wintray.Action) {
 		a.openLog()
 	case wintray.Check:
 		a.show()
-		a.model.Navigate(desktop.Diagnostics)
+		a.model.Navigate(desktop.Overview)
 		c.Request(client.CheckConnection, "")
 	case wintray.Settings:
 		a.show()

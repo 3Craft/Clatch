@@ -14,11 +14,8 @@ type Page uint8
 const (
 	Overview Page = iota
 	Addresses
-	Diagnostics
 	Settings
 	Setup
-	ScoreSettings
-	Recovery
 	BarHeight = 60
 )
 
@@ -29,6 +26,7 @@ func (m *Model) Navigate(page Page) {
 	if st.Prompt != nil || st.UpdatingDesktop() {
 		return
 	}
+	m.nodeImportOpen.Set(false)
 	m.page.Set(page)
 	if page == Addresses && st.Mac && st.Can(client.List) {
 		m.Control.Request(client.List, "")
@@ -37,15 +35,15 @@ func (m *Model) Navigate(page Page) {
 
 func (m *Model) Panel() {
 	ctx := ui.Current()
-	for key, page := range map[ui.Key]Page{ui.Key1: Overview, ui.Key2: Addresses, ui.Key3: Diagnostics, ui.KeyComma: Settings} {
+	for key, page := range map[ui.Key]Page{ui.Key1: Overview, ui.Key2: Addresses, ui.KeyComma: Settings} {
 		ui.Shortcut(ui.Cmd, key, func() { m.Navigate(page) })
 	}
 	ui.Shortcut(ui.Cmd, ui.KeyF, func() {
 		if m.locked() {
 			return
 		}
-		if m.page.Peek() != Diagnostics && m.page.Peek() != Addresses {
-			m.Navigate(Addresses)
+		if m.page.Peek() != Overview && m.page.Peek() != Addresses {
+			m.Navigate(Overview)
 		}
 		ctx.After(0, m.FocusQuery)
 	})
@@ -58,6 +56,10 @@ func (m *Model) Panel() {
 	ui.Shortcut(0, ui.KeyEscape, func() {
 		if m.Control.State().Prompt != nil {
 			m.Control.Cancel()
+			return
+		}
+		if m.nodeImportOpen.Peek() {
+			m.nodeImportOpen.Set(false)
 			return
 		}
 		if m.page.Peek() != Overview {
@@ -77,22 +79,17 @@ func (m *Model) Panel() {
 					switch page {
 					case Overview:
 						m.overview(l)
-					case Diagnostics:
-						m.diagnostics(l)
 					case Settings:
 						m.settings(l)
-					case Recovery:
-						if m.state.Peek().Mac {
-							m.recoveryPage(l)
-						}
-					case ScoreSettings:
-						m.scoreSettings(l)
 					case Setup:
 						m.setup(l)
 					}
 				})
 			})
 		})
+		if m.state.Peek().Mac {
+			m.nodeImportDialog(l)
+		}
 		m.confirm(l)
 	})
 }
@@ -115,28 +112,37 @@ func (m *Model) titleBar(l i18n.Locale) {
 	size := ui.Current().Size()
 	// The system owns hit testing and placement of caption buttons. Full
 	// screen, DPI changes and left-aligned GTK controls change these insets.
+	// Equal-weight side containers keep the primary tabs centered in the window.
 	ui.Row().DragWindow().Style(s.Dynamic(func() s.Attr {
-		h, left, right := titleInsets(bar.Get())
-		return s.Of(s.Height(h), s.Padding(0, right, 0, left), s.Align(s.Center))
+		h, _, _ := titleInsets(bar.Get())
+		return s.Of(s.Height(h), s.Width(s.Fill), s.Align(s.Center))
 	})).Children(func() {
-		ui.Image(logo).Style(s.Width(30), s.Height(30))
-		ui.Text("Clatch").Style(s.FontSize(21), s.FontWeight(s.Bold), s.Padding(0, 6))
-		ui.Spacer()
+		ui.Row().Style(s.Grow(1), s.Width(0), s.MinWidth(0), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Dynamic(func() s.Attr {
+				_, left, _ := titleInsets(bar.Get())
+				return s.Of(s.Padding(0, 0, 0, left), s.Align(s.Center))
+			})).Children(func() {
+				ui.Image(logo).Style(s.Width(30), s.Height(30))
+				ui.Text("Clatch").Style(s.FontSize(21), s.FontWeight(s.Bold), s.Padding(0, 6))
+			})
+		})
 		for _, tab := range []struct {
 			page       Page
 			name, icon string
 		}{
-			{Overview, t("Overview", "防护概览"), "shield"},
+			{Overview, t("Protection", "防护"), "shield"},
 			{Addresses, t("Direct list", "直连名单"), "list"},
-			{Diagnostics, t("Diagnostics", "诊断"), "pulse"},
 		} {
-			active := func() bool { return m.page.Get() == tab.page }
+			active := func() bool {
+				page := m.page.Get()
+				return page == tab.page || page == Setup && tab.page == Overview
+			}
 			ui.Button("").Label(tab.name).Disabled(m.updatingDesktop).AccessSelected(active).OnClick(func() { m.Navigate(tab.page) }).Style(
 				plain, s.Radius(0), s.Height(s.Fill), s.Gap(8), s.Dynamic(func() s.Attr {
 					if size.Get().Width < 850 {
-						return s.Padding(3, 8, 0)
+						return s.Padding(3, 10, 0)
 					}
-					return s.Padding(3, 14, 0)
+					return s.Padding(3, 16, 0)
 				}),
 				s.BorderWidth(0, 0, 3, 0), s.BorderColor(func() s.Color {
 					if active() {
@@ -155,19 +161,25 @@ func (m *Model) titleBar(l i18n.Locale) {
 				ui.Text(tab.name).Style(s.FontWeight(s.Semibold), s.FontSize(14))
 			})
 		}
-		ui.Spacer()
-		if m.state.Peek().Admin {
-			ui.Text(t("Admin", "管理员")).Style(caption)
-		}
-		title := t("Settings", "设置")
-		ui.Button("").Label(title).Disabled(m.updatingDesktop).Tooltip(title).Style(plain, s.Padding(9), s.TextColor(accent),
-			s.Background(func() s.Color {
-				if m.page.Get() == Settings || m.page.Get() == ScoreSettings || m.page.Get() == Recovery {
-					return tint
+		ui.Row().Style(s.Grow(1), s.Width(0), s.MinWidth(0), s.Justify(s.End), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Dynamic(func() s.Attr {
+				_, _, right := titleInsets(bar.Get())
+				return s.Of(s.Padding(0, right, 0, 0), s.Align(s.Center), s.Gap(6))
+			})).Children(func() {
+				if m.state.Peek().Admin {
+					ui.Text(t("Admin", "管理员")).Style(caption)
 				}
-				return s.Transparent
-			})).
-			OnClick(func() { m.Navigate(Settings) }).Children(func() { glyph("settings", 20) })
+				title := t("Settings", "设置")
+				ui.Button("").Label(title).Disabled(m.updatingDesktop).Tooltip(title).Style(plain, s.Padding(9), s.TextColor(accent),
+					s.Background(func() s.Color {
+						if m.page.Get() == Settings {
+							return tint
+						}
+						return s.Transparent
+					})).
+					OnClick(func() { m.Navigate(Settings) }).Children(func() { glyph("settings", 20) })
+			})
+		})
 	})
 }
 

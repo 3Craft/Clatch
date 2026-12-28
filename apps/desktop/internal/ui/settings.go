@@ -9,14 +9,12 @@ import (
 
 // Login is owned by the OS. Only UI preferences use appearance.json.
 type Options struct {
-	Recovery          client.RecoveryOptions
-	ScoreSettings     client.ScoreSettings
-	RememberScoreKeys bool `json:",omitempty"`
-	Theme             string
-	HideDockIcon      bool
-	ShowTrayIcon      bool
-	Notify            bool
-	Login             bool `json:"-"`
+	Recovery     client.RecoveryOptions
+	Theme        string
+	HideDockIcon bool
+	ShowTrayIcon bool
+	Notify       bool
+	Login        bool `json:"-"`
 }
 
 func DefaultOptions() Options {
@@ -55,29 +53,6 @@ func (m *Model) optionSwitch(label string, field func(*Options) *bool) {
 	})
 }
 
-func (m *Model) fastReconnectOption(l i18n.Locale) {
-	t := l.Text
-	label := t("Reconnect Clash Verge on network switches", "切换网络时快速重连 Clash Verge")
-	val := ui.NewSignal(m.Options.Peek().Recovery.FastReconnect)
-	ui.Watch(val.Get, func(v, _ bool) {
-		o := m.Options.Peek()
-		o.Recovery.FastReconnect = v
-		if !m.save(o) {
-			val.Set(!v)
-			return
-		}
-		m.Control.ConfigureRecovery(o.Recovery)
-	})
-	ui.Row().Style(s.Gap(12)).Children(func() {
-		ui.Text(label).Style(grow)
-		ui.Switch(val, "").Label(label).Disabled(m.locked)
-	})
-	ui.Text(t("While Clatch runs, close idle proxy TCP sessions on the old IPv4 path. Working sessions may also be interrupted and reconnected by apps.", "Clatch 运行期间，切换网络时关闭旧 IPv4 出口上暂无流量的代理 TCP 会话。仍可用的会话也可能中断，由应用重新建立。")).Style(caption)
-	ui.Show(func() bool { return m.Options.Get().Recovery.FastReconnect }, func() {
-		ui.Text(func() string { return l.Reconnect(m.state.Get()) }).Style(caption)
-	})
-}
-
 func (m *Model) settings(l i18n.Locale) {
 	t := l.Text
 	st := m.state.Peek()
@@ -85,7 +60,6 @@ func (m *Model) settings(l i18n.Locale) {
 		ui.Row().Style(s.Gap(14)).Children(func() {
 			pageHeading(t("Settings", "设置"), l.AppVersion(*st))
 			m.checkUpdateButton(l)
-			ui.Button(t("Open setup", "打开启用向导")).Disabled(m.locked).OnClick(func() { m.Navigate(Setup) })
 		})
 		m.updateStatus(l)
 		ui.Divider()
@@ -132,13 +106,12 @@ func (m *Model) settings(l i18n.Locale) {
 			ui.Text(m.OptionsError.Get).Selectable().Style(caption, s.TextColor(s.Palette.Danger))
 		})
 		ui.Divider()
-		ui.Text(t("Protection", "防护")).Style(heading)
-		m.pause(l)
+		ui.Text(t("Protection", "防护策略")).Style(heading)
 		if st.Mac {
-			m.watchService(l)
-			m.fastReconnectOption(l)
-			m.recoveryLink(l)
-			m.componentVersions(l, true)
+			ui.Column().Style(s.Gap(5)).Children(func() {
+				m.watchService(l)
+				ui.Text(t("Checks protection every 3 seconds and when networks change. Repairs PF rules, tracks trusted tunnels and syncs approved proxy domains.", "每 3 秒巡检一次，网络变化时自动核验防护。可修复 PF 规则、识别可信隧道并同步已授权的节点域名。")).Style(caption)
+			})
 		}
 		if st.Windows() {
 			m.windowsControls(l)
@@ -146,14 +119,9 @@ func (m *Model) settings(l i18n.Locale) {
 		if st.Linux {
 			ui.Text(t("Gateway reads and changes require system authorization.", "读取和修改网关配置均需系统授权。")).Style(caption)
 		}
-		m.feedback(l, false)
-		if !st.Linux {
-			ui.Divider()
-			ui.Row().Children(func() {
-				ui.Text(t("Exit IP score", "出口 IP 评分")).Style(heading)
-				ui.Spacer()
-				ui.Button(t("Configure scoring…", "配置评分…")).Disabled(m.updatingDesktop).OnClick(func() { m.Navigate(ScoreSettings) })
-			})
+		m.feedback(l)
+		if st.Mac {
+			m.componentVersions(l, true)
 		}
 		ui.Divider()
 		ui.Row().Children(func() {

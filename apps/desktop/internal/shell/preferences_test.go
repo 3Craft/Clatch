@@ -13,22 +13,40 @@ import (
 	"clatch-gateway/internal/client"
 )
 
-func TestOldScoreProxyIsIgnored(t *testing.T) {
+func TestObsoleteReconnectSettingsAreIgnored(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "appearance.json")
-	legacy := `{"RememberScoreKeys":true,"ScoreSettings":{"ExpectedIP":"1.1.1.1","Country":"US","DirectIP":"9.9.9.9","Proxy":"127.0.0.1:7890"}}`
+	legacy := `{"Recovery":{"Node":"node.example.org","FastReconnect":true,"DetectMihomo":true}}`
 	if err := os.WriteFile(path, []byte(legacy), 0600); err != nil {
 		t.Fatal(err)
 	}
 	o, err := readOptions(path)
-	want := client.ScoreSettings{ExpectedIP: "1.1.1.1", Country: "US", DirectIP: "9.9.9.9"}
-	if err != nil || o.ScoreSettings != want || !o.ScoreSettings.Valid() || !o.RememberScoreKeys {
+	if err != nil || o.Recovery.Node != "node.example.org" {
 		t.Fatal(o, err)
 	}
 	if err := writeOptions(path, o); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(path)
-	if err != nil || bytes.Contains(data, []byte(`"Proxy"`)) {
+	if err != nil || bytes.Contains(data, []byte("FastReconnect")) || bytes.Contains(data, []byte("DetectMihomo")) {
+		t.Fatal(string(data), err)
+	}
+}
+
+func TestObsoleteScoreSettingsAreIgnored(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "appearance.json")
+	legacy := `{"Theme":"dark","RememberScoreKeys":true,"ScoreSettings":{"ExpectedIP":"1.1.1.1","Country":"US","DirectIP":"9.9.9.9","Proxy":"127.0.0.1:7890"}}`
+	if err := os.WriteFile(path, []byte(legacy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	o, err := readOptions(path)
+	if err != nil || o.Theme != "dark" || !o.ShowTrayIcon {
+		t.Fatal(o, err)
+	}
+	if err := writeOptions(path, o); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || bytes.Contains(data, []byte("ScoreSettings")) || bytes.Contains(data, []byte("RememberScoreKeys")) {
 		t.Fatal(string(data), err)
 	}
 }

@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -14,15 +13,8 @@ import (
 // Only verified reports can supply installed rule counts.
 func (m *Model) windowsDetails(l i18n.Locale) {
 	t := l.Text
-	detail(t("Packet filter", "包过滤器"), func() string { return "Windows (WFP)" })
 	detail(t("Protection scope", "防护范围"), func() string { return l.WindowsScope(*m.state.Get()) })
-	detail(t("Direct networks", "直连网段"), func() string {
-		st := m.state.Get()
-		if st.Status.State == "healthy" && st.Status.Verify != nil {
-			return strconv.Itoa(st.Status.Verify.ExpectedNetworks)
-		}
-		return "—"
-	})
+	detail(t("Packet filter", "包过滤器"), func() string { return "Windows (WFP)" })
 }
 
 func (m *Model) windowsControls(l i18n.Locale) {
