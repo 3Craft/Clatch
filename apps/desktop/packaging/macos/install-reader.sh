@@ -23,16 +23,16 @@ if [[ $# == 6 && $1 == --components ]]; then
         [[ $expected == absent || $expected == keep || $expected =~ ^[0-9a-f]{64}$ ]]
     done
     cli="$app/Contents/Helpers/clatch"
-    prompt="Clatch · 安装 CLI 和只读服务 / Install CLI and read-only service"
+    prompt="Clatch · 安装 CLI 和 Clatch Sentinel（哨兵） / Install CLI and Clatch Sentinel"
     if [[ $expected_cli =~ ^[0-9a-f]{64}$ || $expected_reader =~ ^[0-9a-f]{64}$ ]]; then
         prompt="Clatch · 更新本机组件 / Update local components"
     fi
 elif [[ $# == 0 || ( $# == 1 && $1 == --uninstall ) ]]; then
     app=$(cd "$(dirname "$0")/../.." && pwd -P)
-    prompt="Clatch · 安装本机只读查询服务 / Install local read-only service"
+    prompt="Clatch · 安装 Clatch Sentinel（哨兵） / Install Clatch Sentinel"
     if [[ ${1:-} == --uninstall ]]; then
         action=uninstall
-        prompt="Clatch · 卸载本机只读查询服务 / Uninstall local read-only service"
+        prompt="Clatch · 卸载 Clatch Sentinel（哨兵） / Uninstall Clatch Sentinel"
     fi
 else
     echo "Usage: bash install-reader.sh [--uninstall] (run as the desktop account without sudo)" >&2
@@ -262,7 +262,7 @@ if [ "$action" = uninstall ]; then
     [ "$before_old" = absent ] || fail "Review the legacy reader installation before uninstalling"
     if [ "$before_new" != absent ]; then retire "$label" "$before_new"; fi
     committed=yes
-    echo "Clatch reader is uninstalled for UID $uid"
+    echo "Clatch Sentinel is uninstalled for UID $uid"
     exit 0
 fi
 if [ "$action" = components ]; then
@@ -348,7 +348,7 @@ if [ "$upgrade_cli" = yes ]; then
     "$stage/cli" "$@" || fail "CLI upgrade failed"
 fi
 committed=yes
-echo "Installed Clatch reader for UID $uid"
+echo "Installed Clatch Sentinel for UID $uid"
 ROOT
 # Keep Clatch as the calling app in the system authorization dialog.
 exec /usr/bin/osascript - "$program" "$helper" "$digest" "$EUID" "$action" "$cli" "$cli_digest" "$expected_cli" "$expected_reader" "$prompt" <<'APPLESCRIPT'

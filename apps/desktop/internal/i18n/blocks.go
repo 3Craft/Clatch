@@ -30,10 +30,10 @@ func (l Locale) BlockError(err error, mac bool) string {
 	case errors.Is(err, client.ErrLogInactive):
 		return t("No active logging rules. Check Clatch protection and try again.", "未找到生效中的日志规则。请检查 Clatch 防护状态后重试。")
 	case errors.Is(err, client.ErrLogReader):
-		return t("Open Settings in the latest app, recheck local components and update the read-only service.", "请在新版 App 的设置中重新核验本机组件，升级只读服务后重试。")
+		return t("Open Settings in the latest app, recheck local components and update Clatch Sentinel.", "请在新版 App 的设置中重新核验本机组件，升级 Clatch Sentinel 后重试。")
 	case errors.Is(err, client.ErrReaderUnavailable), errors.Is(err, client.ErrCancelled), errors.Is(err, client.ErrTouchID):
 		return l.Feedback(client.State{Problem: err})
 	default:
-		return t("Could not read the block log. Check the reader and pflog0, then retry.", "读取拦截日志失败。请检查只读服务和 pflog0 后重试。")
+		return t("Could not read the block log. Check Clatch Sentinel and pflog0, then retry.", "读取拦截日志失败。请检查 Clatch Sentinel 和 pflog0 后重试。")
 	}
 }

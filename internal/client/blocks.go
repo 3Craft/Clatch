@@ -16,7 +16,7 @@ var (
 	ErrLogDisabled  = errors.New("log_denied disabled")
 	ErrLogInterface = errors.New("pflog0 unavailable")
 	ErrLogInactive  = errors.New("no active Clatch logging rules")
-	ErrLogReader    = errors.New("update Clatch reader for block log")
+	ErrLogReader    = errors.New("update Clatch Sentinel to read the block log")
 	ErrLogChanged   = errors.New("logging filters changed")
 	ErrLogCapture   = errors.New("could not read Clatch block log")
 )

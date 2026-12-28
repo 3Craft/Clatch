@@ -95,7 +95,7 @@ func (m *Model) watchService(l i18n.Locale) {
 				return t("Unknown", "状态未知")
 			}
 			if st := m.state.Get().Status.State; st != "" && st != "unconfigured" {
-				return t("Update the reader", "请更新只读服务")
+				return t("Update Clatch Sentinel", "请更新 Clatch Sentinel")
 			}
 			return "—"
 		}).Style(s.FontWeight(s.Semibold))

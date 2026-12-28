@@ -87,7 +87,7 @@ func (l Locale) confirmUpdate(s client.State) Prompt {
 		"Clatch 将校验下载包并重启桌面端。现有防护规则和偏好设置会保留。")
 	switch {
 	case s.Mac:
-		body += t(" Update the CLI and reader separately in Overview.", "命令行工具和只读服务需在「防护概览」单独升级。")
+		body += t(" Update the CLI and Clatch Sentinel separately in Overview.", "CLI 和 Clatch Sentinel 需在「防护概览」单独升级。")
 		if strings.HasSuffix(r.Package.Name, "-adhoc.zip") {
 			body += t(" This build uses an ad hoc signature and is not notarized by Apple.", "此版本采用临时签名，未经 Apple 公证。")
 		}

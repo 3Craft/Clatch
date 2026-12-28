@@ -12,7 +12,7 @@ import (
 
 func (m *Model) installComponentsButton(l i18n.Locale) {
 	ui.Show(func() bool { return !m.state.Get().Components.HasUpdate() }, func() {
-		ui.PrimaryButton(l.Text("Install CLI and service…", "安装 CLI 和只读服务…")).Disabled(m.blocked(client.InstallComponents)).OnClick(m.action(client.InstallComponents))
+		ui.PrimaryButton(l.Text("Install CLI and Clatch Sentinel…", "安装 CLI 和 Clatch Sentinel…")).Disabled(m.blocked(client.InstallComponents)).OnClick(m.action(client.InstallComponents))
 	}, func() {
 		ui.PrimaryButton(l.Text("Update components…", "升级组件…")).Disabled(m.blocked(client.UpdateComponents)).OnClick(m.action(client.UpdateComponents))
 	})
@@ -49,7 +49,7 @@ func (m *Model) componentVersions(l i18n.Locale, settings bool) {
 				st := m.state.Get()
 				c := st.Components
 				if c.Failed {
-					return t("Check the signatures and permissions of the CLI and reader, then recheck.", "请检查 CLI 和只读服务的签名与文件权限，再重新核验。")
+					return t("Check the signatures and permissions of the CLI and Clatch Sentinel, then recheck.", "请检查 CLI 和 Clatch Sentinel 的签名与文件权限，再重新核验。")
 				}
 				display := func(part client.Component) string {
 					v := part.Version
@@ -64,7 +64,7 @@ func (m *Model) componentVersions(l i18n.Locale, settings bool) {
 					}
 					return v
 				}
-				return "CLI  " + display(c.CLI) + t("     ·     Read-only service  ", "     ·     只读服务  ") + display(c.Reader)
+				return "CLI  " + display(c.CLI) + "     ·     " + l.Sentinel() + "  " + display(c.Reader)
 			}).Selectable()
 			ui.Show(func() bool { return m.state.Get().Components.HasUpdate() }, func() {
 				ui.Text(func() string {
@@ -85,8 +85,8 @@ func (m *Model) macFirstRun(l i18n.Locale, step string) {
 		ui.Text(t("Command-line tool (CLI)", "命令行工具（CLI）")).Style(heading)
 		ui.Text(t("Clatch uses /usr/local/bin/clatch to apply changes you approve. The same or a newer version is kept.", "Clatch 通过 /usr/local/bin/clatch 执行你授权的更改。已安装的相同或更高版本会保留。")).Selectable()
 		ui.Divider()
-		ui.Text(t("Local read-only service", "本机只读服务")).Style(heading)
-		ui.Text(t("The service runs on demand. Apps under your login can read the protection status, direct list and blocked connections without another prompt.", "服务按需启动。当前账户下的应用可读取防护状态、直连名单和拦截记录，查询时无需再次授权。"))
+		ui.Text(l.Sentinel()).Style(heading)
+		ui.Text(t("Clatch Sentinel runs on demand. Apps under your login get read-only access to protection status, the direct list and block logs without further prompts.", "哨兵按需启动，仅提供只读查询。当前账户下的应用可读取防护状态、直连名单和拦截记录，无需再次授权。"))
 		ui.Text(t("Installation leaves your settings and network rules unchanged. Enabling protection is a separate step.", "安装不会改动现有配置和网络规则。启用防护时会另行征求确认。")).Style(caption)
 		ui.Show(func() bool {
 			state := m.state.Get().Status.State

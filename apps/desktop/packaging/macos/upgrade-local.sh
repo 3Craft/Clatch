@@ -76,7 +76,7 @@ printf 'Local build: '
 if [[ $installed == "$legacy" ]]; then
     echo "Replace $legacy with $dest."
 fi
-echo "Upgrade $cli with guard checks, update the reader for UID $EUID and open $dest."
+echo "Upgrade $cli with guard checks, update Clatch Sentinel for UID $EUID and open $dest."
 if [[ $action == plan ]]; then
     echo "Preview only. Run make macos-upgrade to install."
     exit 0
@@ -86,7 +86,7 @@ fi
 # CLI owns its backup and rollback. The reader has its own authorization flow.
 sudo "$cli" upgrade --from "$candidate" --config "$config"
 if ! bash "$app/Contents/Resources/install-reader.sh"; then
-    fail "CLI upgrade completed. Menu unchanged. Resolve the reader error and rerun make macos-upgrade."
+    fail "CLI upgrade completed. Menu unchanged. Resolve the Clatch Sentinel error and rerun make macos-upgrade."
 fi
 if [[ -e $installed ]]; then mv "$installed" "$stage/previous.app"; fi
 mv "$app" "$dest"

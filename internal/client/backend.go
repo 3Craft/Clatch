@@ -13,7 +13,7 @@ import (
 
 var (
 	ErrAppliedUnverified = errors.New("whitelist applied but verification failed")
-	ErrReaderUnavailable = errors.New("Clatch read-only service unavailable")
+	ErrReaderUnavailable = errors.New("Clatch Sentinel unavailable")
 	ErrComponentBundle   = errors.New("invalid Clatch component bundle")
 	ErrComponentConflict = errors.New("conflicting Clatch installation")
 	ErrComponentInstall  = errors.New("Clatch component installation failed")

@@ -52,7 +52,7 @@ func (l Locale) Recovery(r *client.RecoveryReport) string {
 	case "offline":
 		return t("No IPv4 default route detected", "未检测到 IPv4 默认路由")
 	case "reader":
-		return t("Cannot verify rules. Check the read-only service.", "无法核验规则，请检查只读服务")
+		return t("Cannot verify rules. Check Clatch Sentinel.", "无法核验规则，请检查 Clatch Sentinel")
 	case "rules":
 		return t("Protection needs verification", "防护规则异常或未生效")
 	case "invalid":

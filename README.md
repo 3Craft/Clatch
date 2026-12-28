@@ -53,6 +53,8 @@ Previews use sample data and show application content only. The OS supplies wind
 
 From v0.14.0, choose **Settings → Check for updates** to [install a newer desktop release and restart](./docs/guide.md#desktop-rollback). Install a current release manually once if you are on an older version.
 
+On macOS, **Clatch Sentinel** gives the app read-only access to protection status, the direct list and block logs. [Update the CLI and Clatch Sentinel](./docs/guide.md#macos-identity) separately from the desktop app in **Overview**.
+
 ## Check a connection
 
 On Windows, check the protection panel or run `clatch windows verify --config windows.json` to check the installed rules. On Linux, OpenWrt or macOS, use the following commands.

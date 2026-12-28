@@ -53,6 +53,8 @@ Clatch 配合你现有的代理使用。在 Linux 和 OpenWrt 上，即使 Clatc
 
 从 v0.14.0 起，打开**设置 → 检查更新**即可[安装新版桌面端并重启](./docs/guide.zh_CN.md#desktop-rollback)。更早版本请先手动安装一次新版。
 
+在 macOS 上，**Clatch Sentinel（哨兵）** 为桌面端提供防护状态、直连名单和拦截日志的只读查询。升级桌面端后，可在**防护概览**中单独[升级 CLI 和 Clatch Sentinel](./docs/guide.zh_CN.md#macos-identity)。
+
 ## 装好后怎么检查
 
 在 Windows 防护面板查看核验结果，或运行 `clatch windows verify --config windows.json`，即可核对已安装的规则。Linux、OpenWrt 和 macOS 的检查命令如下。
