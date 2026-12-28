@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,12 +36,15 @@ func whitelistRows(st *client.State) []whitelistRow {
 func (m *Model) whitelistPage(l i18n.Locale) {
 	t := l.Text
 	ui.Column().Style(grow, s.Padding(28, 36), s.Gap(14)).Children(func() {
-		ui.Row().Style(s.Gap(16)).Children(func() {
+		ui.Row().Style(s.Gap(12)).Children(func() {
 			info := t("Only allow addresses you trust. All apps can reach them directly.", "名单内的地址可被所有应用直连。只添加你信任的地址。")
 			if m.state.Peek().Linux {
 				info = t("Devices using the gateway can reach these addresses directly.", "使用此网关的设备可以直接访问名单内的地址。")
 			}
 			pageHeading(l.Whitelist(), info)
+			if m.state.Peek().Mac {
+				ui.Button(t("Read local proxy config…", "从本机配置读取…")).Disabled(m.lookupBusy).OnClick(m.openNodeImport)
+			}
 			if m.state.Peek().Windows() {
 				ui.Show(func() bool { return !m.bulk.Get() }, func() {
 					ui.Button(t("Bulk edit", "批量编辑")).Disabled(m.readOnly).OnClick(func() { m.bulk.Set(true) })
@@ -51,6 +55,9 @@ func (m *Model) whitelistPage(l i18n.Locale) {
 		ui.Show(m.bulk, func() { m.bulkEditor(l, m.search, func() { m.bulk.Set(false) }) }, func() {
 			m.entryList(l, m.search, m.entry, m.selected)
 		})
+		if m.state.Peek().Mac {
+			m.followedDomains(l)
+		}
 		if m.state.Peek().Windows() {
 			ui.Show(func() bool { return m.state.Get().Edited() }, func() {
 				ui.Row().Style(s.Gap(8)).Children(func() {
@@ -59,7 +66,58 @@ func (m *Model) whitelistPage(l i18n.Locale) {
 				})
 			})
 		}
-		m.feedback(l, true)
+		m.feedback(l)
+	})
+}
+
+func (m *Model) followedDomains(l i18n.Locale) {
+	t := l.Text
+	key := func() string {
+		st := m.state.Get()
+		if len(st.FollowedNodes) == 0 {
+			return ""
+		}
+		var b strings.Builder
+		if st.Status.WatchService != "loaded" {
+			b.WriteString("stopped:")
+		}
+		for _, host := range slices.Sorted(maps.Keys(st.FollowedNodes)) {
+			b.WriteString(host)
+			b.WriteByte('=')
+			b.WriteString(strings.Join(st.FollowedNodes[host], ","))
+			b.WriteByte(';')
+		}
+		return b.String()
+	}
+	ui.Show(func() bool { return len(m.state.Get().FollowedNodes) > 0 }, func() {
+		ui.Divider()
+		ui.Column().Style(s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Gap(10)).Children(func() {
+				ui.Text(t("Synced proxy domains", "自动同步的节点域名")).Style(heading)
+				ui.Spacer()
+				ui.Text(t("Updated by the background guard via DNS", "由后台守护按 DNS 解析更新")).Style(caption)
+			})
+			ui.DynamicOn(key, func(string) {
+				st := m.state.Peek()
+				stopped := st.Status.WatchService != "loaded"
+				for _, host := range slices.Sorted(maps.Keys(st.FollowedNodes)) {
+					h := host
+					ips := strings.Join(st.FollowedNodes[h], ", ")
+					if ips == "" {
+						ips = t("No address", "暂无地址")
+					}
+					if stopped {
+						ips += t(" (sync stopped)", "（后台守护未运行）")
+					}
+					ui.Row().Style(s.Gap(10)).Children(func() {
+						ui.Text(h+"  →  "+ips).Selectable().Style(caption, grow)
+						ui.Button(t("Stop sync…", "停止同步…")).Disabled(m.blocked(client.UnfollowNode)).OnClick(func() {
+							m.Control.Request(client.UnfollowNode, h)
+						})
+					})
+				}
+			})
+		})
 	})
 }
 

@@ -42,7 +42,12 @@ func (m *Model) componentVersions(l i18n.Locale, settings bool) {
 					return st.Components.HasUpdate() && !st.NeedsComponents() || settings && st.NeedsComponents() && !st.Components.Failed
 				}, func() { m.installComponentsButton(l) })
 				if settings {
-					ui.Button(t("Recheck", "重新核验")).Disabled(m.locked).OnClick(m.verify)
+					ui.Show(func() bool {
+						st := m.state.Get()
+						return st.Components.Failed || st.NeedsComponents()
+					}, func() {
+						ui.Button(t("Recheck", "重新核验")).Disabled(m.locked).OnClick(m.verify)
+					})
 				}
 			})
 			ui.Text(func() string {
@@ -145,8 +150,7 @@ func (m *Model) setup(l i18n.Locale) {
 				}, func() {
 					ui.Text(t("Review existing protection before making changes.", "已检测到现有防护，请先查看当前规则。")).Style(caption)
 					ui.Row().Style(s.Gap(10)).Children(func() {
-						ui.PrimaryButton(t("Back to overview", "返回概览")).OnClick(func() { m.Navigate(Overview) })
-						ui.Button(t("Diagnostics", "诊断")).OnClick(func() { m.Navigate(Diagnostics) })
+						ui.PrimaryButton(t("Back to protection", "返回防护")).OnClick(func() { m.Navigate(Overview) })
 					})
 				})
 			default:
@@ -212,7 +216,7 @@ func (m *Model) setup(l i18n.Locale) {
 				}
 			}
 		})
-		m.feedback(l, false)
+		m.feedback(l)
 	})
 }
 

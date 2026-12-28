@@ -54,7 +54,9 @@ func (e *Engine) Watch(ctx context.Context, opts WatchOptions, explicit bool, ou
 		haveCached bool
 		lastKey    string
 		tickCount  int
-		fullEvery  = 20 // full table reconciliation every 20 ticks (~60s) or on any config/policy change
+		fullEvery  = 20 // network notifications do not advance the periodic schedule
+		changes    <-chan struct{}
+		subscribed bool
 	)
 
 	loadCached := func() (policy.LoadedConfig, bool, error) {
@@ -78,7 +80,7 @@ func (e *Engine) Watch(ctx context.Context, opts WatchOptions, explicit bool, ou
 	}
 
 	nodes := nodeRefresh{resolve: policy.ResolveFollowed}
-	reconcile := func() error {
+	reconcile := func(networkChanged bool) error {
 		cfg, changed, err := loadCached()
 		if err != nil {
 			ev := WatchEvent{
@@ -96,6 +98,12 @@ func (e *Engine) Watch(ctx context.Context, opts WatchOptions, explicit bool, ou
 		wd, ok := d.(WatchDriver)
 		if !ok {
 			return fmt.Errorf("watch is not supported for %s mode", cfg.Mode)
+		}
+		if !opts.Once && !subscribed {
+			if source, ok := d.(NetworkChangeDriver); ok {
+				changes = source.NetworkChanges(ctx)
+				subscribed = true
+			}
 		}
 
 		// Respect active pause leases so `watch` / LaunchDaemon never fights an intentional pause,
@@ -160,7 +168,9 @@ func (e *Engine) Watch(ctx context.Context, opts WatchOptions, explicit bool, ou
 		if changed {
 			nodes.reset()
 		}
-		if cfg.MacOS != nil && !opts.Once {
+		// A network notification only checks protection. Keep DNS refresh and
+		// optional profile imports on their existing periodic schedule.
+		if cfg.MacOS != nil && !opts.Once && !networkChanged {
 			if answers := nodes.poll(ctx, time.Now(), cfg.MacOS.FollowedNodes); answers != nil {
 				update, syncErr := policy.ChangeNodes(cfg, "sync", "", answers, true, func(path string) (policy.ReloadResult, error) {
 					return e.Reload(ctx, path, true)
@@ -182,7 +192,7 @@ func (e *Engine) Watch(ctx context.Context, opts WatchOptions, explicit bool, ou
 		}
 
 		// Optional Mihomo node sync when proxy_config changes on disk.
-		if opts.SyncMihomo && cfg.Mode == policy.ModeMacOS && cfg.MacOS != nil && cfg.MacOS.ProxyConfig != "" {
+		if !networkChanged && opts.SyncMihomo && cfg.Mode == policy.ModeMacOS && cfg.MacOS != nil && cfg.MacOS.ProxyConfig != "" {
 			curMSig := statSig(cfg.MacOS.ProxyConfig)
 			if curMSig.ok && curMSig != mihomoSig {
 				if synced, detail := syncMihomoNodes(ctx, e, cfg, opts.DNSServer); synced {
@@ -206,8 +216,10 @@ func (e *Engine) Watch(ctx context.Context, opts WatchOptions, explicit bool, ou
 			}
 		}
 
-		fullVerify := changed || tickCount == 0 || tickCount%fullEvery == 0
-		tickCount++
+		fullVerify := networkChanged || changed || tickCount%fullEvery == 0
+		if !networkChanged {
+			tickCount++
+		}
 		ev := wd.ReconcileOnce(ctx, cfg, opts, fullVerify)
 		ev.Mode = string(cfg.Mode)
 		stateKey := fmt.Sprintf("%s|%s|%d|%s", ev.Action, strings.Join(ev.TUNDevices, ","), ev.DirectNetworks, ev.Detail)
@@ -221,7 +233,7 @@ func (e *Engine) Watch(ctx context.Context, opts WatchOptions, explicit bool, ou
 		return nil
 	}
 
-	if err := reconcile(); err != nil && opts.Once {
+	if err := reconcile(false); err != nil && opts.Once {
 		return err
 	}
 	if opts.Once {
@@ -229,14 +241,33 @@ func (e *Engine) Watch(ctx context.Context, opts WatchOptions, explicit bool, ou
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	for {
+	var pending <-chan time.Time
+	var nextAllowed time.Time
+	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			_ = reconcile()
+			_ = reconcile(false)
+		case _, ok := <-changes:
+			if !ok {
+				changes = nil
+				continue
+			}
+			// A single link change can generate a burst of address and route
+			// updates. Bound the rate without postponing checks indefinitely.
+			if pending == nil {
+				pending = time.After(max(200*time.Millisecond, time.Until(nextAllowed)))
+			}
+		case <-pending:
+			pending = nil
+			if ctx.Err() == nil {
+				_ = reconcile(true)
+				nextAllowed = time.Now().Add(time.Second)
+			}
 		}
 	}
+	return nil
 }
 
 func syncMihomoNodes(ctx context.Context, e *Engine, cfg policy.LoadedConfig, dnsServer string) (bool, string) {

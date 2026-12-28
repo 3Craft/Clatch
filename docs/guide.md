@@ -306,11 +306,19 @@ policy.
 
 ## Using the desktop app
 
-**Overview** shows the scope of protection and the last read time. **Verify rules** reads system state. **Check connection** separately issues DNS and HTTPS requests. Default targets are `www.baidu.com` and `ip.fm`. Some platforms support configured targets. Policy can intentionally block the direct test. Missing evidence of a proxy exit can leave the proxy test untested. Check your everyday apps as well.
+**Protection** shows the protection status, connectivity checks, address lookup, and system rules on one page. **Verify rules** reads system state. **Check connection** separately issues DNS and HTTPS requests. Default targets are `www.baidu.com` and `ip.fm`. Some platforms support configured targets. Policy can intentionally block the direct test. Missing evidence of a proxy exit can leave the proxy test untested. Check your everyday apps as well.
 
-Enter one IPv4 address in **Diagnostics**. Mac and Linux compare the live rule with the configured policy. Windows uses the current draft, including unapplied edits. For blocked destinations, **Review in list** only fills in the address. Allowing a network affects all apps and ports, including clients behind a Linux gateway. Mac and Windows collect blocks while the log window is open and clear them on close. Linux shows the gateway’s cumulative drop count when available.
+Enter one IPv4 address under **Can this address connect directly?** on the **Protection** page to check whether the rules allow direct traffic. Mac and Linux compare the live rule with the configured policy. Windows uses the current draft, including unapplied edits. **Review in list** only fills in the address. Allowing a network affects all apps and ports, including clients behind a Linux gateway.
 
-Open the gear for language, appearance, login, notifications and pause duration (15 minutes by default). Login starts the client. The Mac watch service is managed separately.
+On Mac you can also enter a domain. **Look up** or Enter uses system DNS and checks each public IPv4 address. Clatch rejects answers containing nonpublic or Fake-IP addresses or more than eight addresses. A lookup leaves preferences and rules unchanged. An allowed address does not guarantee that the website is reachable.
+
+Domain results can offer **Allow IP…** or a rules reload. Each requires confirmation. To sync a proxy domain you control, enable the watch service under **Settings → Protection**, look up the domain and confirm **Follow domain…**. This trusts future public IPv4 answers from system DNS. Manage or stop synced domains under **Direct list** or directly in a lookup result.
+
+On Mac, **Direct list → Read local proxy config…** reads server addresses from running Clash or Mihomo processes and common local config folders without saving subscription links or credentials. Domains are only resolved on demand when you choose **Look up**.
+
+Use **System rules** on the **Protection** page to verify protection and review the protected scope. On macOS, Clatch protects all network interfaces on the Mac while allowing the detected proxy tunnel. Mac and Windows collect blocks while the log window is open and clear them on close. Linux shows the gateway’s cumulative drop count when available.
+
+Choose **Pause protection** on **Protection** (or from the tray / menu bar) to pick a pause duration (5, 15, 30, or 60 minutes, or a custom number of minutes) directly in the confirmation dialog. Open the gear for language, appearance, login, notifications, the Mac watch service, and desktop updates. Login starts the client.
 
 Both icons are visible by default. In **Settings**, you can hide the Dock icon and turn off the menu bar icon independently. Changes take effect immediately and persist across launches. On macOS, closing all windows while the menu bar icon is enabled also hides the Dock icon until you reopen a window. On Windows, these options control the taskbar and system tray icons. On Ubuntu, hiding the Dock icon works only on X11 and has no effect on Wayland. The top bar icon requires AppIndicator or another compatible tray host.
 
@@ -318,26 +326,13 @@ Use the tray or menu bar to check connectivity, pause or resume, and open the li
 
 | Action | macOS | Windows / Linux |
 | --- | --- | --- |
-| Overview, direct list, diagnostics | ⌘1, ⌘2, ⌘3 | Ctrl+1, Ctrl+2, Ctrl+3 |
+| Protection, direct list | ⌘1, ⌘2 | Ctrl+1, Ctrl+2 |
 | Settings | ⌘, | Ctrl+, |
-| Search the list or focus the IP field in Diagnostics | ⌘F | Ctrl+F |
+| Search the direct list or focus the lookup field on Protection | ⌘F | Ctrl+F |
 | Verify rules | ⌘R | Ctrl+R |
-| Cancel a confirmation or return to Overview | Esc | Esc |
+| Cancel a confirmation, close a dialog, or return to Protection | Esc | Esc |
 
-[Diagnostics](./assets/desktop/diagnostics-en.png), [Settings](./assets/desktop/settings-en.png), [Pause](./assets/desktop/paused-en.png) and [Setup](./assets/desktop/setup-en.png) show sample data. The operating system draws the window controls separately.
-
-### Exit IP score on macOS and Windows
-
-1. Open **Diagnostics → Configure**. Enter the public IPv4 websites should see and a two-letter country or region code. Optionally enter your known direct ISP IPv4. A VPS may have different inbound and outbound addresses.
-2. Leave both API keys blank for a basic score. Add an AbuseIPDB key for a full score. The proxycheck.io key is optional. Save, then select **Check IP** in Diagnostics. Saving does not start a probe.
-
-The probe and reputation queries follow system routes. They ignore app-level proxies, including environment variables and proxy addresses saved by older versions. If no tunnel captures a request, the firewall may block it or allow a direct connection. Apps that use a system HTTP proxy may have a different exit.
-
-Addresses and region are stored locally in `appearance.json`. Results and the repeat option stay in memory. Keys are session-only by default. On macOS, enable **Remember API keys in macOS Keychain** to restore keys on launch. Turn it off and save, or clear the score settings, to delete the stored keys. Each probe obtains the exit IPv4 from ip.fm and queries proxycheck.io and, with a key, AbuseIPDB for that address. Missing location data triggers an ipwho.is lookup. Results for the same exit can be reused for up to ten minutes. A failed AbuseIPDB query is retried on the next check. Optional ten-minute repeats run only while protection is healthy and idle. After pausing protection or changing score settings, start again with a manual check.
-
-An exact IPv4 match earns 30 points and the expected region earns 15. AbuseIPDB confidence over 90 days and proxycheck.io risk earn up to 30 and 15 respectively, decreasing linearly as risk rises, rounded to whole points. Network type contributes 10 for residential or mobile, 8 for business or institutional, 5 for hosting and 0 for proxy, VPN or Tor.
-
-Green (Safe) starts at 80, yellow (Warning) at 50 and red (Danger) covers lower scores. An unexpected exit or region triggers at least a warning. A known direct address immediately triggers danger and skips reputation queries. Without a valid AbuseIPDB result, the four remaining checks provide a basic estimate with 70% coverage. For example, 68/70 rounds to 97/100. A full score includes all five checks. Missing baseline data or conflicting locations prevent a total. The result covers only the probe’s exit. It cannot verify other applications’ routes or account safety and never changes firewall policy.
+[Settings](./assets/desktop/settings-en.png), [Pause](./assets/desktop/paused-en.png) and [Setup](./assets/desktop/setup-en.png) show sample data. The operating system draws the window controls separately.
 
 <a id="linux-desktop"></a>
 
@@ -388,7 +383,7 @@ sudo /usr/local/bin/clatch install enable-watch
 sudo /usr/local/bin/clatch status
 ```
 
-New registrations use the fixed launchd label `work.ontology.clatch.watch`. The job runs `clatch watch` against `/etc/clatch/config.json`, even when you choose a custom PF anchor. Enable it after confirming the installation and verifying protection. It starts immediately and at boot, checks PF and proxy interfaces every 3 seconds, and compares the full direct table at startup, on policy changes and every 20 checks. It honors pauses and leaves automatic Mihomo imports off. At boot the job may load before its first repair completes. Check `sudo clatch guard verify` to confirm enforcement. Run `sudo /usr/local/bin/clatch install disable-watch` to stop it and remove the startup job. Current PF rules stay in place. A manual or timed installation rollback removes the Clatch-managed watch job first, so automatic repair cannot undo the rollback.
+New registrations use the fixed launchd label `work.ontology.clatch.watch`. The job runs `clatch watch` against `/etc/clatch/config.json`, even when you choose a custom PF anchor. Enable it after confirming the installation and verifying protection. It starts immediately and at boot, checks PF and proxy interfaces every 3 seconds, and compares the full direct table at startup, on network or policy changes and every 20 scheduled checks. It honors pauses and leaves automatic Mihomo imports off. At boot the job may load before its first repair completes. Check `sudo clatch guard verify` to confirm enforcement. Run `sudo /usr/local/bin/clatch install disable-watch` to stop it and remove the startup job. Current PF rules stay in place. A manual or timed installation rollback removes the Clatch-managed watch job first, so automatic repair cannot undo the rollback.
 
 For manual management, run `sudo clatch watch --sync-mihomo --dns 223.5.5.5` in the foreground or use `clatch pf launchd --sync-mihomo` to generate a custom plist. Generation alone does not load the service. Use only one watcher at a time. The menu leaves custom jobs under their original owner's control.
 
@@ -491,11 +486,9 @@ To uninstall Clatch Sentinel, quit the menu bar app. From the directory containi
 
 #### Switch between Wi-Fi, Ethernet and phone hotspots
 
-Under **Settings → Protection**, enable **Reconnect Clash Verge on network switches**. The toggle takes effect immediately, defaults to off and works independently. Keep the menu app running with protection healthy. Pausing protection, starting a trial or quitting the app stops monitoring. Reconnection leaves PF unchanged.
+With the background guard enabled in **Settings → Protection**, macOS interface, address and route changes trigger a full check of PF rules, the direct table and trusted tunnels. The guard groups related notifications. With both Ethernet and Wi-Fi active, changes on either link can trigger a check even when the default route stays the same. The guard continues running after you quit the desktop app.
 
-Clatch listens for macOS routing and address events and periodically checks the physical IPv4 default route. It waits for a new path to remain stable for 150 ms before rechecking the route and sessions. The displayed duration runs from the first usable new path observation through local processing. Wi-Fi association, DHCP and application retries take additional time.
-
-This feature supports the current user's private Clash Verge service Unix socket. Clatch checks the controller PID, old source address, kernel TCP peers and proxy adapter type. It closes pre-switch proxy TCP sessions individually by ID when byte counters stay unchanged across two samples, then verifies the result. It skips direct traffic, new sessions, UDP, IPv6, unchanged source addresses and ambiguous matches. Idle sessions may still be usable. Closing them can interrupt work and applications must retry. Clatch skips cleanup when the TCP table is unavailable or Clatch Sentinel cannot verify protection. Return to this page for the latest result.
+Checks use the installed policy and require no proxy control API. The guard leaves route selection and proxy connections alone. It respects pauses and keeps running scheduled checks if system notifications are unavailable.
 
 #### Inspect blocked traffic
 

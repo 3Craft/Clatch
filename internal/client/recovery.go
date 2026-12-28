@@ -2,57 +2,16 @@ package client
 
 import (
 	"context"
+	"maps"
+	"net/netip"
+	"slices"
+	"strings"
 	"time"
 )
 
-// RecoveryOptions contains user preferences only. Actual authorizations live
-// in the administrator-owned policy and are never inferred from this file.
+// Only used to offer a previously saved node in the address picker.
 type RecoveryOptions struct {
-	FastReconnect bool   `json:",omitempty"`
-	Node          string `json:",omitempty"`
-}
-
-// ReconnectReport deliberately excludes addresses, node names and session IDs.
-type ReconnectReport struct {
-	When               time.Time
-	From, To           string
-	Elapsed            time.Duration
-	Closed, Candidates int
-	Skipped            string
-	Polling            bool
-}
-
-type reconnectHost interface {
-	WatchReconnect(context.Context, func(ReconnectReport))
-}
-
-// This observer runs independently of manual node checks. A new observer
-// starts with no remembered network or pending connections.
-func (c *Controller) syncReconnect() {
-	h, ok := c.unix.(reconnectHost)
-	s := &c.state
-	if !ok || c.closed || !s.Mac || !c.recovery.opts.FastReconnect ||
-		s.Status.CanResume || s.Status.ExternalTrial || s.Status.State != "healthy" ||
-		s.Busy == Pause || s.Busy == StartTrial || s.Busy == RollbackTrial {
-		if c.cancelReconnect != nil {
-			c.cancelReconnect()
-			c.cancelReconnect = nil
-		}
-		return
-	}
-	if c.cancelReconnect != nil {
-		return
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	c.cancelReconnect = cancel
-	go h.WatchReconnect(ctx, func(r ReconnectReport) {
-		c.dispatch(func() {
-			if ctx.Err() == nil && !c.closed {
-				c.state.Reconnect = r
-				c.publish()
-			}
-		})
-	})
+	Node string `json:",omitempty"`
 }
 
 type NodeCheck struct {
@@ -95,6 +54,13 @@ func (r RecoveryReport) Issue() string {
 			return "unknown"
 		}
 	}
+	// A different tracked domain cannot explain this address's result.
+	if r.Host != "" {
+		if len(r.Results) == 0 {
+			return "unknown"
+		}
+		return "allowed"
+	}
 	for _, ips := range r.Followed {
 		if len(ips) == 0 {
 			return "dns"
@@ -110,6 +76,7 @@ func (r RecoveryReport) Issue() string {
 }
 
 type RecoveryHost interface {
+	ValidNodeDomain(string) bool
 	InspectNode(context.Context, string, bool) (RecoveryReport, Status, Whitelist)
 	SetFollow(context.Context, string, bool) (Whitelist, error)
 	RepairRules(context.Context) (Status, error)
@@ -135,31 +102,69 @@ func (c *Controller) ConfigureRecovery(opts RecoveryOptions) {
 	if c.closed || !c.state.Mac {
 		return
 	}
-	prev := c.recovery.opts
-	if prev == opts {
+	if c.recovery.opts == opts {
 		return
 	}
-	if prev.FastReconnect != opts.FastReconnect {
-		c.state.Reconnect = ReconnectReport{}
-	}
-	if prev.Node != opts.Node {
-		c.stopRecovery()
-		c.state.Recovery = nil
-	}
+	c.stopRecovery()
+	c.state.Recovery = nil
 	c.recovery.opts = opts
 	c.publish()
 }
 
-func (c *Controller) DiagnoseNode(discover bool) {
+// LookupHost accepts the same domain names as the Mac resolver. IP lookups
+// also support local addresses and never need DNS.
+func (c *Controller) LookupHost(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if ip, err := netip.ParseAddr(raw); err == nil && ip.Is4() {
+		return ip.String()
+	}
+	name := strings.TrimSuffix(strings.ToLower(raw), ".")
+	if h, ok := c.unix.(RecoveryHost); ok && c.state.Mac && h.ValidNodeDomain(name) {
+		return name
+	}
+	return ""
+}
+
+func (s State) recoveryTarget(p Confirmation) (string, bool) {
+	r := s.Recovery
+	if r == nil {
+		return "", false
+	}
+	switch p.Action {
+	case FollowNode, UnfollowNode:
+		return r.Host, true
+	case RepairRules:
+		return r.Host, !r.RulesOK
+	case Add:
+		for _, v := range r.Results {
+			if v.Decision == "deny_egress" && p.CIDR == v.IP+"/32" {
+				return r.Host, true
+			}
+		}
+	}
+	return "", false
+}
+
+// DiagnoseNode never stores a query in preferences. Discovery reads local
+// configuration without resolving a previously entered domain.
+func (c *Controller) DiagnoseNode(node string, discover bool) {
 	h, ok := c.unix.(RecoveryHost)
 	if !ok || c.closed || !c.state.Mac || c.state.Locked() || c.state.Inspecting {
 		return
 	}
+	if discover {
+		node = ""
+	} else if node != "" && c.LookupHost(node) != node {
+		return
+	}
 	c.stopRecovery()
 	r := &c.recovery
-	rev, node := r.revision, r.opts.Node
+	rev := r.revision
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	r.cancel = cancel
+	c.state.clearFeedback()
+	c.state.LookupAddress = node
+	c.state.Explanation = nil
 	c.state.Inspecting = true
 	c.publish()
 	go func() {
@@ -177,20 +182,37 @@ func (c *Controller) DiagnoseNode(discover bool) {
 				c.publish()
 				return
 			}
-			if !discover && c.state.Recovery != nil {
+			if discover {
+				// Keep synced domains selectable even after removal from a local profile.
+				for name := range report.Followed {
+					if host := c.LookupHost(name); host != "" {
+						report.Nodes = append(report.Nodes, host)
+					}
+				}
+				// Offer a node saved by older versions only after explicit discovery.
+				if saved := c.LookupHost(r.opts.Node); saved != "" {
+					report.Nodes = append(report.Nodes, saved)
+				}
+				slices.Sort(report.Nodes)
+				report.Nodes = slices.Compact(report.Nodes)
+				report.ConfigFailed = len(report.Nodes) == 0
+			} else if c.state.Recovery != nil {
 				report.Nodes = c.state.Recovery.Nodes
-				report.ConfigFailed = c.state.Recovery.ConfigFailed
 			}
-			c.state.Recovery = &report
 			if status.State != "" {
 				c.state.Status = status
 				c.state.Updated = report.Checked
 			} else if !report.ReaderOK && !c.state.Status.CanResume {
 				c.state.invalidate()
 			}
-			if list.Networks != nil && c.state.Networks == nil {
-				c.state.setWhitelist(list)
+			if list.Networks != nil {
+				if c.state.Networks == nil {
+					c.state.setWhitelist(list)
+				} else {
+					c.state.FollowedNodes = maps.Clone(list.FollowedNodes)
+				}
 			}
+			c.state.Recovery = &report
 			c.publish()
 		})
 	}()

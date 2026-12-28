@@ -18,6 +18,8 @@ import (
 
 var _ client.RecoveryHost = (*Host)(nil)
 
+func (*Host) ValidNodeDomain(name string) bool { return policy.ValidNodeDomain(name) }
+
 func (h *Host) SetFollow(ctx context.Context, name string, follow bool) (client.Whitelist, error) {
 	action := "unfollow"
 	if follow {

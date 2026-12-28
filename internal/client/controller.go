@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/netip"
 	"slices"
 	"strconv"
@@ -67,10 +68,7 @@ type State struct {
 	AppUpdate              AppUpdate
 	Health                 Health
 	Recovery               *RecoveryReport
-	Reconnect              ReconnectReport
 	Inspecting             bool
-	Score                  ScoreResult
-	Scoring                bool
 	CheckedAt              time.Time
 	Explanation            *Explanation
 	Status                 Status
@@ -78,9 +76,13 @@ type State struct {
 	Busy                   Action
 	Prompt                 *Confirmation
 	Problem                error
-	Covered, Changed       string
-	LastAction             Action
-	MinutesText            string
+	// FeedbackAction identifies the request even on validation or async failure.
+	// LastAction is reserved for completed changes.
+	FeedbackAction   Action
+	LookupAddress    string
+	Covered, Changed string
+	LastAction       Action
+	MinutesText      string
 
 	// Windows keeps a draft independent of the last saved and verified versions.
 	Draft, Saved, Source string
@@ -91,10 +93,11 @@ type State struct {
 
 	// Only custom entries can be edited. An empty slice is a loaded
 	// GeoIP-only list, while nil indicates no successful read.
-	Networks    []string
-	GeoIPCodes  []string
-	GeoIP       GeoIPSelection
-	GeoIPResult *GeoIPResult
+	Networks      []string
+	FollowedNodes map[string][]string
+	GeoIPCodes    []string
+	GeoIP         GeoIPSelection
+	GeoIPResult   *GeoIPResult
 }
 
 func (s State) Windows() bool { return !s.Mac && !s.Linux }
@@ -182,21 +185,19 @@ func (s State) Can(a Action) bool {
 // completions back to that loop. A request captures an immutable snapshot;
 // windows may be hidden and reopened without affecting the operation.
 type Controller struct {
-	state           State
-	settings        Settings
-	unix            Unix
-	cancelCheck     context.CancelFunc
-	cancelReconnect context.CancelFunc
-	updater         DesktopUpdater
-	cancelUpdate    context.CancelFunc
-	scoreSession    scoreSession
-	recovery        recoverySession
-	win             Windows
-	dispatch        func(func())
-	changed         func(State)
-	cancelPause     context.CancelFunc
-	generation      uint64
-	closed          bool
+	state        State
+	settings     Settings
+	unix         Unix
+	cancelCheck  context.CancelFunc
+	updater      DesktopUpdater
+	cancelUpdate context.CancelFunc
+	recovery     recoverySession
+	win          Windows
+	dispatch     func(func())
+	changed      func(State)
+	cancelPause  context.CancelFunc
+	generation   uint64
+	closed       bool
 }
 
 func NewMac(h Mac, dispatch func(func())) *Controller {
@@ -259,10 +260,6 @@ func newController(settings Settings, dispatch func(func())) *Controller {
 func (c *Controller) Observe(changed func(State)) { c.changed = changed; c.publish() }
 func (c *Controller) State() State                { return c.state }
 func (c *Controller) publish() {
-	c.syncReconnect()
-	if c.state.Status.CanResume && (c.state.Scoring || !c.state.Score.Checked.IsZero()) {
-		c.stopScore()
-	}
 	if !c.closed && c.changed != nil {
 		c.changed(c.state)
 	}
@@ -270,9 +267,7 @@ func (c *Controller) publish() {
 func (c *Controller) Close() {
 	c.closed = true
 	c.CancelUpdate()
-	c.syncReconnect()
 	c.stopRecovery()
-	c.stopScore()
 	if c.cancelCheck != nil {
 		c.cancelCheck()
 	}
@@ -289,6 +284,7 @@ func (e preferenceError) Unwrap() error { return e.error }
 
 func (s *State) preferenceResult(err error) bool {
 	if err != nil {
+		s.FeedbackAction = Idle
 		s.Problem = preferenceError{err}
 		return false
 	}
@@ -321,6 +317,22 @@ func (c *Controller) SetMinutes(text string) {
 	c.publish()
 }
 
+func (c *Controller) SetPromptMinutes(text string) {
+	if c.closed || c.state.Prompt == nil || c.state.Prompt.Action != Pause || text == c.state.MinutesText {
+		return
+	}
+	c.state.MinutesText = text
+	if minutes, err := Minutes(text); err == nil {
+		if minutes != c.state.Minutes && c.state.preferenceResult(c.settings.SetMinutes(minutes)) {
+			c.state.Minutes = minutes
+		}
+		c.state.Prompt.Minutes = minutes
+	} else {
+		c.state.Prompt.Minutes = 0
+	}
+	c.publish()
+}
+
 func (c *Controller) Edit(text string) {
 	s := &c.state
 	if c.closed || !s.Windows() || !s.CanEdit() || text == s.Draft {
@@ -340,15 +352,18 @@ func (s *State) draftChanged() {
 func (s *State) setWhitelist(w Whitelist) {
 	s.Explanation = nil
 	s.Networks, s.GeoIPCodes = w.Networks, w.GeoIPCodes
+	s.FollowedNodes = maps.Clone(w.FollowedNodes)
 	s.GeoIP = GeoIPSelection{Preset: w.UpdatePreset(), StateSHA256: w.GeoIPStateSHA256}
 }
 
 func (s *State) clearFeedback() {
 	s.Problem, s.GeoIPResult = nil, nil
 	s.Covered, s.Changed, s.LastAction = "", "", Idle
+	s.FeedbackAction, s.LookupAddress = Idle, ""
 }
 func (s *State) resetDiagnostics() {
 	s.Explanation = nil
+	s.Recovery = nil
 	s.Health, s.CheckedAt = Health{}, time.Time{}
 }
 
@@ -372,6 +387,7 @@ func (c *Controller) Request(a Action, value string) {
 	}
 	if a != ConfirmQuit && a != DownloadUpdate {
 		s.clearFeedback()
+		s.FeedbackAction = a
 	}
 	p := &Confirmation{Action: a}
 	switch a {
@@ -379,6 +395,11 @@ func (c *Controller) Request(a Action, value string) {
 		p.Summary = s.AppUpdate.Release.Tag
 	case InstallComponents, UpdateComponents:
 		p.components = s.Components
+		if p.Action == Pause && p.Minutes <= 0 {
+			c.state.Problem = ErrMinutes
+			c.publish()
+			return
+		}
 		c.execute(*p)
 		return
 	case FollowNode, UnfollowNode, RepairRules:
@@ -386,12 +407,15 @@ func (c *Controller) Request(a Action, value string) {
 			return
 		}
 		if a != RepairRules {
-			report := s.Recovery
-			if report == nil || !report.ReaderOK || value == "" {
+			if value == "" {
 				return
 			}
-			_, followed := report.Followed[value]
-			if a == FollowNode && (report.InvalidNode || report.ResolutionFailed || followed || value != report.Host || len(report.Results) == 0 || !report.RulesOK || s.Status.WatchService != "loaded") {
+			report := s.Recovery
+			_, followed := s.FollowedNodes[value]
+			if !followed && report != nil && report.ReaderOK {
+				_, followed = report.Followed[value]
+			}
+			if a == FollowNode && (report == nil || !report.ReaderOK || report.InvalidNode || report.ResolutionFailed || followed || value != report.Host || len(report.Results) == 0 || !report.RulesOK || s.Status.WatchService != "loaded") {
 				return
 			}
 			if a == UnfollowNode && !followed {
@@ -463,10 +487,17 @@ func (c *Controller) Request(a Action, value string) {
 				return
 			}
 		}
+		if p.Action == Pause && p.Minutes <= 0 {
+			c.state.Problem = ErrMinutes
+			c.publish()
+			return
+		}
 		c.execute(*p)
 		return
 	case ExplainAddress:
-		ip, err := netip.ParseAddr(strings.TrimSpace(value))
+		s.Recovery = nil
+		s.LookupAddress = strings.TrimSpace(value)
+		ip, err := netip.ParseAddr(s.LookupAddress)
 		s.Explanation = nil
 		if err != nil || !ip.Is4() {
 			s.Problem = ErrInput
@@ -474,9 +505,19 @@ func (c *Controller) Request(a Action, value string) {
 			return
 		}
 		p.Address = ip
+		if p.Action == Pause && p.Minutes <= 0 {
+			c.state.Problem = ErrMinutes
+			c.publish()
+			return
+		}
 		c.execute(*p)
 		return
 	case CheckConnection, AuthorizeStatus, Resume, Refresh, List:
+		if p.Action == Pause && p.Minutes <= 0 {
+			c.state.Problem = ErrMinutes
+			c.publish()
+			return
+		}
 		c.execute(*p)
 		return
 	}
@@ -529,6 +570,11 @@ func (c *Controller) Confirm(p *Confirmation) {
 		c.publish()
 		return
 	}
+	if p.Action == Pause && p.Minutes <= 0 {
+		c.state.Problem = ErrMinutes
+		c.publish()
+		return
+	}
 	c.execute(*p)
 }
 
@@ -549,11 +595,17 @@ type response struct {
 func (c *Controller) execute(p Confirmation) {
 	s := &c.state
 	s.Busy = p.Action
+	s.FeedbackAction = p.Action
+	// Recheck only the target of an explicit repair. A later edit to the
+	// direct list must not send a DNS query for a previous lookup.
+	target, recheck := s.recoveryTarget(p)
+	if recheck {
+		s.LookupAddress = target
+	}
 	c.stopRecovery()
 	switch p.Action {
 	case Apply, Disable, Elevate, Pause, Resume, Add, Delete, ApplyGeoIP, StartTrial, KeepTrial, RollbackTrial, FollowNode, UnfollowNode, RepairRules:
 		s.Recovery = nil
-		c.stopScore()
 	}
 	c.publish()
 	if c.win != nil && p.Action == Resume {
@@ -588,8 +640,8 @@ func (c *Controller) execute(p Confirmation) {
 			c.state.Busy = Idle
 			if c.unix != nil {
 				c.finishUnix(p, r)
-				if r.err == nil && (p.Action == FollowNode || p.Action == UnfollowNode || p.Action == RepairRules || (p.Action == Add && c.recovery.opts.Node != "")) {
-					c.DiagnoseNode(false)
+				if r.err == nil && recheck {
+					c.DiagnoseNode(target, false)
 				}
 			} else {
 				c.finishWindows(p, r)
@@ -739,6 +791,7 @@ func (c *Controller) finishUnix(p Confirmation, r response) {
 		r.status.WatchService = s.Status.WatchService
 		s.setStatus(r.status)
 	case List, Add, Delete, FollowNode, UnfollowNode:
+		s.Recovery = nil
 		s.setWhitelist(r.list)
 		if r.list.Applied {
 			s.invalidate()

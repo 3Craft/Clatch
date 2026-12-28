@@ -1,45 +1,6 @@
 package i18n
 
-import (
-	"fmt"
-
-	"clatch-gateway/internal/client"
-)
-
-func (l Locale) Reconnect(s *client.State) string {
-	t := l.Text
-	if s.Status.State != "healthy" || s.Status.CanResume || s.Status.ExternalTrial {
-		return t("Waiting for verified protection", "等待防护核验通过")
-	}
-	r := s.Reconnect
-	mode := t("Watching for network switches", "正在监听切网事件")
-	if r.Polling {
-		mode = t("Notifications unavailable, polling routes", "系统通知不可用，正在轮询路由")
-	}
-	if r.When.IsZero() {
-		return mode
-	}
-	message := fmt.Sprintf(t("Closed %d of %d", "已关闭 %d/%d 条"), r.Closed, r.Candidates)
-	switch r.Skipped {
-	case "ambiguous":
-		message = t("Source address unchanged", "源地址未变，已跳过")
-	case "controller":
-		message = t("Could not verify Clash Verge sessions", "无法核对 Clash Verge 连接")
-	case "tcp":
-		message = t("TCP table unavailable, skipped cleanup", "无法读取完整 TCP 表，已跳过清理")
-	case "changed":
-		message = t("Route changed again", "路由再次变化，已跳过")
-	case "guard":
-		message = t("Could not verify protection", "防护未通过核验，已跳过")
-	case "partial":
-		message += t(" · incomplete verification", " · 未全部确认")
-	default:
-		if r.Candidates == 0 {
-			message = t("No matching sessions", "无符合条件的连接")
-		}
-	}
-	return fmt.Sprintf("%s · %s %s → %s · %s · %d ms", mode, r.When.Local().Format("15:04:05"), r.From, r.To, message, r.Elapsed.Milliseconds())
-}
+import "clatch-gateway/internal/client"
 
 func (l Locale) Recovery(r *client.RecoveryReport) string {
 	t := l.Text
@@ -58,16 +19,16 @@ func (l Locale) Recovery(r *client.RecoveryReport) string {
 	case "invalid":
 		return t("Enter a public IPv4 or a full domain name", "请填写公网 IPv4 或完整节点域名")
 	case "dns":
-		return t("No usable public IPv4 for a node", "节点 DNS 未返回可用的公网 IPv4")
+		return t("No usable public IPv4 from DNS. Check the domain and system DNS.", "未解析到可用的公网 IPv4，请检查域名和系统 DNS。")
 	case "denied":
-		return t("A node address is blocked by PF", "节点地址未获 PF 放行")
+		return t("Direct access blocked for one or more addresses", "有地址被阻止直连")
 	case "watch":
 		return t("Domain sync needs the watch service", "域名同步需要启用后台守护")
 	case "select":
-		return t("Choose a node to check its direct access", "请选择节点以检查直连权限")
+		return t("Synced proxy domains", "已同步的代理节点域名")
 	case "allowed":
-		return t("Node addresses allowed by PF", "节点地址已获 PF 放行")
+		return t("Direct access allowed for all addresses", "所有地址均允许直连")
 	default:
-		return t("Node status unknown", "节点状态未知")
+		return t("Direct access unknown", "无法判断是否允许直连")
 	}
 }

@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"strconv"
 	"strings"
 
 	"clatch-gateway/apps/desktop/internal/i18n"
@@ -36,17 +35,20 @@ func (m *Model) macDetails(l i18n.Locale) {
 			m.repairButton(l)
 		})
 	})
+	detail(t("Protection scope", "防护范围"), func() string {
+		return t("All network interfaces on this Mac", "本机所有网络接口")
+	})
 	detail(t("Packet filter", "包过滤器"), func() string {
 		v := m.state.Get().Status.Verify
 		if v == nil {
 			return "—"
 		}
 		if v.PFEnabled {
-			return t("Enabled", "已启用")
+			return t("PF · Enabled", "PF · 已启用")
 		}
-		return t("Disabled", "已关闭")
+		return t("PF · Disabled", "PF · 已关闭")
 	})
-	detail(t("Proxy interface", "代理接口"), func() string {
+	detail(t("Allowed proxy tunnel", "放行的代理隧道"), func() string {
 		v := m.state.Get().Status.Verify
 		if v == nil {
 			return "—"
@@ -55,12 +57,6 @@ func (m *Model) macDetails(l i18n.Locale) {
 			return strings.Join(v.TUNDevices, ", ")
 		}
 		return t("Not detected", "未检测到")
-	})
-	detail(t("Direct networks", "直连网段"), func() string {
-		if v := m.state.Get().Status.Verify; v != nil {
-			return strconv.Itoa(v.ExpectedNetworks)
-		}
-		return "—"
 	})
 	report := ui.NewMemo(func() string {
 		st := m.state.Get().Status

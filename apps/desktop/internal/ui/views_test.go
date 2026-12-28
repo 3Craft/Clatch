@@ -121,7 +121,7 @@ func setup(t *testing.T, view, lang string, n int) (*Model, *ui.Tester) {
 	} else if view == "linux" {
 		c = client.NewLinux(testLinux{testMac{f}}, post)
 	} else {
-		c = client.NewMac(testMac{f}, post)
+		c = client.NewMac(recoveryMac{testMac: testMac{f}}, post)
 	}
 	t.Cleanup(c.Close)
 	m := New(c)
@@ -154,29 +154,8 @@ func setup(t *testing.T, view, lang string, n int) (*Model, *ui.Tester) {
 	case "linux":
 		n := uint64(276)
 		state.Status = client.Status{State: "healthy", Interface: "eth0", Backend: "sing-box", Denied: &n}
-	case "score-settings":
-		m.page.Set(ScoreSettings)
-	case "score", "score-basic", "score-home", "score-warning", "score-danger":
-		if view != "score-home" {
-			m.page.Set(Diagnostics)
-		}
-		cfg := client.ScoreSettings{ExpectedIP: "192.0.2.42", DirectIP: "203.0.113.7", Country: "US"}
-		m.saveScore(cfg, client.ScoreKeys{}, false, false)
-		zero := 0
-		state.Score = client.ScoreResult{IP: cfg.ExpectedIP, Country: "US", Network: "Hosting", ASN: "AS64500", Checked: state.Updated, Fetched: state.Updated, Grade: client.ScoreSafe, Coverage: 100, Abuse: &zero, Risk: &zero, IPPoints: 30, CountryPoints: 15, AbusePoints: 30, RiskPoints: 15, NetworkPoints: 5}
-		if view == "score-basic" {
-			state.Score.Network, state.Score.NetworkPoints = "Business", 8
-			state.Score.Abuse, state.Score.AbusePoints, state.Score.Coverage = nil, 0, 70
-		} else if view == "score-warning" {
-			state.Score.IP = "198.51.100.9"
-			state.Score.IPPoints = 0
-			state.Score.Unexpected = true
-			state.Score.Grade = client.ScoreWarning
-		} else if view == "score-danger" {
-			state.Score = client.ScoreResult{IP: cfg.DirectIP, Checked: state.Updated, Grade: client.ScoreDanger, Unexpected: true, Direct: true}
-		}
 	case "recovery":
-		m.page.Set(Recovery)
+		m.address.Set("node.example.org")
 		state.Status.WatchService = "loaded"
 		state.Recovery = &client.RecoveryReport{
 			Checked: state.Updated, Host: "node.example.org",
@@ -184,20 +163,10 @@ func setup(t *testing.T, view, lang string, n int) (*Model, *ui.Tester) {
 			Nodes:   []string{"node.example.org", "203.0.113.8"},
 			Results: []client.NodeCheck{{IP: "203.0.113.8", Decision: "allow_direct"}},
 		}
-	case "diagnostics":
-		m.page.Set(Diagnostics)
-		m.address.Set("203.0.113.8")
-		state.Explanation = &client.Explanation{Address: m.address.Peek(), Decision: "deny_egress", Live: true}
 	case "settings", "update", "downloading":
 		m.page.Set(Settings)
+		state.Components = client.Components{Target: state.AppUpdate.Current, CLI: client.Component{Version: state.AppUpdate.Current}, Reader: client.Component{Version: state.AppUpdate.Current}}
 		state.Status.WatchService = "loaded"
-		o := m.Options.Peek()
-		o.Recovery.FastReconnect = true
-		m.Options.Set(o)
-		// Match shell.bindPreferences before MyGo's first switch callback.
-		// A later ConfigureRecovery would replace the preview snapshot.
-		c.ConfigureRecovery(o.Recovery)
-		state.Reconnect = client.ReconnectReport{When: state.Updated, From: "en0", To: "en9", Candidates: 5, Closed: 5, Elapsed: 154 * time.Millisecond}
 		if view != "settings" {
 			state.AppUpdate.Release = desktopupdate.Release{Tag: "v0.14.1", Package: desktopupdate.Asset{
 				Name: "clatch-desktop-darwin-arm64-adhoc.zip", Size: 12565747,
@@ -255,12 +224,9 @@ func TestWindowsScopeReflectsExcludedAdapter(t *testing.T) {
 		st.WindowsInterface = &winguard.InterfaceIdentity{Index: 37, LUID: 123456789}
 		m.Update(st)
 		want := l.Text("All except adapter 37", "除网卡 37 外的所有网卡")
-		for _, page := range []Page{Overview, Diagnostics} {
-			m.Navigate(page)
-			tt.Frame()
-			if !tt.HasText(want) {
-				t.Fatal(tt.Texts())
-			}
+		tt.Frame()
+		if !tt.HasText(want) {
+			t.Fatal(tt.Texts())
 		}
 		st.Prompt = &client.Confirmation{Action: client.Apply}
 		if body := l.Confirm(st).Body; !strings.Contains(body, want) {
@@ -279,10 +245,13 @@ func click(t *testing.T, tt *ui.Tester, name string) {
 }
 
 func TestRenderPreviews(t *testing.T) {
-	for _, view := range []string{"windows", "windows-list", "menu", "whitelist", "blocks", "macos", "linux", "diagnostics", "recovery", "settings", "update", "downloading", "setup", "paused", "score", "score-basic", "score-settings", "score-home", "score-warning", "score-danger", "first-run", "missing-reader", "detached"} {
+	for _, view := range []string{"windows", "windows-list", "menu", "whitelist", "blocks", "macos", "linux", "recovery", "settings", "update", "downloading", "setup", "paused", "first-run", "missing-reader", "detached"} {
 		for _, lang := range []string{"en", "zh"} {
 			t.Run(view+"-"+lang, func(t *testing.T) {
 				_, tt := setup(t, view, lang, 3)
+				if view == "settings" || view == "menu" || view == "update" || view == "downloading" {
+					tt.Resize(960, 940)
+				}
 				tt.SetScale(2)
 				tt.Advance(time.Second)
 				if view == "update" && !tt.HasText("v0.14.1") || view == "downloading" && !tt.HasText("64%") {
@@ -347,7 +316,7 @@ func TestWindowsWhitelistChanges(t *testing.T) {
 func TestSafeConfirmation(t *testing.T) {
 	for _, step := range []struct{ view, button string }{
 		{"windows", "Reapply rules…"}, {"windows", "Remove protection…"}, {"windows", "Pause protection"}, {"windows-list", "Update…"},
-		{"menu", "Pause protection"}, {"menu", "Enable…"}, {"whitelist", "Update…"},
+		{"macos", "Pause protection"}, {"menu", "Enable…"}, {"whitelist", "Update…"},
 	} {
 		t.Run(step.view+step.button, func(t *testing.T) {
 			m, tt := setup(t, step.view, "en", 3)
@@ -513,7 +482,7 @@ func TestMacWatchAndRetry(t *testing.T) {
 	s.Status = client.Status{}
 	s.Problem = client.ErrReaderUnavailable
 	m.Update(s)
-	click(t, tt, "防护概览")
+	click(t, tt, "防护")
 	if !tt.HasText("重试") || tt.HasText("防护已生效") || tt.HasText("启用…") {
 		t.Fatal(tt.Texts())
 	}
@@ -537,11 +506,9 @@ func TestWindowsPanelAndEditorShareConfirmations(t *testing.T) {
 			c.Observe(m.Update)
 			panel := ui.NewTester(m.Panel, 960, 710)
 			click(t, panel, "Block log…")
-			click(t, panel, "Details")
 			if logs != 1 || !panel.HasText("Windows (WFP)") || panel.HasText("Watch service") {
 				t.Fatal(logs, panel.Texts())
 			}
-			click(t, panel, "Overview")
 			click(t, panel, "Manage direct list")
 			panel.Key(ui.Cmd, ui.KeyF)
 			panel.Advance(time.Second)
@@ -715,39 +682,20 @@ func TestWindowsGeoIPButtons(t *testing.T) {
 	}
 }
 
-func TestScoreSettingsAndAlerts(t *testing.T) {
-	for _, view := range []string{"windows", "macos"} {
-		m, tt := setup(t, view, "zh", 3)
-		click(t, tt, "评分详情")
-		click(t, tt, "评分设置…")
-		tt.Resize(960, 850)
-		tt.Frame()
-		click(t, tt, "保存设置")
-		if !tt.HasText("请检查公网 IPv4（两个地址须不同）和两位地区代码。") {
-			t.Fatal(tt.Texts())
-		}
-		for _, input := range [][2]string{{"预期出口 IPv4", "1.1.1.1"}, {"预期国家或地区", "us"}, {"AbuseIPDB Key", "dummy"}} {
-			tt.Focus("输入" + input[0])
-			tt.Type(input[1])
-		}
-		click(t, tt, "保存设置")
-		tt.Frame()
-		if m.Options.Peek().ScoreSettings.Country != "US" || m.scoreKeys.Abuse != "dummy" || m.state.Peek().Scoring || !tt.HasText("检测 IP") || !tt.HasText("检测遵循系统路由") {
-			t.Fatal(tt.Texts())
-		}
-		st := m.Control.State()
-		st.Score = client.ScoreResult{IP: "8.8.8.8", Unexpected: true, Checked: time.Now()}
-		m.Update(st)
-		tt.Frame()
-		if !tt.HasText("警告 · 未评分") {
-			t.Fatal(tt.Texts())
-		}
-		st.Score.Direct = true
-		st.Score.Grade = client.ScoreDanger
-		m.Update(st)
-		tt.Frame()
-		if !tt.HasText("危险") {
-			t.Fatal(tt.Texts())
-		}
+func TestPauseDurationDialog(t *testing.T) {
+	m, tt := setup(t, "macos", "zh", 3)
+	click(t, tt, "暂停防护")
+	tt.Advance(time.Second)
+	if !tt.HasText("暂停防护？") || !tt.HasText("15 分钟") || !tt.HasText("1 小时") || !tt.Focused("取消") {
+		t.Fatal(tt.Texts())
+	}
+	click(t, tt, "30 分钟")
+	tt.Frame()
+	if p := m.Control.State().Prompt; p == nil || p.Minutes != 30 || !tt.HasText("允许直接连接 30 分钟？") {
+		t.Fatal(p, tt.Texts())
+	}
+	click(t, tt, "取消")
+	if m.Control.State().Prompt != nil {
+		t.Fatal("pause cancel failed")
 	}
 }

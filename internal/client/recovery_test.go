@@ -11,8 +11,17 @@ type simulatedRecovery struct {
 	report RecoveryReport
 }
 
-func (h *simulatedRecovery) InspectNode(context.Context, string, bool) (RecoveryReport, Status, Whitelist) {
-	return h.report, Status{State: "healthy", WatchService: "loaded"}, Whitelist{Networks: []string{"9.9.9.9/32"}}
+func (h *simulatedRecovery) ValidNodeDomain(name string) bool { return name == h.report.Host }
+
+func (h *simulatedRecovery) InspectNode(_ context.Context, host string, discover bool) (RecoveryReport, Status, Whitelist) {
+	r := h.report
+	if discover {
+		if host != "" {
+			panic("unexpected hostname during discovery")
+		}
+		r.Host, r.Results = "", nil
+	}
+	return r, Status{State: "healthy", WatchService: "loaded"}, Whitelist{Networks: []string{"9.9.9.9/32"}}
 }
 func (h *simulatedRecovery) SetFollow(context.Context, string, bool) (Whitelist, error) {
 	panic("unexpected write")
@@ -34,16 +43,16 @@ func TestRecoveryNoImplicitWrites(t *testing.T) {
 		}
 	}
 	c.ConfigureRecovery(RecoveryOptions{Node: h.report.Host})
-	c.DiagnoseNode(true)
+	c.DiagnoseNode("", true)
 	next()
-	if r := c.state.Recovery; r == nil || r.Issue() != "denied" || len(r.Nodes) != 1 {
+	if r := c.state.Recovery; r == nil || r.Host != "" || len(r.Results) != 0 || len(r.Nodes) != 1 {
 		t.Fatal(r)
 	}
 	// Non-discovery checks should preserve previously discovered nodes.
 	h.report.Nodes = nil
-	c.DiagnoseNode(false)
+	c.DiagnoseNode(h.report.Host, false)
 	next()
-	if r := c.state.Recovery; r == nil || len(r.Nodes) != 1 {
+	if r := c.state.Recovery; r == nil || r.Issue() != "denied" || len(r.Nodes) != 1 {
 		t.Fatal("lost discovered nodes:", r)
 	}
 	c.Request(FollowNode, "other.example.org")
@@ -55,7 +64,7 @@ func TestRecoveryNoImplicitWrites(t *testing.T) {
 		t.Fatal("confirmation missing")
 	}
 	c.Cancel()
-	c.DiagnoseNode(false)
+	c.DiagnoseNode(h.report.Host, false)
 	c.ConfigureRecovery(RecoveryOptions{})
 	next()
 	if c.state.Recovery != nil || c.state.Inspecting {
@@ -66,6 +75,26 @@ func TestRecoveryNoImplicitWrites(t *testing.T) {
 		if c.state.Can(a) {
 			t.Fatal("repair allowed while paused", a)
 		}
+	}
+}
+
+func TestLookupScope(t *testing.T) {
+	const host = "node.example.org"
+	r := RecoveryReport{Host: host, Network: true, ReaderOK: true, RulesOK: true,
+		Results:  []NodeCheck{{"8.8.8.8", "allow_direct"}},
+		Followed: map[string][]string{"other.example.org": nil}, WatchStopped: true}
+	if issue := r.Issue(); issue != "allowed" {
+		t.Fatal("another domain obscured lookup", issue)
+	}
+	r.Results = append(r.Results, NodeCheck{"1.1.1.1", "deny_egress"})
+	s := State{Mac: true, Recovery: &r}
+	for _, ip := range []string{"8.8.8.8/32", "9.9.9.9/32", "1.1.1.0/24"} {
+		if _, ok := s.recoveryTarget(Confirmation{Action: Add, CIDR: ip}); ok {
+			t.Fatal("unrelated edit would repeat DNS lookup", ip)
+		}
+	}
+	if target, ok := s.recoveryTarget(Confirmation{Action: Add, CIDR: "1.1.1.1/32"}); !ok || target != host {
+		t.Fatal(target, ok)
 	}
 }
 
@@ -85,65 +114,5 @@ func TestRecoveryIssues(t *testing.T) {
 	report.Paused = true
 	if got := report.Issue(); got != "paused" {
 		t.Fatal(got)
-	}
-}
-
-type reconnectMac struct {
-	Mac
-	started chan context.Context
-}
-
-func (h *reconnectMac) WatchReconnect(ctx context.Context, report func(ReconnectReport)) {
-	h.started <- ctx
-	report(ReconnectReport{Closed: 1})
-	<-ctx.Done()
-}
-
-func TestFastReconnectLifecycle(t *testing.T) {
-	h := &reconnectMac{started: make(chan context.Context, 2)}
-	q := make(chan func(), 2)
-	c := &Controller{unix: h, state: State{Mac: true, Status: Status{State: "healthy"}}, dispatch: func(fn func()) { q <- fn }}
-	defer c.Close()
-	c.ConfigureRecovery(RecoveryOptions{})
-	if c.cancelReconnect != nil {
-		t.Fatal("reconnect enabled by default")
-	}
-	c.ConfigureRecovery(RecoveryOptions{FastReconnect: true})
-	next := func() context.Context {
-		select {
-		case ctx := <-h.started:
-			return ctx
-		case <-time.After(time.Second):
-			t.Fatal("monitor not started")
-		}
-		return nil
-	}
-	first := next()
-	c.state.Busy = Pause
-	c.publish()
-	if first.Err() == nil {
-		t.Fatal("pause did not cancel monitor")
-	}
-	select {
-	case fn := <-q:
-		fn()
-	case <-time.After(time.Second):
-		t.Fatal("missing callback")
-	}
-	if c.state.Reconnect.Closed != 0 {
-		t.Fatal("stale report")
-	}
-	c.state.Busy = Idle
-	c.publish()
-	second := next()
-	c.ConfigureRecovery(RecoveryOptions{})
-	if second.Err() == nil {
-		t.Fatal("setting did not cancel monitor")
-	}
-	c.ConfigureRecovery(RecoveryOptions{FastReconnect: true})
-	third := next()
-	c.Close()
-	if third.Err() == nil {
-		t.Fatal("quit did not cancel monitor")
 	}
 }

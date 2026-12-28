@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"clatch-gateway/internal/client"
+	"clatch-gateway/internal/policy"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,6 +23,8 @@ type recoveryMac struct {
 	testMac
 	client.RecoveryHost // A write or inspection before confirmation fails the test.
 }
+
+func (recoveryMac) ValidNodeDomain(name string) bool { return policy.ValidNodeDomain(name) }
 
 func (h recoveryMac) RepairRules(context.Context) (client.Status, error) {
 	return client.Status{}, client.ErrCancelled
@@ -44,11 +47,11 @@ func TestDetachedGuardRecovery(t *testing.T) {
 	}
 	m := New(c)
 	c.Observe(m.Update)
-	tt := ui.NewTester(m.Panel, 760, 580)
+	tt := ui.NewTester(m.Panel, 760, 960)
 	c.Request(client.Refresh, "")
 	next()
 	tt.Frame()
-	if !tt.HasText("防护未生效") || tt.HasText("打开启用向导") || strings.Contains(strings.Join(tt.Texts(), " "), "ALTQ") || c.State().Locked() {
+	if !tt.HasText("防护未生效") || tt.HasText("打开启用向导") || !tt.HasText("utun1024") || !strings.Contains(strings.Join(tt.Texts(), "\n"), strings.Join(status.Issues, "\n")) || c.State().Locked() {
 		t.Fatal(tt.Texts())
 	}
 	click(t, tt, "恢复防护…")
@@ -65,12 +68,6 @@ func TestDetachedGuardRecovery(t *testing.T) {
 	if !tt.HasText("已取消授权。") || !tt.HasText("恢复防护…") {
 		t.Fatal(tt.Texts())
 	}
-	click(t, tt, "查看详情")
-	tt.Frame()
-	if !strings.Contains(strings.Join(tt.Texts(), "\n"), strings.Join(status.Issues, "\n")) || !tt.HasText("utun1024") {
-		t.Fatal(tt.Texts())
-	}
-	m.Navigate(Overview)
 	for _, s := range []client.Status{
 		{State: "degraded", CanResume: true, Verify: status.Verify},
 		{State: "pending", Verify: status.Verify},
@@ -90,17 +87,17 @@ func TestDetachedGuardRecovery(t *testing.T) {
 
 func TestRecoveryView(t *testing.T) {
 	m, tt := setup(t, "macos", "zh", 3)
-	m.Navigate(Recovery)
-	tt.Resize(880, 970)
+	tt.Resize(880, 1080)
 	tt.Frame()
-	if !tt.HasText("检查") || !tt.HasText("自动检测节点") {
+	if !tt.HasText("查询") || !tt.HasText("本机所有网络接口") || !tt.HasText("放行的代理隧道") || tt.HasText("从代理节点选择…") {
 		t.Fatal(tt.Texts())
 	}
-	if tt.HasText("代理端口") || tt.HasText("保存并返回") || tt.HasText("切换网络时快速重连 Clash Verge") {
+	if tt.HasText("代理端口") || tt.HasText("保存并返回") || tt.HasText("切换网络时清理旧代理连接") || tt.HasText("出口 IP 评分") {
 		t.Fatal("removed controls still rendered:", tt.Texts())
 	}
 	st := m.Control.State()
 	st.Status.WatchService = "loaded"
+	m.address.Set("node.example.org")
 	st.Recovery = &client.RecoveryReport{Checked: time.Now(), Host: "node.example.org", Network: true, ReaderOK: true, RulesOK: true, Nodes: []string{"node.example.org"}, Results: []client.NodeCheck{{IP: "192.0.2.8", Decision: "deny_egress"}}}
 	m.Update(st)
 	tt.Advance(time.Second)
@@ -117,29 +114,12 @@ func TestRecoveryView(t *testing.T) {
 	}
 }
 
-func TestFastReconnectOptIn(t *testing.T) {
+func TestNetworkChangesAreHandledByWatchService(t *testing.T) {
 	m, tt := setup(t, "macos", "zh", 3)
 	m.Navigate(Settings)
 	tt.Resize(880, 1100)
-	tt.Frame()
-	if m.Options.Peek().Recovery.FastReconnect {
-		t.Fatal("unexpected default")
-	}
-	click(t, tt, "切换网络时快速重连 Clash Verge")
-	tt.Frame()
-	if o := m.Options.Peek().Recovery; !o.FastReconnect {
-		t.Fatal(o)
-	}
-	st := m.Control.State()
-	st.Reconnect = client.ReconnectReport{When: time.Now(), From: "en0", To: "en9", Candidates: 5, Closed: 5, Elapsed: 154 * time.Millisecond}
-	m.Update(st)
 	tt.Advance(time.Second)
-	if text := strings.Join(tt.Texts(), " "); !strings.Contains(text, "en0 → en9") || !strings.Contains(text, "154 ms") {
-		t.Fatal(text)
-	}
-	click(t, tt, "切换网络时快速重连 Clash Verge")
-	tt.Frame()
-	if m.Options.Peek().Recovery.FastReconnect {
-		t.Fatal("did not disable")
+	if !tt.HasText("网络变化时自动核验防护") || tt.HasText("旧代理连接") || tt.HasText("快速重连") || tt.HasText("Clash Verge") || tt.HasText("出口 IP 评分") {
+		t.Fatal(tt.Texts())
 	}
 }

@@ -36,7 +36,7 @@ func TestCaptionControlsAndNavigationAtMinimumSize(t *testing.T) {
 				for _, choice := range []struct {
 					key  ui.Key
 					page Page
-				}{{ui.Key3, Diagnostics}, {ui.KeyComma, Settings}, {ui.Key1, Overview}} {
+				}{{ui.Key2, Addresses}, {ui.KeyComma, Settings}, {ui.Key1, Overview}} {
 					tt.Key(ui.Cmd, choice.key)
 					tt.Frame()
 					if m.page.Peek() != choice.page {
@@ -53,14 +53,14 @@ func TestCaptionControlsAndNavigationAtMinimumSize(t *testing.T) {
 
 func TestLinuxNavigationDoesNotTriggerAuthorization(t *testing.T) {
 	m, tt := setup(t, "linux", "zh", 3)
+	if tt.HasText("拦截日志…") || !tt.HasText("网关接口") || m.Control.State().Locked() {
+		t.Fatal(tt.Texts())
+	}
 	click(t, tt, "直连名单")
 	if m.Control.State().Locked() || !tt.HasText("点击刷新") || tt.HasText("批量编辑") {
 		t.Fatal(tt.Texts())
 	}
-	click(t, tt, "诊断")
-	if tt.HasText("拦截日志…") || !tt.HasText("网关接口") || m.Control.State().Locked() {
-		t.Fatal(tt.Texts())
-	}
+	click(t, tt, "防护")
 	click(t, tt, "核验规则")
 	if m.Control.State().Busy != client.AuthorizeStatus {
 		t.Fatal(m.Control.State())
@@ -81,6 +81,9 @@ func TestAppearanceChangesOnlyFromUserAction(t *testing.T) {
 	if calls != 0 {
 		t.Fatal("changed preferences on render")
 	}
+	if tt.HasText("Open setup") || tt.HasText("Exit IP score") || tt.HasText("Pause protection") {
+		t.Fatal("removed controls still rendered in Settings:", tt.Texts())
+	}
 	click(t, tt, "Dark")
 	if calls != 1 || m.Options.Peek().Theme != "dark" {
 		t.Fatal(calls, m.Options.Peek())
@@ -93,10 +96,6 @@ func TestAppearanceChangesOnlyFromUserAction(t *testing.T) {
 	click(t, tt, "Start Clatch at login")
 	if calls != 3 || !m.Options.Peek().Login || tt.HasText("cannot save") {
 		t.Fatal(calls, m.Options.Peek())
-	}
-	click(t, tt, "Open setup")
-	if !tt.HasText("Review existing protection") || tt.HasText("Preview changes") {
-		t.Fatal(tt.Texts())
 	}
 }
 
@@ -149,7 +148,12 @@ func TestIconSwitchesAreIndependent(t *testing.T) {
 }
 
 func TestLookupPrefillNeverEditsPolicy(t *testing.T) {
-	m, tt := setup(t, "diagnostics", "zh", 3)
+	m, tt := setup(t, "macos", "zh", 3)
+	m.address.Set("203.0.113.8")
+	st := m.Control.State()
+	st.Explanation = &client.Explanation{Address: "203.0.113.8", Decision: "deny_egress", Live: true}
+	m.Update(st)
+	tt.Resize(960, 900)
 	click(t, tt, "前往直连名单")
 	if m.page.Peek() != Addresses || m.entry.Peek() != "203.0.113.8" || m.Control.State().Busy != client.List {
 		t.Fatal(m.Control.State())
@@ -187,7 +191,8 @@ func TestMacStartupGuidance(t *testing.T) {
 	if !tt.HasText("未检测到 TUN 代理") || !tt.HasText("预计结束时间") || tt.HasText("No active proxy") {
 		t.Fatal(tt.Texts())
 	}
-	m.Navigate(Diagnostics)
+	m.Navigate(Overview)
+	tt.Resize(960, 1000)
 	tt.Frame()
 	if !tt.HasText("No active proxy") || len(tt.Untracked()) != 0 {
 		t.Fatal(tt.Texts(), tt.Untracked())
@@ -238,7 +243,7 @@ func TestSetupPreviewAndSafeCancellation(t *testing.T) {
 
 func TestComponentUpdateDoesNotMaskGuardState(t *testing.T) {
 	m, tt := setup(t, "macos", "zh", 3)
-	tt.Resize(760, 580)
+	tt.Resize(760, 900)
 	st := m.Control.State()
 	st.Components = client.Components{
 		Target: "v0.11.0",
@@ -267,7 +272,7 @@ func TestComponentUpdateDoesNotMaskGuardState(t *testing.T) {
 	}
 	m.Navigate(Settings)
 	tt.Frame()
-	if !tt.HasText("本机组件") || !tt.HasText("Clatch Sentinel（哨兵）  v0.11.0") || len(tt.Untracked()) != 0 {
+	if !tt.HasText("本机组件") || !tt.HasText("Clatch Sentinel（哨兵）  v0.11.0") || tt.HasText("重新核验") || len(tt.Untracked()) != 0 {
 		t.Fatal(tt.Texts(), tt.Untracked())
 	}
 }
