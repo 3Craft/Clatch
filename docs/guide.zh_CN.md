@@ -119,6 +119,18 @@ clatch resume                       # 立即恢复防护，同时恢复已暂停
 
 在 Linux systemd 网关、OpenWrt 路由器和 macOS 主机上，`clatch pause` 用法相同，暂停期间仍保留 `systemd` 的服务依赖、UCI 的 `netifd` 协议配置和 `launchd` 的监控循环。默认仅暂停出口防护 15 分钟。暂停状态只保存在临时运行时目录，重启后恢复默认阻断。用 `--for <duration>` 可调整自动恢复前的等待时间，`--until-resume` 可暂停至手动恢复，`--persist` 可在重启后保留暂停状态。加上 `--stop-capture` 还会暂停 Clatch 管理的 TPROXY/TUN 流量接管，执行 `clatch resume` 时一并恢复。
 
+### 查询一条出站连接
+
+```sh
+clatch explain 192.168.1.1 --proto udp --port 53 --source-port 54321 --interface en0 --json
+clatch explain 192.168.1.1 --proto tcp --port 443 --interface en0 --live
+clatch windows explain 192.0.2.1 --config windows.json --proto tcp --port 443
+```
+
+只传 IP 可查地址范围。TCP 或 UDP 查询须提供目标端口，源端口和出口接口可选。Mac 上的回环接口和已信任的隧道优先于直连名单。启用局域网 DNS 保护时，局域网的 TCP 和 UDP 53、853 端口会在局域网放行、指定 DNS 上游和直连名单之前被阻断。只知道地址时，端口例外可能需要补充信息。
+
+`verdict` 来自配置，`config_origins` 在能识别时列出静态名单、GeoIP、节点同步或 Windows 回环授权。加 `--live` 后可看 `live_verdict` 和 `live_matches_config`。Mac 读取 PF 直连表，查询 utun 时还对照已加载的隧道，其他条件按配置推算。Linux 读取 TCX 策略。Windows 命令离线评估受保护网卡的配置，端口不会改变其判定。查询不会连接该 IP，也无法证明整套内核规则、路由或已有连接的状态。
+
 <a id="health"></a>
 
 ### 健康探测（`health.json`）
@@ -147,6 +159,8 @@ clatch resume                       # 立即恢复防护，同时恢复已暂停
 <a id="whitelist"></a>
 
 ### 直连白名单与中国 IP 段（CN GeoIP）更新
+
+删除条目或在 Mac 上停止域名同步前，可运行 `clatch whitelist remove 192.0.2.1/32 --json` 或 `clatch whitelist unfollow node.example.org --json`，用实际条目替换示例。省略 `--apply` 只预览。`impact.revoked_ipv4` 统计将失去直连名单授权的 IPv4 地址数，`retained_ipv4` 统计仍由其他来源覆盖的地址，`entries[].covered_by` 列出覆盖来源。每个地址只计一次。桌面端使用当前名单快照或 Windows 草稿，无法估算时会提示。实际应用前名单仍可能变化，预览不检查系统规则、路由或活动连接。
 
 在 Linux systemd 网关、使用路由模式 WAN 的 OpenWrt 路由器和 macOS 主机上，`clatch whitelist` 默认只预览变更。添加 `--apply` 后，Clatch 会以原子方式更新 `policy.json`、当前生效的 eBPF/nftables 或 PF 防护规则，以及正在使用的 TPROXY/TUN 流量接管表。
 
@@ -240,7 +254,11 @@ clatch policy commit /etc/clatch/config.json /root/policy-tx
 
 **防护**页在一屏内呈现防护状态、连接检查、地址查询和系统规则。**核验规则** 读取系统状态。**检查连接** 单独发起 DNS 和 HTTPS 请求，默认目标为 `www.baidu.com` 和 `ip.fm`，部分平台支持配置其他目标。策略可能按预期阻断直连测试，代理访问也可能因缺少出口证据而显示“未检查”。请结合常用应用的实际表现判断。
 
-在 **防护 → 这个地址能直连吗？** 输入单个 IPv4，查看规则是否允许直连。Mac 和 Linux 对照当前规则及配置，Windows 使用含未应用改动的草稿。点 **前往直连名单** 只会填入地址。放行范围覆盖所有应用和端口，Linux 上也会影响网关后的设备。
+在 **防护 → 这个地址能直连吗？** 输入 IPv4 或 IPv6。选 TCP 或 UDP 后填写目标端口，即可查询一条连接。Mac 和 Linux 对照当前规则及配置，Windows 使用含未应用改动的草稿。点 **前往直连名单** 只会填入地址。放行范围覆盖所有应用和端口，Linux 上也会影响网关后的设备。
+
+Mac 的**系统规则**会列出 PF 已放行的所有代理隧道。如果检测到的隧道与系统规则不一致，以已加载的规则为准。显示“无”表示已核实没有放行的隧道，“—”表示无法确认。
+
+Mac 和 Windows 的**拦截日志**可以切到**聚合视图**。搜索先筛选原始事件，再按进程与 PID、源 IP、目标 IP 和端口、协议、接口、规则和筛选器标识分组。源端口不同的重试可合并。**明细**显示组内事件，**查询规则**使用最新匹配事件，缺少端口时只查 IP。历史拦截和现行规则分开展示，Windows 查询使用草稿。计数仅限当前窗口保留的最近 500 条记录。
 
 Mac 还可以输入完整域名。点击 **查询** 或按回车后，Clatch 通过系统 DNS 获取公网 IPv4，逐个显示直连规则的判定。若解析结果包含非公网地址、Fake-IP 或超过 8 个地址，Clatch 不会据此判断。查询不会保存域名或修改规则，也无法证明网站可用。
 

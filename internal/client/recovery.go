@@ -2,7 +2,6 @@ package client
 
 import (
 	"context"
-	"maps"
 	"net/netip"
 	"slices"
 	"strings"
@@ -115,7 +114,7 @@ func (c *Controller) ConfigureRecovery(opts RecoveryOptions) {
 // also support local addresses and never need DNS.
 func (c *Controller) LookupHost(raw string) string {
 	raw = strings.TrimSpace(raw)
-	if ip, err := netip.ParseAddr(raw); err == nil && ip.Is4() {
+	if ip, err := netip.ParseAddr(raw); err == nil && ip.Zone() == "" && !ip.Is4In6() {
 		return ip.String()
 	}
 	name := strings.TrimSuffix(strings.ToLower(raw), ".")
@@ -206,11 +205,8 @@ func (c *Controller) DiagnoseNode(node string, discover bool) {
 				c.state.invalidate()
 			}
 			if list.Networks != nil {
-				if c.state.Networks == nil {
-					c.state.setWhitelist(list)
-				} else {
-					c.state.FollowedNodes = maps.Clone(list.FollowedNodes)
-				}
+				// Node and static permissions must come from one snapshot.
+				c.state.setWhitelist(list)
 			}
 			c.state.Recovery = &report
 			c.publish()

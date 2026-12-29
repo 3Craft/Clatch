@@ -191,6 +191,19 @@ func (Driver) Stats(_ context.Context, cfg policy.LoadedConfig) (engine.StatsRep
 	}, nil
 }
 
+func (Driver) ExplainTunnels(cfg policy.MacOSConfig) ([]string, []string, error) {
+	// The direct table was already checked by ExplainLive. Inspect the
+	// attachment too, since a detached anchor can still contain pass rules.
+	v, err := verifyConfig("", cfg, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !v.PFEnabled || !v.MainAnchorChecked || !v.MainAnchorAttached || v.AnchorTUNDevices == nil {
+		return nil, nil, errors.New("cannot verify active PF tunnel rules")
+	}
+	return v.DetectedTUNDevices, v.AnchorTUNDevices, nil
+}
+
 func (Driver) ExplainLive(_ context.Context, cfg policy.LoadedConfig, addr netip.Addr) (policy.Verdict, error) {
 	return ExplainLive(addr, *cfg.MacOS)
 }

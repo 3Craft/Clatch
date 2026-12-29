@@ -34,6 +34,7 @@ type Model struct {
 	JustUpdated                   bool
 	OpenLog                       func()
 	query                         ui.Element
+	flow                          flowForm
 	Blocks                        *BlockView
 	page                          *ui.Signal[Page]
 	nodeImportOpen                *ui.Signal[bool]
@@ -50,7 +51,7 @@ type Model struct {
 func New(c *client.Controller) *Model {
 	state := c.State()
 	m := &Model{
-		Control: c, state: ui.NewSignal(&state), page: ui.NewSignal(Overview),
+		Control: c, state: ui.NewSignal(&state), page: ui.NewSignal(Overview), flow: newFlowForm(),
 		nodeImportOpen: ui.NewSignal(false), nodeFilter: ui.NewSignal(""),
 		proxy: ui.NewSignal(""), address: ui.NewSignal(""), entry: ui.NewSignal(""), search: ui.NewSignal(""),
 		selected: ui.NewSignal(whitelistRow{}), bulk: ui.NewSignal(false),

@@ -69,6 +69,10 @@ func TestReaderAccess(t *testing.T) {
 		{"explain 192.0.2.1/32", uid, uid}, {"explain 192.0.2.1\n", uid, uid},
 		{"explain 010.0.0.1", uid, uid}, {"explain 255.255.255.255x", uid, uid},
 		{"explain --config /tmp/a", uid, uid}, {"explain host.example", uid, uid},
+		{"flow 192.0.2.1 udp 53 0 en0", uid + 1, uid},
+		{"flow 192.0.2.1 udp 53 0 en0", uid, uid + 1},
+		{"flow 192.0.2.1 udp 53 0 --json", uid, uid},
+		{"flow 192.0.2.1 udp 53 0 en0\n", uid, uid},
 	} {
 		calls := 0
 		_, err := roundTripReader(t, tc.action, tc.clientUID, tc.serverUID, func(context.Context, string) ([]byte, error) {
@@ -118,12 +122,46 @@ func TestReaderExplanation(t *testing.T) {
 		}
 		return r, err
 	}}
-	want := client.Explanation{Address: "203.0.113.9", Decision: "deny_egress", Live: true, Mismatch: true}
+	want := client.Explanation{Address: "203.0.113.9", Decision: "deny_egress", ConfigDecision: "allow_direct", ConfigPrefix: "203.0.113.0/24", Live: true, Mismatch: true}
 	if got, err := h.Explain(t.Context(), netip.MustParseAddr(want.Address)); err != nil || got != want {
 		t.Fatalf("projected explanation: %+v, %v", got, err)
 	}
 	if _, err := h.Explain(t.Context(), netip.MustParseAddr("203.0.113.8")); !errors.Is(err, client.ErrReaderQuery) {
 		t.Fatalf("accepted different address: %v", err)
+	}
+}
+
+func TestReaderFlowUsesExactConnection(t *testing.T) {
+	uid := uint32(os.Geteuid())
+	ip := netip.MustParseAddr("192.168.1.1")
+	flow := client.Flow{Protocol: "udp", Port: 53, SourcePort: 50123, Interface: "en0"}
+	v := map[string]any{"address": ip.String(), "decision": "deny_lan_dns", "matched_prefix": "192.168.0.0/16", "explanation": "private reason"}
+	report := map[string]any{"mode": "macos", "live": true, "live_matches_config": true, "flow": flow, "verdict": v, "live_verdict": v, "config": "/private/config"}
+	h := Host{query: func(_ context.Context, action string) (reply, error) {
+		raw := encode(t, report)
+		r, err := roundTripReader(t, action, uid, uid, func(_ context.Context, verb string) ([]byte, error) {
+			if verb != "flow 192.168.1.1 udp 53 50123 en0" {
+				t.Errorf("wrong request %q", verb)
+			}
+			return raw, nil
+		})
+		if bytes.Contains(encode(t, r), []byte("private")) {
+			t.Fatal("private report field reached the client")
+		}
+		return r, err
+	}}
+	got, err := h.ExplainFlow(t.Context(), ip, flow)
+	if err != nil || got.Decision != "deny_lan_dns" || got.Flow != flow || got.Mismatch || !got.Live || got.Prefix != "192.168.0.0/16" {
+		t.Fatal(got, err)
+	}
+	v["decision"] = "allow_tun"
+	if _, err := h.ExplainFlow(t.Context(), ip, flow); !errors.Is(err, client.ErrReaderQuery) {
+		t.Fatal("accepted a tunnel on en0", err)
+	}
+	v["decision"] = "deny_lan_dns"
+	delete(report, "flow")
+	if _, err := h.ExplainFlow(t.Context(), ip, flow); !errors.Is(err, client.ErrReaderQuery) {
+		t.Fatal("accepted address-only reply", err)
 	}
 }
 

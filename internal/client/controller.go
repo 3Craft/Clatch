@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/winguard"
 )
 
@@ -50,8 +51,10 @@ const (
 
 type Confirmation struct {
 	Action     Action
+	Impact     *policy.RevocationImpact
 	CIDR       string
 	Address    netip.Addr
+	Flow       policy.Flow
 	Summary    string
 	GeoIP      GeoIPSelection
 	Minutes    int
@@ -96,11 +99,12 @@ type State struct {
 
 	// Only custom entries can be edited. An empty slice is a loaded
 	// GeoIP-only list, while nil indicates no successful read.
-	Networks      []string
-	FollowedNodes map[string][]string
-	GeoIPCodes    []string
-	GeoIP         GeoIPSelection
-	GeoIPResult   *GeoIPResult
+	Networks         []string
+	FollowedNodes    map[string][]string
+	geoIPNodeMatches map[string]bool
+	GeoIPCodes       []string
+	GeoIP            GeoIPSelection
+	GeoIPResult      *GeoIPResult
 }
 
 func (s State) Windows() bool { return !s.Mac && !s.Linux }
@@ -192,6 +196,7 @@ type Controller struct {
 	settings       Settings
 	unix           Unix
 	cancelCheck    context.CancelFunc
+	lookupFlow     policy.Flow
 	updater        DesktopUpdater
 	cancelUpdate   context.CancelFunc
 	recovery       recoverySession
@@ -361,6 +366,7 @@ func (s *State) setWhitelist(w Whitelist) {
 	s.Explanation = nil
 	s.Networks, s.GeoIPCodes = w.Networks, w.GeoIPCodes
 	s.FollowedNodes = maps.Clone(w.FollowedNodes)
+	s.geoIPNodeMatches = maps.Clone(w.GeoIPNodeMatches)
 	s.GeoIP = GeoIPSelection{Preset: w.UpdatePreset(), StateSHA256: w.GeoIPStateSHA256}
 }
 
@@ -389,6 +395,14 @@ func (s *State) setStatus(status Status) {
 // Protection changes use a confirmation tied to the exact request. Installing
 // the bundled tools uses the system administrator prompt as its confirmation.
 func (c *Controller) Request(a Action, value string) {
+	c.request(a, value, policy.Flow{})
+}
+
+func (c *Controller) ExplainFlow(ip netip.Addr, flow policy.Flow) {
+	c.request(ExplainAddress, ip.String(), flow)
+}
+
+func (c *Controller) request(a Action, value string, flow policy.Flow) {
 	s := &c.state
 	if c.closed || !s.Can(a) {
 		return
@@ -430,7 +444,12 @@ func (c *Controller) Request(a Action, value string) {
 				return
 			}
 			p.Summary = value
+			if a == UnfollowNode {
+				p.Impact = s.unfollowImpact(value)
+			}
 		}
+	case RemoveGeoIP:
+		p.Impact = draftImpact(s.WindowsCN, s.Draft, nil)
 	case UpdateGeoIP:
 		p.GeoIP = s.GeoIP
 	case Apply:
@@ -461,6 +480,9 @@ func (c *Controller) Request(a Action, value string) {
 				c.publish()
 				return
 			}
+			// Static ranges in a Unix policy are disjoint. Only a
+			// separately owned dynamic address can still overlap this row.
+			p.Impact, _ = policy.PreviewRevocation([]string{cidr}, policy.DirectSources{Nodes: s.FollowedNodes})
 		}
 		if s.Windows() {
 			next, cover, err := editDraft(s.Draft, cidr, a == Delete)
@@ -477,6 +499,7 @@ func (c *Controller) Request(a Action, value string) {
 				c.Edit(next)
 				return
 			}
+			p.Impact = draftImpact([]string{cidr}, next, s.WindowsCN)
 		}
 	case Pause:
 		minutes, err := Minutes(s.MinutesText)
@@ -507,17 +530,13 @@ func (c *Controller) Request(a Action, value string) {
 		s.LookupAddress = strings.TrimSpace(value)
 		ip, err := netip.ParseAddr(s.LookupAddress)
 		s.Explanation = nil
-		if err != nil || !ip.Is4() {
+		if err != nil || ip.Zone() != "" || ip.Is4In6() || !flow.Valid() || s.Windows() && flow.Interface != "" {
 			s.Problem = ErrInput
 			c.publish()
 			return
 		}
-		p.Address = ip
-		if p.Action == Pause && p.Minutes <= 0 {
-			c.state.Problem = ErrMinutes
-			c.publish()
-			return
-		}
+		p.Address, p.Flow = ip, flow
+		c.lookupFlow = flow
 		c.execute(*p)
 		return
 	case CheckConnection, AuthorizeStatus, Resume, Refresh, List:

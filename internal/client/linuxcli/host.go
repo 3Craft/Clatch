@@ -17,6 +17,7 @@ import (
 
 	"clatch-gateway/internal/client"
 	"clatch-gateway/internal/geoip"
+	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/system"
 )
 
@@ -149,14 +150,22 @@ func (h *Host) Check(ctx context.Context) (client.Health, error) {
 }
 
 func (h *Host) Explain(ctx context.Context, addr netip.Addr) (client.Explanation, error) {
-	if !addr.IsValid() || addr.Zone() != "" || addr.Is4In6() {
+	return h.ExplainFlow(ctx, addr, policy.Flow{})
+}
+
+func (h *Host) ExplainFlow(ctx context.Context, addr netip.Addr, flow policy.Flow) (client.Explanation, error) {
+	if !addr.IsValid() || addr.Zone() != "" || addr.Is4In6() || !flow.Valid() {
 		return client.Explanation{}, client.ErrInput
 	}
-	r, err := h.authorize(ctx, "explain", addr.String())
+	args := []string{"explain", addr.String()}
+	if flow != (policy.Flow{}) {
+		args = append(args, flow.Protocol, strconv.Itoa(int(flow.Port)), strconv.Itoa(int(flow.SourcePort)), flow.Interface)
+	}
+	r, err := h.authorize(ctx, args...)
 	if err != nil {
 		return client.Explanation{}, err
 	}
-	if r.Explanation == nil || r.Explanation.Address != addr.String() || !r.Explanation.Live {
+	if r.Explanation == nil || r.Explanation.Address != addr.String() || !r.Explanation.Live || r.Explanation.Flow != flow {
 		return client.Explanation{}, client.ErrReaderQuery
 	}
 	return *r.Explanation, nil

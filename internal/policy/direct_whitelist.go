@@ -19,6 +19,7 @@ type DirectWhitelistRequest struct {
 	Inputs     []string
 	Replace    bool
 	Apply      bool
+	macOS      bool // Only the Mac policy interprets followed node metadata.
 }
 
 // ReloadUplinkResult reports live kernel reload state for one configured uplink.
@@ -58,6 +59,7 @@ type DirectWhitelistResult struct {
 	Added          []string          `json:"added,omitempty"`
 	Removed        []string          `json:"removed,omitempty"`
 	AlreadyCovered []string          `json:"already_covered,omitempty"`
+	Impact         *RevocationImpact `json:"impact,omitempty"`
 	Reload         *ReloadResult     `json:"reload,omitempty"`
 }
 
@@ -173,11 +175,8 @@ func ManageMacOSDirectWhitelist(req DirectWhitelistRequest, reloadFn LiveReloadF
 	if err != nil {
 		return DirectWhitelistResult{}, err
 	}
-	res, err := ManagePolicyFileWhitelist(req, cfg.Policy, reloadFn)
-	if req.Action == "show" {
-		res.FollowedNodes = cfg.FollowedNodes
-	}
-	return res, err
+	req.macOS = true
+	return ManagePolicyFileWhitelist(req, cfg.Policy, reloadFn)
 }
 
 // ManagePolicyFileWhitelist previews or atomically applies changes to any schema-1 policy.json.
@@ -204,6 +203,15 @@ func runPolicyFileWhitelist(req DirectWhitelistRequest, policyPath string, reloa
 		return DirectWhitelistResult{}, err
 	}
 	current := source.Prefixes
+	// Read dynamic and static permissions from the same snapshot, even if a
+	// background sync ran between reading the configuration and its policy.
+	var nodes NodeBindings
+	if req.macOS && (req.Action == "show" || !req.Apply && req.Action == "remove") {
+		nodes, err = readNodes(source)
+		if err != nil {
+			return DirectWhitelistResult{}, err
+		}
+	}
 
 	res := DirectWhitelistResult{
 		Action:        req.Action,
@@ -213,6 +221,7 @@ func runPolicyFileWhitelist(req DirectWhitelistRequest, policyPath string, reloa
 	}
 
 	if req.Action == "show" {
+		res.FollowedNodes = nodes
 		res.HostEntries = hostEntries(current)
 		res.Networks = source.Networks
 		res.Sources = whitelistSources(policyPath, source.Metadata, current)
@@ -302,6 +311,14 @@ func runPolicyFileWhitelist(req DirectWhitelistRequest, policyPath string, reloa
 		return res, nil
 	}
 	if !req.Apply {
+		if req.Action == "remove" {
+			// The canonical static list cannot contain another entry that
+			// overlaps an exact removed prefix. A node can still cover it.
+			res.Impact, err = PreviewRevocation(removed, DirectSources{Nodes: nodes})
+			if err != nil {
+				return DirectWhitelistResult{}, err
+			}
+		}
 		return res, nil
 	}
 

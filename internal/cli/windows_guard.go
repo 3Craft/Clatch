@@ -16,6 +16,8 @@ func runWindowsGuard(args []string) (inspection, error) {
 	}
 	sub := args[0]
 	switch sub {
+	case "explain":
+		return runWindowsExplain(args[1:])
 	case "plan", "apply", "verify", "remove":
 	default:
 		return inspection{}, usageError(commandIndex["windows"].Usage)

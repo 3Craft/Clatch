@@ -99,6 +99,10 @@ func TestHelperRejectsUnexpectedArguments(t *testing.T) {
 		nil, {"uninstall"}, {"status", "--config", "/tmp/other"}, {"pause", "--persist"}, {"pause", "0"},
 		{"pause", "5", "--stop-capture"}, {"show", "--all"}, {"add", "192.0.2.1/16"}, {"remove", "--apply"},
 		{"geoip", "v2fly", "x"}, {"geoip", "https://example.com", strings.Repeat("a", 64)}, {"explain", "--live"},
+		{"explain", "192.0.2.1", "tcp", "443", "0", "--live"},
+		{"explain", "192.0.2.1", "udp", "53", "-1", "eth0"},
+		{"explain", "192.0.2.1", "tcp", "443", "0", "eth0", "--config"},
+		{"explain", "192.0.2.1", "tcp", "0", "0", "eth0"},
 	} {
 		if _, err := run.request(args); err == nil {
 			t.Errorf("accepted %q", args)
@@ -207,6 +211,24 @@ func TestDiagnostics(t *testing.T) {
 	}
 	if result, err := h.Check(t.Context()); err != nil || result.DNS != "ok" || result.Direct != "ok" || result.Proxy != "failed" {
 		t.Fatalf("health: %+v, %v", result, err)
+	}
+}
+
+func TestFlowHelperProjection(t *testing.T) {
+	ip := netip.MustParseAddr("192.0.2.11")
+	v := policy.Verdict{Address: ip.String(), Decision: "deny_egress"}
+	yes := true
+	f := policy.Flow{Protocol: "udp", Port: 53, SourcePort: 51234, Interface: "eth0"}
+	report := engine.ExplainReport{Mode: "single-arm", Live: true, LiveCheck: &v, Verdict: v, LiveMatch: &yes, Flow: f}
+	const cmd = "explain 192.0.2.11 --live --proto udp --port 53 --source-port 51234 --interface eth0"
+	h := helper(t, step{cmd, report})
+	if got, err := h.ExplainFlow(t.Context(), ip, f); err != nil || got.Flow != f || !got.Live || got.Decision != "deny_egress" {
+		t.Fatal(got, err)
+	}
+	report.Flow = policy.Flow{}
+	h = helper(t, step{cmd, report})
+	if _, err := h.ExplainFlow(t.Context(), ip, f); !errors.Is(err, client.ErrReaderQuery) {
+		t.Fatal("accepted a partial address-only response", err)
 	}
 }
 

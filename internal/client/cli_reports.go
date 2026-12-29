@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"clatch-gateway/internal/geoip"
+	"clatch-gateway/internal/policy"
 )
 
 // DecodeHealth projects only completed probes. A failed check still produces
@@ -79,30 +80,67 @@ func DecodeHealth(data []byte) (Health, error) {
 // DecodeExplain requires a live lookup of the requested address and topology.
 // The displayed decision is always the live one, including during drift.
 func DecodeExplain(data []byte, ip netip.Addr, mode string) (Explanation, error) {
+	return DecodeFlow(data, ip, mode, policy.Flow{})
+}
+
+func DecodeFlow(data []byte, ip netip.Addr, mode string, flow policy.Flow) (Explanation, error) {
 	type verdict struct {
-		Address  string `json:"address"`
-		Decision string `json:"decision"`
-		Prefix   string `json:"matched_prefix"`
-		Flags    uint32 `json:"flag_mask"`
+		LANDNSRestricted bool   `json:"lan_dns_restricted"`
+		Address          string `json:"address"`
+		Decision         string `json:"decision"`
+		Prefix           string `json:"matched_prefix"`
+		Flags            uint32 `json:"flag_mask"`
 	}
 	var report struct {
-		Mode    string  `json:"mode"`
-		Live    bool    `json:"live"`
-		Matches *bool   `json:"live_matches_config"`
-		Config  verdict `json:"verdict"`
-		Current verdict `json:"live_verdict"`
+		Flow    policy.Flow         `json:"flow"`
+		Origins policy.GrantOrigins `json:"config_origins"`
+		Mode    string              `json:"mode"`
+		Live    bool                `json:"live"`
+		Matches *bool               `json:"live_matches_config"`
+		Config  verdict             `json:"verdict"`
+		Current verdict             `json:"live_verdict"`
 	}
-	if !ip.IsValid() || ip.Zone() != "" || json.Unmarshal(data, &report) != nil || report.Mode != mode ||
+	if !ip.IsValid() || ip.Is4In6() || ip.Zone() != "" || json.Unmarshal(data, &report) != nil || report.Mode != mode || report.Flow != flow || !flow.Valid() ||
 		(mode != "macos" && mode != "single-arm") || !report.Live || report.Matches == nil || *report.Matches != (report.Current == report.Config) {
 		return Explanation{}, ErrReaderQuery
 	}
 	for _, v := range []verdict{report.Config, report.Current} {
-		if v.Address != ip.String() {
+		if v.Address != ip.String() || v.LANDNSRestricted && (mode != "macos" || v.Decision != "allow_lan" || !ip.Is4() || flow.Protocol != "") {
+			return Explanation{}, ErrReaderQuery
+		}
+		if mode == "macos" && (v.Decision == "allow_local" || v.Decision == "allow_diagnostic" || v.Decision == "deny_egress" && !ip.Is4()) {
 			return Explanation{}, ErrReaderQuery
 		}
 		switch v.Decision {
 		case "allow_local", "allow_lan", "allow_direct", "allow_diagnostic":
 			if v.Prefix == "" {
+				return Explanation{}, ErrReaderQuery
+			}
+		case "deny_lan_dns":
+			if mode != "macos" || !ip.Is4() || v.Prefix == "" || flow.Port != 53 && flow.Port != 853 {
+				return Explanation{}, ErrReaderQuery
+			}
+		case "allow_dhcp":
+			if mode != "macos" || !ip.Is4() || flow.Protocol != "udp" || flow.Port != 67 || flow.SourcePort != 68 {
+				return Explanation{}, ErrReaderQuery
+			}
+		case "allow_dns_upstream":
+			if mode != "macos" || !ip.Is4() || flow.Port == 0 {
+				return Explanation{}, ErrReaderQuery
+			}
+		case "allow_loopback", "allow_awdl", "allow_tun":
+			if mode != "macos" ||
+				v.Decision == "allow_loopback" && flow.Interface != "lo0" ||
+				v.Decision == "allow_awdl" && flow.Interface != "awdl0" && flow.Interface != "llw0" ||
+				v.Decision == "allow_tun" && !flow.TunnelInterface() {
+				return Explanation{}, ErrReaderQuery
+			}
+		case "conditional":
+			if mode != "macos" {
+				return Explanation{}, ErrReaderQuery
+			}
+		case "out_of_scope":
+			if mode != "single-arm" || flow.Interface == "" {
 				return Explanation{}, ErrReaderQuery
 			}
 		case "deny_ipv6":
@@ -120,26 +158,27 @@ func DecodeExplain(data []byte, ip netip.Addr, mode string) (Explanation, error)
 			}
 		}
 	}
+	if report.Origins != (policy.GrantOrigins{}) && (report.Config.Decision != "allow_direct" || report.Origins.Loopback || report.Origins.Node && mode != "macos") {
+		return Explanation{}, ErrReaderQuery
+	}
 	v := report.Current
-	return Explanation{Address: v.Address, Decision: v.Decision, Prefix: v.Prefix, Live: true, Mismatch: !*report.Matches}, nil
+	out := Explanation{Origins: report.Origins, Address: v.Address, Decision: v.Decision, Prefix: v.Prefix, Live: true, Mismatch: !*report.Matches, Flow: flow, LANDNSRestricted: v.LANDNSRestricted}
+	if out.Mismatch {
+		out.ConfigDecision, out.ConfigPrefix = report.Config.Decision, report.Config.Prefix
+	}
+	return out, nil
 }
 
 // DecodeWhitelist accepts only policy fields from the CLI. A verified status
 // must come from a separate status command, never from the whitelist payload.
 func DecodeWhitelist(data []byte, action string) (Whitelist, error) {
 	var result struct {
-		FollowedNodes  map[string][]string `json:"followed_nodes"`
-		Action         string              `json:"action"`
-		Networks       []string            `json:"networks"`
-		Applied        *bool               `json:"applied"`
-		AlreadyCovered []string            `json:"already_covered"`
-		Sources        *struct {
-			GeoIPCodes       []string `json:"geoip_codes"`
-			GeoIPPreset      string   `json:"geoip_preset"`
-			GeoIPSHA256      string   `json:"geoip_sha256"`
-			GeoIPStateSHA256 string   `json:"geoip_state_sha256"`
-			CustomNetworks   []string `json:"custom_networks"`
-		} `json:"sources"`
+		FollowedNodes  map[string][]string      `json:"followed_nodes"`
+		Action         string                   `json:"action"`
+		Networks       []string                 `json:"networks"`
+		Applied        *bool                    `json:"applied"`
+		AlreadyCovered []string                 `json:"already_covered"`
+		Sources        *policy.WhitelistSources `json:"sources"`
 	}
 	if err := json.Unmarshal(data, &result); err != nil {
 		return Whitelist{}, fmt.Errorf("decode clatch whitelist: %w", err)
@@ -168,15 +207,27 @@ func DecodeWhitelist(data []byte, action string) (Whitelist, error) {
 				return Whitelist{}, errors.New("invalid GeoIP code")
 			}
 		}
-		// A custom list must be an ordered subset of the validated policy.
-		i := 0
-		for _, entry := range result.Networks {
-			if i < len(sources.CustomNetworks) && sources.CustomNetworks[i] == entry {
-				i++
-			}
-		}
-		if i != len(sources.CustomNetworks) {
+		managed, ok := sources.ManagedNetworks(result.Networks)
+		if !ok {
 			return Whitelist{}, errors.New("unknown custom network")
+		}
+		// Sentinel never discloses managed prefixes. Only report overlap
+		// for the followed addresses already exposed in this reply.
+		if len(out.FollowedNodes) > 0 {
+			ranges, err := policy.Parse(managed)
+			if err != nil {
+				return Whitelist{}, err
+			}
+			out.GeoIPNodeMatches = make(map[string]bool)
+			for _, ips := range out.FollowedNodes {
+				for _, raw := range ips {
+					ip, err := netip.ParseAddr(raw)
+					if err != nil || !ip.Is4() {
+						return Whitelist{}, ErrReaderQuery
+					}
+					out.GeoIPNodeMatches[raw] = policy.Match(ranges, netip.PrefixFrom(ip, 32))
+				}
+			}
 		}
 		out.Networks, out.GeoIPCodes = sources.CustomNetworks, sources.GeoIPCodes
 		switch sources.GeoIPPreset {

@@ -12,8 +12,7 @@ import (
 func detail(label string, value func() string) {
 	ui.Row().Style(s.Gap(12)).Children(func() {
 		ui.Text(label).Style(caption)
-		ui.Spacer()
-		ui.Text(value).Style(s.FontWeight(s.Semibold), s.MaxLines(2))
+		ui.Text(value).Style(grow, s.TextAlign(s.End), s.FontWeight(s.Semibold))
 	})
 }
 
@@ -48,15 +47,25 @@ func (m *Model) macDetails(l i18n.Locale) {
 		}
 		return t("PF · Disabled", "PF · 已关闭")
 	})
-	detail(t("Allowed proxy tunnel", "放行的代理隧道"), func() string {
-		v := m.state.Get().Status.Verify
-		if v == nil {
+	detail(t("Allowed proxy tunnels", "放行的代理隧道"), func() string {
+		st := m.state.Get().Status
+		v := st.Verify
+		if v == nil || !v.PFEnabled || v.AnchorDetached || st.CanResume {
 			return "—"
 		}
-		if len(v.TUNDevices) > 0 {
-			return strings.Join(v.TUNDevices, ", ")
+		tuns := v.AllowedTUNs
+		// Older Sentinel versions only report detection. A passed verification
+		// proves that the active PF rules and the detected devices agree.
+		if tuns == nil && (st.State == "healthy" || st.State == "pending") {
+			tuns = v.TUNDevices
 		}
-		return t("Not detected", "未检测到")
+		if tuns == nil {
+			return "—"
+		}
+		if len(tuns) == 0 {
+			return t("None", "无")
+		}
+		return strings.Join(tuns, ", ")
 	})
 	report := ui.NewMemo(func() string {
 		st := m.state.Get().Status

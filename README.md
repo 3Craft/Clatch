@@ -43,7 +43,7 @@ For dual-WAN routers with external Mihomo, see [reconnecting TCP after a WAN cha
 
 ## Desktop previews
 
-[macOS](./docs/guide.md#macos-menu), [Windows](./docs/guide.md#windows-desktop) and [Linux single-arm gateways](./docs/guide.md#linux-desktop) share one desktop interface. Verify protection, test a connection or pause from **Overview**. Check an IP under **Diagnostics**. **Direct list** changes take effect after confirmation and authorization on Mac and Linux. Windows keeps a draft until you review and confirm **Apply changes…**.
+[macOS](./docs/guide.md#macos-menu), [Windows](./docs/guide.md#windows-desktop) and [Linux single-arm gateways](./docs/guide.md#linux-desktop) share one desktop interface. Verify protection, test a connection or pause from **Overview**. Check an IP or a TCP or UDP connection under **Protection**. **Direct list** changes take effect after confirmation and authorization on Mac and Linux. Windows keeps a draft until you review and confirm **Apply changes…**.
 
 | macOS overview | Windows direct list | Linux gateway |
 | :---: | :---: | :---: |
@@ -52,6 +52,8 @@ For dual-WAN routers with external Mihomo, see [reconnecting TCP after a WAN cha
 Previews use sample data and show application content only. The OS supplies window controls. See the [desktop build guide](./apps/desktop/README.md).
 
 From v0.14.0, choose **Settings → Check for updates** to [install a newer desktop release and restart](./docs/guide.md#desktop-rollback). Install a current release manually once if you are on an older version.
+
+On Mac and Windows, group **Block log** events by app and connection, inspect the individual events or check the current policy. Preview which addresses retain another grant before removing a direct entry or stopping a node sync.
 
 On macOS, **Clatch Sentinel** gives the app read-only access to protection status, the direct list and block logs. [Update the CLI and Clatch Sentinel](./docs/guide.md#macos-identity) separately from the desktop app in **Overview**.
 
@@ -63,6 +65,7 @@ On Windows, check the protection panel or run `clatch windows verify --config wi
 | --- | --- |
 | Is protection active? | `clatch status` |
 | Do the current rules let me reach this IP directly? | `clatch explain 1.1.1.1 --live` |
+| Would the LAN DNS guard block this query on en0? | `clatch explain 192.168.1.1 --proto udp --port 53 --interface en0` |
 | Are DNS and HTTPS working? | `clatch health` |
 
 To change direct destinations on Linux, OpenWrt or macOS, see [manage the direct whitelist](./docs/guide.md#whitelist). For upgrades, diagnostics and source builds, see the [installation and operations guide](./docs/guide.md).

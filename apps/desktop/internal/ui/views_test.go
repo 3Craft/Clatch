@@ -36,7 +36,7 @@ func (f *fixture) Status(context.Context) (client.Status, error) {
 	if f.status != nil {
 		return *f.status, nil
 	}
-	return client.Status{State: "healthy", WatchService: "absent", Verify: &client.Verification{PFEnabled: true, TUNDevices: []string{"utun2"}, ExpectedNetworks: 128}}, nil
+	return client.Status{State: "healthy", WatchService: "absent", Verify: &client.Verification{PFEnabled: true, TUNDevices: []string{"utun2", "utun1024"}, ExpectedNetworks: 128}}, nil
 }
 func (f *fixture) List(context.Context) (client.Whitelist, error) {
 	return client.Whitelist{Networks: f.networks, GeoIPCodes: []string{"CN"}, GeoIPStateSHA256: strings.Repeat("a", 64)}, nil
@@ -210,6 +210,45 @@ func setup(t *testing.T, view, lang string, n int) (*Model, *ui.Tester) {
 	}
 	tt.SetTitleBar(bar)
 	return m, tt
+}
+
+func TestProtectionSummaryAndConnectionHints(t *testing.T) {
+	for _, view := range []string{"macos", "windows", "linux"} {
+		t.Run(view, func(t *testing.T) {
+			m, tt := setup(t, view, "zh", 3)
+			tt.Resize(960, 960)
+			tt.Frame()
+			for _, removed := range []string{"www.baidu.com", "ip.fm", "直连网段", "管理直连名单", "最近拦截", "公网 IPv6 出站"} {
+				if tt.HasText(removed) {
+					t.Fatalf("unexpected %q on protection page: %q", removed, tt.Texts())
+				}
+			}
+			if !tt.HasText("检查于") || !tt.HasText("直连名单") || !tt.HasText("系统规则") || view != "linux" && !tt.HasText("拦截日志…") {
+				t.Fatal(tt.Texts())
+			}
+			if tt.HasText("放行的代理隧道") != (view == "macos") {
+				t.Fatal("unexpected tunnel visibility", tt.Texts())
+			}
+			checked, ok := tt.Find("这个地址能直连吗？")
+			if !ok {
+				t.Fatal(tt.Texts())
+			}
+			st := *m.state.Peek()
+			st.Health, st.CheckedAt = client.Health{}, time.Time{}
+			m.Update(st)
+			tt.Frame()
+			idle, ok := tt.Find("这个地址能直连吗？")
+			if !ok || idle.Y >= checked.Y || tt.HasText("检查于") || !tt.HasText("未检查") {
+				t.Fatal("idle page should collapse the hint row", idle, checked, tt.Texts())
+			}
+			st.Health.DNS, st.CheckedAt = "failed", st.Updated
+			m.Update(st)
+			tt.Frame()
+			if !tt.HasText("域名解析失败") || !tt.HasText("检查于") {
+				t.Fatal(tt.Texts())
+			}
+		})
+	}
 }
 
 func TestWindowsScopeReflectsExcludedAdapter(t *testing.T) {
@@ -509,7 +548,7 @@ func TestWindowsPanelAndEditorShareConfirmations(t *testing.T) {
 			if logs != 1 || !panel.HasText("Windows (WFP)") || panel.HasText("Watch service") {
 				t.Fatal(logs, panel.Texts())
 			}
-			click(t, panel, "Manage direct list")
+			click(t, panel, "Direct list")
 			panel.Key(ui.Cmd, ui.KeyF)
 			panel.Advance(time.Second)
 			if !panel.Focused("Search") || !panel.HasText("GeoIP CN") || !panel.HasText("Update…") || panel.HasText("immediately after authorization") {
@@ -585,7 +624,7 @@ func TestWindowsBulkListAndApply(t *testing.T) {
 
 func TestWindowsStatusAndRetry(t *testing.T) {
 	m, panel := setup(t, "windows", "zh", 3)
-	if !panel.HasText("防护已生效") || !panel.HasText("3") || panel.HasText("刷新") || panel.HasText("重试") {
+	if !panel.HasText("防护已生效") || !panel.HasText("Windows (WFP)") || panel.HasText("刷新") || panel.HasText("重试") {
 		t.Fatal(panel.Texts())
 	}
 	st := m.Control.State()
@@ -601,7 +640,7 @@ func TestWindowsStatusAndRetry(t *testing.T) {
 		t.Fatal(panel.Texts())
 	}
 	m.Control.Edit("198.51.100.1")
-	if panel.HasText("防护已生效") || !panel.HasText("更改尚未应用") || !panel.HasText("—") || panel.HasText("重试") {
+	if panel.HasText("防护已生效") || !panel.HasText("更改尚未应用") || !panel.HasText("应用更改…") || panel.HasText("重试") {
 		t.Fatal(panel.Texts())
 	}
 }

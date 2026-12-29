@@ -441,52 +441,6 @@ func (c Command) runWatch(args []string, stdout io.Writer) (inspection, error) {
 	return inspection{jsonMode: jsonMode}, err
 }
 
-type explainReport = engine.ExplainReport
-
-func (c Command) runExplain(args []string) (inspection, error) {
-	var fmtOpts formatOptions
-	var cfgFlag, owrtFlag string
-	var live bool
-	fs := newFlagSet("explain")
-	fmtOpts.bind(fs)
-	fs.StringVar(&cfgFlag, "config", "", "config path")
-	fs.StringVar(&owrtFlag, "openwrt", "", "legacy alias for --config")
-	fs.BoolVar(&live, "live", false, "verify against live kernel/PF state")
-	fArgs, pos := splitMixedFlags(args, map[string]bool{"--format": true, "--config": true, "--openwrt": true})
-	if err := fs.Parse(fArgs); err != nil {
-		return inspection{}, usageError(err.Error())
-	}
-	jsonMode, err := fmtOpts.resolve()
-	if err != nil {
-		return inspection{}, err
-	}
-	if cfgFlag != "" && owrtFlag != "" {
-		return inspection{}, usageError("pass either --config or --openwrt, not both")
-	}
-	if len(pos) != 1 {
-		return inspection{}, usageError("usage: clatch explain IP [--config CONFIG] [--live] [--json]")
-	}
-	cfgPath := cfgFlag
-	if cfgPath == "" {
-		cfgPath = owrtFlag
-	}
-	rep, err := c.Engine.Explain(context.Background(), cfgPath, cfgPath != "", pos[0], live)
-	if err != nil {
-		return inspection{jsonMode: jsonMode}, err
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "Address:     %s\nDecision:    %s\nMode:        %s (%s)\n", rep.Verdict.Address, rep.Verdict.Decision, rep.Mode, rep.GuardMode)
-	if rep.Verdict.MatchedPrefix != "" {
-		fmt.Fprintf(&b, "Match:       %s [%s]\n", rep.Verdict.MatchedPrefix, strings.Join(rep.Verdict.Flags, ", "))
-	}
-	fmt.Fprintf(&b, "Explanation: %s\n", rep.Verdict.Explanation)
-	if rep.Live && rep.LiveMatch != nil {
-		fmt.Fprintf(&b, "Live check:  matches_config=%t\n", *rep.LiveMatch)
-	}
-	writeNextSteps(&b, rep.NextSteps)
-	return inspection{jsonMode: jsonMode, value: rep, text: b.String()}, nil
-}
-
 func runConfig(args []string) (inspection, error) {
 	if len(args) == 0 || args[0] != "check" {
 		return inspection{}, usageError("usage: clatch config check [CONFIG] [--config CONFIG] [--json]")

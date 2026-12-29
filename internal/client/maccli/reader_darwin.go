@@ -172,8 +172,8 @@ func serveQuery(conn *net.UnixConn, uid uint32, read func(context.Context, strin
 		conn.Close()
 		return
 	}
-	// One request followed by EOF, at most a verb and an IPv4 literal.
-	const maxQuery = len(protocol.ExplainPrefix + "255.255.255.255")
+	// One bounded, validated request followed by EOF.
+	const maxQuery = protocol.MaxQuery
 	data, err := io.ReadAll(io.LimitReader(conn, int64(maxQuery+1)))
 	if err == nil && string(data) == "blocks" && start != nil {
 		start(conn)
@@ -181,7 +181,7 @@ func serveQuery(conn *net.UnixConn, uid uint32, read func(context.Context, strin
 	}
 	defer conn.Close()
 	action := string(data)
-	if _, explain := protocol.ExplainAddress(action); err != nil || len(data) > maxQuery || (action != "status" && action != "show" && action != "plan" && !explain) {
+	if _, _, explain := protocol.ParseQuery(action); err != nil || len(data) > maxQuery || (action != "status" && action != "show" && action != "plan" && !explain) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), readerTimeout)
@@ -209,11 +209,11 @@ func project(ctx context.Context, verb string, read func(context.Context, string
 	case "plan":
 		return planReply(data)
 	default:
-		ip, ok := protocol.ExplainAddress(verb)
+		ip, flow, ok := protocol.ParseQuery(verb)
 		if !ok {
 			return reply{}, client.ErrReaderQuery
 		}
-		out, err := client.DecodeExplain(data, ip, "macos")
+		out, err := client.DecodeFlow(data, ip, "macos", flow)
 		if err != nil {
 			return reply{}, err
 		}

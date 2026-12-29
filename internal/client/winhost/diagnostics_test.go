@@ -9,6 +9,7 @@ import (
 
 	"clatch-gateway/internal/client"
 	"clatch-gateway/internal/health"
+	"clatch-gateway/internal/policy"
 )
 
 func TestExplainDraftUsesEffectivePlan(t *testing.T) {
@@ -16,12 +17,19 @@ func TestExplainDraftUsesEffectivePlan(t *testing.T) {
 	draft := client.WindowsDraft{Text: "192.0.2.1\n198.51.100.1", GeoIPCN: []string{"198.51.100.0/24"}}
 	for _, tc := range []struct{ ip, decision, prefix string }{
 		{"127.0.0.1", "allow_direct", "127.0.0.0/8"},
+		{"::1", "allow_loopback", "::1/128"},
+		{"fd00::1", "deny_ipv6", ""},
 		{"192.0.2.1", "allow_direct", "192.0.2.1/32"},
 		{"198.51.100.1", "allow_direct", "198.51.100.0/24"},
 		{"203.0.113.7", "deny_egress", ""},
 	} {
 		got, err := h.ExplainDraft(t.Context(), draft, netip.MustParseAddr(tc.ip))
-		if err != nil || got != (client.Explanation{Address: tc.ip, Decision: tc.decision, Prefix: tc.prefix}) {
+		origins := policy.GrantOrigins{
+			Loopback: tc.ip == "::1" || tc.ip == "127.0.0.1",
+			Static:   tc.ip == "192.0.2.1" || tc.ip == "198.51.100.1",
+			GeoIP:    tc.ip == "198.51.100.1",
+		}
+		if err != nil || got != (client.Explanation{Address: tc.ip, Decision: tc.decision, Prefix: tc.prefix, Origins: origins}) {
 			t.Fatalf("explain %s: %+v, %v", tc.ip, got, err)
 		}
 	}
@@ -29,7 +37,7 @@ func TestExplainDraftUsesEffectivePlan(t *testing.T) {
 	if _, err := h.ExplainDraft(t.Context(), client.WindowsDraft{Text: "invalid"}, ip); err == nil {
 		t.Fatal("invalid draft accepted")
 	}
-	if _, err := h.ExplainDraft(t.Context(), draft, netip.MustParseAddr("::1")); !errors.Is(err, client.ErrInput) {
+	if _, err := h.ExplainDraft(t.Context(), draft, netip.MustParseAddr("::ffff:192.0.2.1")); !errors.Is(err, client.ErrInput) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())

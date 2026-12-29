@@ -86,16 +86,40 @@ func (run command) request(args []string) (receipt, error) {
 			return r, err
 		}
 		r.Health = &probes
-	case len(args) == 2 && args[0] == "explain":
+	case (len(args) == 2 || len(args) == 6) && args[0] == "explain":
 		ip, err := netip.ParseAddr(args[1])
 		if err != nil || ip.Zone() != "" || ip.Is4In6() {
 			return r, client.ErrInput
 		}
-		data, err := run("explain", ip.String(), "--live")
+		var flow policy.Flow
+		params := []string{"explain", ip.String(), "--live"}
+		if len(args) == 6 {
+			port, src := args[3], args[4]
+			if port == "0" {
+				port = ""
+			}
+			if src == "0" {
+				src = ""
+			}
+			flow, err = policy.ParseFlow(args[2], port, src, args[5])
+			if err != nil || flow == (policy.Flow{}) {
+				return r, client.ErrInput
+			}
+			if flow.Port != 0 {
+				params = append(params, "--proto", flow.Protocol, "--port", port)
+			}
+			if flow.SourcePort != 0 {
+				params = append(params, "--source-port", src)
+			}
+			if flow.Interface != "" {
+				params = append(params, "--interface", flow.Interface)
+			}
+		}
+		data, err := run(params...)
 		if err != nil {
 			return r, err
 		}
-		result, err := client.DecodeExplain(data, ip, string(policy.ModeSingleArm))
+		result, err := client.DecodeFlow(data, ip, string(policy.ModeSingleArm), flow)
 		if err != nil {
 			return r, err
 		}

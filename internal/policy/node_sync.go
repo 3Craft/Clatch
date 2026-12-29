@@ -196,6 +196,14 @@ func ChangeNodes(cfg LoadedConfig, action, host string, answers NodeBindings, ap
 		added, removed := diffPrefixes(old, next)
 		res = DirectWhitelistResult{Action: action, Config: cfg.Path, Policy: path, Networks: src.Networks, TotalNetworks: len(next), Added: added, Removed: removed, FollowedNodes: nodes}
 		if !apply {
+			if action == "unfollow" {
+				after, err := sourceGrants(path, src, nodes)
+				if err != nil {
+					return err
+				}
+				res.Impact, err = PreviewRevocation(prev[host], after)
+				return err
+			}
 			return nil
 		}
 		// Compare canonical metadata, including ownership changes hidden by a static prefix.

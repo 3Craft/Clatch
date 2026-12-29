@@ -65,7 +65,7 @@ func TestLookupAndDirectListNodeImport(t *testing.T) {
 	}
 	c.Request(client.Refresh, "")
 	next()
-	click(t, tt, "IPv4 地址或域名")
+	click(t, tt, "IP 地址或域名")
 	tt.Type("JustDN.com.")
 	if c.State().Inspecting || c.State().Locked() {
 		t.Fatal("typing performed a lookup")
@@ -175,7 +175,7 @@ func TestCmdFFocusesProtectionQuery(t *testing.T) {
 	click(t, tt, "设置")
 	tt.Key(ui.Cmd, ui.KeyF)
 	tt.Advance(time.Second)
-	if m.page.Peek() != Overview || !tt.Focused("IPv4 地址或域名") || len(tt.Untracked()) > 0 {
+	if m.page.Peek() != Overview || !tt.Focused("IP 地址或域名") || len(tt.Untracked()) > 0 {
 		t.Fatal(m.page.Peek(), tt.Texts(), tt.Untracked())
 	}
 }

@@ -8,13 +8,14 @@ import (
 
 // Verdict describes how Clatch treats direct egress traffic to an IP address.
 type Verdict struct {
-	Address       string   `json:"address"`
-	Decision      string   `json:"decision"`
-	AllowedDirect bool     `json:"allowed_direct"`
-	MatchedPrefix string   `json:"matched_prefix,omitempty"`
-	Flags         []string `json:"flags,omitempty"`
-	FlagMask      uint32   `json:"flag_mask"`
-	Explanation   string   `json:"explanation"`
+	Address          string   `json:"address"`
+	Decision         string   `json:"decision"`
+	AllowedDirect    bool     `json:"allowed_direct"`
+	MatchedPrefix    string   `json:"matched_prefix,omitempty"`
+	Flags            []string `json:"flags,omitempty"`
+	FlagMask         uint32   `json:"flag_mask"`
+	Explanation      string   `json:"explanation"`
+	LANDNSRestricted bool     `json:"lan_dns_restricted,omitempty"`
 }
 
 // FlagNames decodes a policy flag bitmask into human-readable names.

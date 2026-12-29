@@ -65,7 +65,7 @@ func TestGatewayReadsAndDiagnostics(t *testing.T) {
 	if s := c.State(); s.Health != h.probes || s.CheckedAt.IsZero() || s.Status.State != "healthy" || s.Prompt != nil {
 		t.Fatal(s)
 	}
-	for _, bad := range []string{"localhost", "::1", "192.0.2.4/32"} {
+	for _, bad := range []string{"localhost", "fe80::1%en0", "::ffff:192.0.2.4", "192.0.2.4/32"} {
 		c.Request(client.ExplainAddress, bad)
 		if !errors.Is(c.State().Problem, client.ErrInput) {
 			t.Fatal(c.State())
