@@ -307,10 +307,27 @@ func (e *Engine) Uninstall(ctx context.Context, opts UninstallOptions, explicit 
 }
 
 func (e *Engine) Explain(ctx context.Context, configPath string, explicit bool, ipStr string, live bool) (ExplainReport, error) {
+	return e.ExplainFlow(ctx, configPath, explicit, ipStr, policy.Flow{}, live)
+}
+
+// TunnelEvidence reads the detected interfaces and the ones currently present
+// in the PF anchor. Only needed for an explicit tunnel query.
+type TunnelEvidence interface {
+	ExplainTunnels(policy.MacOSConfig) (detected, loaded []string, err error)
+}
+
+func (e *Engine) ExplainFlow(ctx context.Context, configPath string, explicit bool, ipStr string, flow policy.Flow, live bool) (ExplainReport, error) {
+	if !flow.Valid() {
+		return ExplainReport{}, fmt.Errorf("invalid connection parameters")
+	}
 	addr, err := netip.ParseAddr(strings.TrimSpace(ipStr))
 	if err != nil {
 		return ExplainReport{}, fmt.Errorf("invalid IP address %q: %w", ipStr, err)
 	}
+	if addr.Zone() != "" {
+		return ExplainReport{}, fmt.Errorf("use --interface instead of a scoped address")
+	}
+	addr = addr.Unmap()
 	resolved, _, _ := policy.ResolveConfigPath(configPath, explicit)
 	cfg, err := policy.LoadConfig(resolved)
 	if err != nil {
@@ -320,8 +337,10 @@ func (e *Engine) Explain(ctx context.Context, configPath string, explicit bool, 
 	if err != nil {
 		return ExplainReport{}, err
 	}
-	verdict := policy.ExplainFor(addr, entries, opts)
+	base := policy.ExplainFor(addr, entries, opts)
+	verdict := cfg.ForFlow(base, flow, nil)
 	rep := ExplainReport{
+		Flow: flow, Evidence: "configuration",
 		Config:    cfg.Path,
 		Mode:      string(cfg.Mode),
 		GuardMode: cfg.GuardMode(),
@@ -337,13 +356,34 @@ func (e *Engine) Explain(ctx context.Context, configPath string, explicit bool, 
 		if err != nil {
 			return ExplainReport{}, err
 		}
+		var active []string
+		rep.Evidence = "tcx_policy"
+		if cfg.Mode == policy.ModeMacOS {
+			rep.Evidence = "pf_direct_table_and_config"
+			if flow.TunnelInterface() {
+				t, ok := d.(TunnelEvidence)
+				if !ok {
+					return ExplainReport{}, fmt.Errorf("tunnel evidence unavailable")
+				}
+				detected, loaded, err := t.ExplainTunnels(*cfg.MacOS)
+				if err != nil {
+					return ExplainReport{}, err
+				}
+				verdict = cfg.ForFlow(base, flow, detected)
+				rep.Verdict = verdict
+				active = loaded
+				rep.Evidence = "pf_tunnels_and_config"
+			}
+		}
+		liveVerdict = cfg.ForFlow(liveVerdict, flow, active)
 		match := liveVerdict.Decision == verdict.Decision &&
 			liveVerdict.MatchedPrefix == verdict.MatchedPrefix &&
 			liveVerdict.FlagMask == verdict.FlagMask
 		rep.LiveCheck = &liveVerdict
 		rep.LiveMatch = &match
 	}
-	if !verdict.AllowedDirect && addr.Is4() {
+	rep.Origins = cfg.ConfiguredOrigins(rep.Verdict)
+	if verdict.Decision == "deny_egress" && flow == (policy.Flow{}) && addr.Is4() && (rep.LiveMatch == nil || *rep.LiveMatch) {
 		ip32 := netip.PrefixFrom(addr.Unmap(), 32).String()
 		cfgArg := ""
 		if cfg.Path != policy.DefaultConfigPath {
@@ -354,7 +394,7 @@ func (e *Engine) Explain(ctx context.Context, configPath string, explicit bool, 
 			prefix = "sudo clatch"
 		}
 		rep.NextSteps = []string{
-			fmt.Sprintf("To allow direct egress to this IP: %s whitelist add %s%s --apply", prefix, ip32, cfgArg),
+			fmt.Sprintf("To allow all ports for this IP, review the whitelist preview first: %s whitelist add %s%s", prefix, ip32, cfgArg),
 		}
 	}
 	return rep, nil

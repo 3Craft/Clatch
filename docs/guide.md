@@ -138,6 +138,18 @@ clatch resume                       # Restore guard enforcement (and any paused 
 
 `clatch pause` works uniformly across Linux systemd gateways, OpenWrt routed routers, and macOS hosts without breaking `systemd` dependencies, UCI `netifd` protocols, or `launchd` watch loops. By default it pauses only the egress guard for 15 minutes (stored in ephemeral runtime state so a reboot returns to fail-closed). Pass `--for <duration>` to adjust the auto-resume timer, `--until-resume` to pause indefinitely, `--persist` to keep the pause across reboots, and `--stop-capture` to also stop Clatch-managed TPROXY/TUN capture and restore it on `clatch resume`.
 
+### Explain an outbound connection
+
+```sh
+clatch explain 192.168.1.1 --proto udp --port 53 --source-port 54321 --interface en0 --json
+clatch explain 192.168.1.1 --proto tcp --port 443 --interface en0 --live
+clatch windows explain 192.0.2.1 --config windows.json --proto tcp --port 443
+```
+
+Supply an IP for an address lookup. TCP and UDP require a destination port. The source port and outgoing interface are optional. On Mac, loopback and trusted tunnel rules come first. With LAN DNS protection enabled, TCP and UDP ports 53 and 853 to LAN addresses are blocked before LAN access, configured upstreams and direct exceptions. An address alone can leave a port-specific exception undecided.
+
+`verdict` describes the configured policy. When available, `config_origins` identifies static, GeoIP, synced node or Windows loopback grants. With `--live`, compare `live_verdict` and `live_matches_config`. Mac checks the PF direct table and the loaded tunnels for a utun query, simulating other conditions from configuration. Linux reads TCX policy. Windows evaluates a file offline for protected adapters regardless of port. The lookup sends no probe to the address. It cannot verify the entire kernel ruleset, routes or existing connections.
+
 <a id="health"></a>
 
 ### Health probes (`health.json`)
@@ -172,6 +184,8 @@ override saved values.
 <a id="whitelist"></a>
 
 ### Whitelist and CN GeoIP updates
+
+Preview an exact removal with `clatch whitelist remove 192.0.2.1/32 --json`, or stop syncing a Mac node with a preview of `clatch whitelist unfollow node.example.org --json`. Substitute your actual entry and leave out `--apply`. The preview counts distinct IPv4 addresses losing direct grants in `impact.revoked_ipv4`, those still covered in `retained_ipv4`, and remaining grants in `entries[].covered_by`. The desktop uses its list snapshot or the Windows draft and flags missing evidence. The list can change before application. The preview does not inspect live rules, routes or active connections.
 
 Across Linux systemd gateways, OpenWrt routed-WAN routers, and macOS hosts,
 `clatch whitelist` is dry-run by default and applies atomically with `--apply`
@@ -308,7 +322,11 @@ policy.
 
 **Protection** shows the protection status, connectivity checks, address lookup, and system rules on one page. **Verify rules** reads system state. **Check connection** separately issues DNS and HTTPS requests. Default targets are `www.baidu.com` and `ip.fm`. Some platforms support configured targets. Policy can intentionally block the direct test. Missing evidence of a proxy exit can leave the proxy test untested. Check your everyday apps as well.
 
-Enter one IPv4 address under **Can this address connect directly?** on the **Protection** page to check whether the rules allow direct traffic. Mac and Linux compare the live rule with the configured policy. Windows uses the current draft, including unapplied edits. **Review in list** only fills in the address. Allowing a network affects all apps and ports, including clients behind a Linux gateway.
+Enter an IPv4 or IPv6 address under **Can this address connect directly?** on the **Protection** page. Select TCP or UDP and enter a destination port for a connection lookup. Mac and Linux compare the live rule with the configured policy. Windows uses the current draft, including unapplied edits. **Review in list** only fills in the address. Allowing a network affects all apps and ports, including clients behind a Linux gateway.
+
+On Mac, **System rules** lists every proxy tunnel allowed by the active PF rules. If detected interfaces and loaded rules disagree, the list follows the loaded rules. **None** means no tunnel is allowed. A dash means Clatch could not verify the list.
+
+In the Mac and Windows block log, select **Grouped**. Clatch searches individual events first and groups by process and PID, source IP, destination IP and port, protocol, interface and rule or filter ID. Retries with different source ports can share one row. **Events** opens matching records. **Explain** checks the latest matching event and falls back to an address lookup when ports are unavailable. The original event stays separate from the current lookup, which uses the draft on Windows. Counts cover the latest 500 records retained by this window.
 
 On Mac you can also enter a domain. **Look up** or Enter uses system DNS and checks each public IPv4 address. Clatch rejects answers containing nonpublic or Fake-IP addresses or more than eight addresses. A lookup leaves preferences and rules unchanged. An allowed address does not guarantee that the website is reachable.
 

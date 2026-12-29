@@ -151,6 +151,35 @@ func TestDetachedAnchorRequiresPositiveEvidence(t *testing.T) {
 	}
 }
 
+func TestAllowedTunnelProjection(t *testing.T) {
+	const raw = `{"state":"degraded","mode":"macos","summary":"","details":{"verify":{
+		"pf_enabled":true,"main_anchor_checked":true,"main_anchor_attached":true,"expected_networks":2,
+		"detected_tun_devices":["utun9"],"anchor_tun_devices":["utun2","utun1024"]}}}`
+	for _, tc := range []struct {
+		from, to string
+		want     []string
+	}{
+		{"", "", []string{"utun2", "utun1024"}},
+		{`["utun2","utun1024"]`, "[]", []string{}},
+		{`"main_anchor_attached":true`, `"main_anchor_attached":false`, nil},
+		{`"main_anchor_checked":true`, `"main_anchor_checked":false`, nil},
+		{`"pf_enabled":true`, `"pf_enabled":false`, nil},
+	} {
+		reply, err := statusReply([]byte(strings.Replace(raw, tc.from, tc.to, 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got client.Status
+		if err := json.Unmarshal(encode(t, reply.Status), &got); err != nil {
+			t.Fatal(err)
+		}
+		v := got.Verify
+		if v == nil || (v.AllowedTUNs == nil) != (tc.want == nil) || !slices.Equal(v.AllowedTUNs, tc.want) || !slices.Equal(v.TUNDevices, []string{"utun9"}) {
+			t.Fatalf("projection for %q: %+v", tc.to, v)
+		}
+	}
+}
+
 func TestStatusAndLeaseContract(t *testing.T) {
 	ctx := t.Context()
 	const read = `exec "$cli" status --json`

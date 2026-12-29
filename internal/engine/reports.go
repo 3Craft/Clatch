@@ -66,14 +66,17 @@ type UninstallReport struct {
 
 // ExplainReport is the unified IP explanation result across all platforms.
 type ExplainReport struct {
-	Config    string          `json:"config"`
-	Mode      string          `json:"mode"`
-	GuardMode string          `json:"guard_mode"`
-	Live      bool            `json:"live"`
-	Verdict   policy.Verdict  `json:"verdict"`
-	LiveMatch *bool           `json:"live_matches_config,omitempty"`
-	LiveCheck *policy.Verdict `json:"live_verdict,omitempty"`
-	NextSteps []string        `json:"next_steps,omitempty"`
+	Flow      policy.Flow         `json:"flow,omitzero"`
+	Origins   policy.GrantOrigins `json:"config_origins,omitzero"`
+	Evidence  string              `json:"evidence,omitempty"`
+	Config    string              `json:"config"`
+	Mode      string              `json:"mode"`
+	GuardMode string              `json:"guard_mode"`
+	Live      bool                `json:"live"`
+	Verdict   policy.Verdict      `json:"verdict"`
+	LiveMatch *bool               `json:"live_matches_config,omitempty"`
+	LiveCheck *policy.Verdict     `json:"live_verdict,omitempty"`
+	NextSteps []string            `json:"next_steps,omitempty"`
 }
 
 // WatchOptions configures the platform-agnostic self-healing watch loop.

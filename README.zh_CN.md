@@ -43,7 +43,7 @@ Clatch 配合你现有的代理使用。在 Linux 和 OpenWrt 上，即使 Clatc
 
 ## 预览桌面客户端
 
-[macOS](./docs/guide.zh_CN.md#macos-menu)、[Windows](./docs/guide.zh_CN.md#windows-desktop) 和 [Linux 单臂网关](./docs/guide.zh_CN.md#linux-desktop)共用一套桌面界面。在**防护概览**核验规则、检查连接或暂停防护。在**诊断**查询单个 IP。**直连名单**修改后，Mac 和 Linux 经确认授权立即生效，Windows 保留草稿，点**应用更改…**后核对并确认。
+[macOS](./docs/guide.zh_CN.md#macos-menu)、[Windows](./docs/guide.zh_CN.md#windows-desktop) 和 [Linux 单臂网关](./docs/guide.zh_CN.md#linux-desktop)共用一套桌面界面。在**防护概览**核验规则、检查连接或暂停防护。在**防护**页按 IP 或 TCP、UDP 连接查询规则。**直连名单**修改后，Mac 和 Linux 经确认授权立即生效，Windows 保留草稿，点**应用更改…**后核对并确认。
 
 | macOS 防护概览 | Windows 直连名单 | Linux 网关 |
 | :---: | :---: | :---: |
@@ -52,6 +52,8 @@ Clatch 配合你现有的代理使用。在 Linux 和 OpenWrt 上，即使 Clatc
 预览使用示例数据，只显示应用内容。窗口按钮由系统提供。另见[桌面端构建指南](./apps/desktop/README.md#zh-cn)。
 
 从 v0.14.0 起，打开**设置 → 检查更新**即可[安装新版桌面端并重启](./docs/guide.zh_CN.md#desktop-rollback)。更早版本请先手动安装一次新版。
+
+Mac 和 Windows 的**拦截日志**可以按应用和连接聚合，选中一组就能查看明细或查询当前规则。删除直连条目或停止节点同步前，可以预览哪些地址仍有其他授权。
 
 在 macOS 上，**Clatch Sentinel（哨兵）** 为桌面端提供防护状态、直连名单和拦截日志的只读查询。升级桌面端后，可在**防护概览**中单独[升级 CLI 和 Clatch Sentinel](./docs/guide.zh_CN.md#macos-identity)。
 
@@ -63,6 +65,7 @@ Clatch 配合你现有的代理使用。在 Linux 和 OpenWrt 上，即使 Clatc
 | --- | --- |
 | 防护生效了吗？ | `clatch status` |
 | 按当前规则，这个 IP 可以直连吗？ | `clatch explain 1.1.1.1 --live` |
+| 从 en0 发往局域网的 DNS 请求会被拦截吗？ | `clatch explain 192.168.1.1 --proto udp --port 53 --interface en0` |
 | DNS 解析和 HTTPS 访问正常吗？ | `clatch health` |
 
 在 Linux、OpenWrt 或 macOS 上放行地址时，见[管理直连白名单](./docs/guide.zh_CN.md#whitelist)。升级、故障排查和源码构建步骤都在[安装与运维指南](./docs/guide.zh_CN.md)中。

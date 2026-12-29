@@ -198,15 +198,18 @@ func (m *Model) connectivitySection(l i18n.Locale) {
 	t := l.Text
 	ui.Column().Style(s.Gap(8)).Children(func() {
 		m.probes(l)
-		ui.Row().Style(s.Gap(12)).Children(func() {
-			ui.Text(func() string { return connectionHint(l, m.state.Get()) }).Style(caption, grow)
-			ui.Text(func() string {
-				st := m.state.Get()
-				if st.CheckedAt.IsZero() || st.Busy == client.CheckConnection {
-					return ""
-				}
-				return t("Checked  ", "检查于  ") + st.CheckedAt.Local().Format("15:04:05")
-			}).Style(caption)
+		hint := ui.NewMemo(func() string { return connectionHint(l, m.state.Get()) })
+		ui.Show(func() bool { return hint.Get() != "" || !m.state.Get().CheckedAt.IsZero() }, func() {
+			ui.Row().Style(s.Gap(12)).Children(func() {
+				ui.Text(hint.Get).Style(caption, grow)
+				ui.Text(func() string {
+					st := m.state.Get()
+					if st.CheckedAt.IsZero() || st.Busy == client.CheckConnection {
+						return ""
+					}
+					return t("Checked  ", "检查于  ") + st.CheckedAt.Local().Format("15:04:05")
+				}).Style(caption)
+			})
 		})
 		m.feedback(l, client.CheckConnection)
 	})
@@ -315,38 +318,5 @@ func (m *Model) protectionSummary(l i18n.Locale) {
 		default:
 			m.windowsDetails(l)
 		}
-		ui.Divider()
-		ui.Row().Style(s.Gap(12), s.MinHeight(32)).Children(func() {
-			ui.Box().Style(s.TextColor(accent)).Children(func() { glyph("list", 18) })
-			ui.Text(t("Direct networks", "直连网段")).Style(s.FontWeight(s.Semibold))
-			ui.Spacer()
-			ui.Text(func() string {
-				if v := m.state.Get().Status.Verify; v != nil {
-					return strconv.Itoa(v.ExpectedNetworks) + t(" networks", " 个网段")
-				}
-				return "—"
-			}).Style(caption, s.MaxLines(1), s.MinWidth(0))
-			ui.Button(t("Manage direct list", "管理直连名单")).Style(plain).OnClick(func() { m.Navigate(Addresses) })
-		})
-		if !st.Linux {
-			ui.Divider()
-			ui.Row().Style(s.Gap(12), s.MinHeight(32)).Children(func() {
-				ui.Box().Style(s.TextColor(accent)).Children(func() { glyph("block", 18) })
-				ui.Text(t("Latest block", "最近拦截")).Style(s.FontWeight(s.Semibold))
-				ui.Spacer()
-				ui.Text(func() string {
-					log := m.Blocks.state.Get()
-					if len(log.Rows) > 0 {
-						b := log.Rows[0].Block
-						return b.At.Local().Format("15:04:05") + "   ·   " + b.Protocol + "   " + endpoint(b.Target)
-					}
-					if log.Live {
-						return t("Waiting for traffic", "正在监听")
-					}
-					return t("Only recorded while the log is open", "仅在日志窗口打开时记录")
-				}).Style(caption, s.MaxLines(1), s.MinWidth(0))
-			})
-		}
-		ui.Text(t("Public IPv6 is blocked while protection is active.", "防护生效期间，公网 IPv6 出站会被阻断。")).Style(caption)
 	})
 }

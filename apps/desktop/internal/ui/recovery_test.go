@@ -51,7 +51,7 @@ func TestDetachedGuardRecovery(t *testing.T) {
 	c.Request(client.Refresh, "")
 	next()
 	tt.Frame()
-	if !tt.HasText("防护未生效") || tt.HasText("打开启用向导") || !tt.HasText("utun1024") || !strings.Contains(strings.Join(tt.Texts(), "\n"), strings.Join(status.Issues, "\n")) || c.State().Locked() {
+	if !tt.HasText("防护未生效") || tt.HasText("打开启用向导") || tt.HasText("utun1024") || !strings.Contains(strings.Join(tt.Texts(), "\n"), strings.Join(status.Issues, "\n")) || c.State().Locked() {
 		t.Fatal(tt.Texts())
 	}
 	click(t, tt, "恢复防护…")
@@ -85,11 +85,40 @@ func TestDetachedGuardRecovery(t *testing.T) {
 	}
 }
 
+func TestAllowedProxyTunnels(t *testing.T) {
+	m, tt := setup(t, "macos", "zh", 3)
+	tt.Resize(760, 780)
+	tt.Frame()
+	if !tt.HasText("放行的代理隧道") || !tt.HasText("utun2, utun1024") {
+		t.Fatal("missing verified tunnel from older Sentinel", tt.Texts())
+	}
+	st := *m.state.Peek()
+	st.Status.State = "degraded"
+	st.Status.Verify = &client.Verification{PFEnabled: true, TUNDevices: []string{"utun9"}}
+	for _, tc := range []struct {
+		allowed []string
+		want    string
+	}{
+		{[]string{"utun2", "utun1024"}, "utun2, utun1024"},
+		{[]string{}, "无"},
+		{nil, "—"},
+	} {
+		v := *st.Status.Verify
+		v.AllowedTUNs = tc.allowed
+		st.Status.Verify = &v
+		m.Update(st)
+		tt.Frame()
+		if !tt.HasText(tc.want) || tt.HasText("utun9") {
+			t.Fatal("wrong PF tunnel list", tc.want, tt.Texts())
+		}
+	}
+}
+
 func TestRecoveryView(t *testing.T) {
 	m, tt := setup(t, "macos", "zh", 3)
 	tt.Resize(880, 1080)
 	tt.Frame()
-	if !tt.HasText("查询") || !tt.HasText("本机所有网络接口") || !tt.HasText("放行的代理隧道") || tt.HasText("从代理节点选择…") {
+	if !tt.HasText("查询") || !tt.HasText("本机所有网络接口") || !tt.HasText("PF · 已启用") || tt.HasText("从代理节点选择…") {
 		t.Fatal(tt.Texts())
 	}
 	if tt.HasText("代理端口") || tt.HasText("保存并返回") || tt.HasText("切换网络时清理旧代理连接") || tt.HasText("出口 IP 评分") {

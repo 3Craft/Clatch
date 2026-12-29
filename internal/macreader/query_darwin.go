@@ -38,11 +38,11 @@ func Read(ctx context.Context, action string) ([]byte, error) {
 		}
 		return json.Marshal(report)
 	default:
-		ip, ok := protocol.ExplainAddress(action)
+		ip, flow, ok := protocol.ParseQuery(action)
 		if !ok {
 			return nil, errors.New("unsupported read")
 		}
-		report, err := bootstrap.NewEngine().Explain(ctx, policy.DefaultConfigPath, true, ip.String(), true)
+		report, err := bootstrap.NewEngine().ExplainFlow(ctx, policy.DefaultConfigPath, true, ip.String(), flow, true)
 		if err != nil {
 			return nil, err
 		}

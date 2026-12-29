@@ -36,6 +36,7 @@ type statusReport struct {
 			MainAnchorAttached *bool    `json:"main_anchor_attached"`
 			AnchorRuleCount    *int     `json:"anchor_rule_count"`
 			TUNDevices         []string `json:"detected_tun_devices"`
+			AnchorTUNDevices   []string `json:"anchor_tun_devices"`
 			ExpectedNetworks   *int     `json:"expected_networks"`
 		} `json:"verify"`
 		Pause *struct {
@@ -98,6 +99,10 @@ func decodeStatus(data []byte) (client.Status, error) {
 		}
 		out.Verify = &client.Verification{
 			PFEnabled: *v.PFEnabled, ExpectedNetworks: *v.ExpectedNetworks, TUNDevices: v.TUNDevices,
+		}
+		// An existing anchor can still contain pass rules after being detached.
+		if *v.PFEnabled && v.MainAnchorChecked && v.MainAnchorAttached != nil && *v.MainAnchorAttached {
+			out.Verify.AllowedTUNs = v.AnchorTUNDevices
 		}
 	}
 	// An expired lease has state "degraded" and still needs a Resume action.

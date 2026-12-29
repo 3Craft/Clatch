@@ -14,6 +14,7 @@ import (
 	"clatch-gateway/internal/client"
 	"clatch-gateway/internal/health"
 	"clatch-gateway/internal/policy"
+	"clatch-gateway/internal/winguard"
 )
 
 var _ client.DraftDiagnoser = (*Host)(nil)
@@ -25,23 +26,20 @@ func (*Host) ExplainDraft(ctx context.Context, draft client.WindowsDraft, ip net
 	if err := ctx.Err(); err != nil {
 		return client.Explanation{}, err
 	}
-	if !ip.Is4() {
+	if !ip.IsValid() || ip.Is4In6() || ip.Zone() != "" {
 		return client.Explanation{}, client.ErrInput
 	}
-	plan, err := PreviewEntries(draft)
+	cfg := draftConfig(draft)
+	plan, err := winguard.Plan(cfg)
 	if err != nil {
 		return client.Explanation{}, err
 	}
-	rules := make(policy.RuleSet, len(plan.DirectCIDRs))
-	for _, entry := range plan.DirectCIDRs {
-		prefix, err := netip.ParsePrefix(entry)
-		if err != nil {
-			return client.Explanation{}, err
-		}
-		rules[prefix] = policy.FlagDirect
+	v, err := policy.ExplainWindows(ip, plan.DirectCIDRs)
+	if err != nil {
+		return client.Explanation{}, err
 	}
-	v := policy.Explain(ip, rules)
-	return client.Explanation{Address: v.Address, Decision: v.Decision, Prefix: v.MatchedPrefix}, nil
+	sources := policy.DirectSources{Static: cfg.DirectCIDRs, GeoIP: cfg.GeoIPCN, WindowsLoopback: true}
+	return client.Explanation{Address: v.Address, Decision: v.Decision, Prefix: v.MatchedPrefix, Origins: sources.Origins(ip)}, nil
 }
 
 // An HTTPS probe needs an explicit local endpoint. Neither an unrecognized

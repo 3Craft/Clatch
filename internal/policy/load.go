@@ -183,5 +183,6 @@ func ManageLoadedWhitelist(cfg LoadedConfig, req DirectWhitelistRequest, reloadF
 	if polPath == "" {
 		return DirectWhitelistResult{}, fmt.Errorf("config %s has no editable policy file", cfg.Path)
 	}
+	req.macOS = cfg.Mode == ModeMacOS
 	return ManagePolicyFileWhitelist(req, polPath, reloadFn)
 }

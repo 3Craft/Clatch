@@ -6,7 +6,6 @@ import (
 	"net/netip"
 	"slices"
 	"strconv"
-	"strings"
 
 	"clatch-gateway/apps/desktop/internal/i18n"
 	"clatch-gateway/internal/client"
@@ -19,20 +18,33 @@ type BlockView struct {
 	Log      *client.BlockLog
 	state    *ui.Signal[*client.BlockState]
 	search   *ui.Signal[string]
-	selected *ui.Signal[uint64]
+	selected *ui.Signal[blockKey]
+	grouped  *ui.Signal[bool]
+	only     *ui.Signal[blockKey]
 	prompt   *ui.Signal[bool]
 }
 
 func NewBlockView(m *Model) *BlockView {
-	v := &BlockView{model: m, state: ui.NewSignal(&client.BlockState{}), search: ui.NewSignal(""), selected: ui.NewSignal(uint64(0)), prompt: ui.NewSignal(false)}
+	v := &BlockView{
+		model: m, state: ui.NewSignal(&client.BlockState{}), search: ui.NewSignal(""),
+		selected: ui.NewSignal(blockKey{}), grouped: ui.NewSignal(false), only: ui.NewSignal(blockKey{}),
+		prompt: ui.NewSignal(false),
+	}
 	v.Log = m.Control.NewBlockLog(func(st client.BlockState) { v.state.Set(&st) })
 	return v
+}
+
+func (v *BlockView) clearSelection() {
+	v.model.forgetBlock()
+	v.selected.Set(blockKey{})
+	v.only.Set(blockKey{})
 }
 
 func (v *BlockView) Close() {
 	v.Log.Close()
 	v.search.Set("")
-	v.selected.Set(0)
+	v.clearSelection()
+	v.grouped.Set(false)
 	v.prompt.Set(false)
 }
 
@@ -63,9 +75,20 @@ func reason(l i18n.Locale, key string) string {
 	case "deny_ipv6":
 		return l.Text("IPv6 blocked", "IPv6 出站受限")
 	case "deny_destination":
-		return l.Text("Outside direct whitelist", "目标不在直连白名单")
+		return l.Text("Outside direct list", "目标不在直连白名单")
 	default:
 		return key
+	}
+}
+
+func groupReason(l i18n.Locale, key string) string {
+	switch key {
+	case "deny_lan_dns":
+		return l.Text("LAN DNS", "局域网 DNS")
+	case "deny_destination":
+		return l.Text("Not on list", "未在直连名单")
+	default:
+		return reason(l, key)
 	}
 }
 
@@ -93,22 +116,25 @@ func (v *BlockView) View() {
 		if !mac {
 			last = t("Filter ID", "筛选器 ID")
 		}
-		filtered := ui.NewMemoFunc(func() []client.BlockRow {
-			rows, q := v.state.Get().Rows, strings.ToLower(strings.TrimSpace(v.search.Get()))
-			if q == "" {
-				return rows
-			}
-			var matches []client.BlockRow
-			for _, row := range rows {
-				if strings.Contains(strings.ToLower(blockDescription(l, row.Block)), q) {
-					matches = append(matches, row)
+		filtered := ui.NewMemoFunc(func() []blockItem {
+			return blockItems(l, v.state.Get().Rows, v.search.Get(), v.grouped.Get(), v.only.Get())
+		}, slices.Equal)
+		current := ui.NewMemo(func() blockItem {
+			items, selected := filtered.Get(), v.selected.Get()
+			for _, row := range items {
+				if row.key() == selected {
+					return row
 				}
 			}
-			return matches
-		}, slices.Equal)
+			if len(items) > 0 {
+				return items[0]
+			}
+			return blockItem{}
+		})
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Gap(12)).Children(func() {
 			v.model.header(l, l.BlockLog())
 			ui.Row().Style(s.Gap(8)).Children(func() {
+				v.displayMode(l, current.Get)
 				ui.TextInput(v.search).Placeholder(t("Search app, IP, port or rule", "搜索应用、IP、端口或规则")).Label(t("Search block log", "搜索拦截日志")).Ref(&input).Style(grow)
 				ui.Button(func() string {
 					st := v.state.Get()
@@ -130,13 +156,19 @@ func (v *BlockView) View() {
 					}
 				})
 				ui.Button(t("Clear", "清空")).Disabled(func() bool { return len(v.state.Get().Rows) == 0 && v.state.Get().Dropped == 0 }).OnClick(func() {
-					v.selected.Set(0)
+					v.clearSelection()
 					v.Log.Clear()
 				})
 			})
 			v.notice(l)
 			ui.Column().Style(grow, s.Background(faint), s.Radius(10), s.Padding(6), s.Gap(4)).Children(func() {
-				logColumns([5]string{t("Time", "时间"), t("Application", "应用"), t("Protocol", "协议"), t("Destination", "目标 IP 与端口"), last}, true)
+				ui.DynamicOn(v.grouped.Get, func(grouped bool) {
+					if grouped {
+						logColumns([5]string{t("Latest", "最近一次"), t("Application", "应用"), t("Destination", "目标 IP 与端口"), t("Reason", "原因"), t("Count", "次数")}, true, true)
+					} else {
+						logColumns([5]string{t("Time", "时间"), t("Application", "应用"), t("Protocol", "协议"), t("Destination", "目标 IP 与端口"), last}, true, false)
+					}
+				})
 				ui.Divider()
 				ui.Show(func() bool { return len(filtered.Get()) == 0 }, func() {
 					ui.Spacer()
@@ -162,36 +194,50 @@ func (v *BlockView) View() {
 					})
 					ui.Spacer()
 				}, func() {
-					ui.List(filtered, func(row client.BlockRow) uint64 { return row.ID }, func(row client.BlockRow, _ ui.ListRow) {
+					ui.List(filtered, blockItem.key, func(row blockItem, _ ui.ListRow) {
 						b := row.Block
+						at := b.At.Local().Format("15:04:05")
+						if row.count > 0 {
+							logColumns([5]string{at, application(l, b), b.Protocol + " " + endpoint(b.Target), groupReason(l, b.Rule), strconv.Itoa(row.count)}, false, true)
+							return
+						}
 						value := b.Interface
 						if !mac {
 							value = strconv.FormatUint(b.FilterID, 10)
 						}
-						logColumns([5]string{b.At.Local().Format("15:04:05"), application(l, b), b.Protocol, endpoint(b.Target), value}, false)
-					}).Select(v.selected).RowLabel(func(row client.BlockRow) string { return blockDescription(l, row.Block) }).Label(l.BlockLog()).Style(grow)
+						logColumns([5]string{at, application(l, b), b.Protocol, endpoint(b.Target), value}, false, false)
+					}).Select(v.selected).RowLabel(func(row blockItem) string {
+						line := blockDescription(l, row.Block)
+						if row.count > 0 {
+							return fmt.Sprintf(t("%d events, latest: %s", "%d 条记录，最近一次：%s"), row.count, line)
+						}
+						return line
+					}).Label(l.BlockLog()).Style(grow)
 				})
 			})
 			ui.Show(func() bool { return len(filtered.Get()) > 0 }, func() {
-				v.details(l, func() client.Block {
-					rows, id := filtered.Get(), v.selected.Get()
-					for _, row := range rows {
-						if row.ID == id {
-							return row.Block
-						}
-					}
-					if len(rows) > 0 {
-						return rows[0].Block
-					}
-					return client.Block{}
-				})
+				v.details(l, current.Get)
 			})
 			ui.Row().Style(s.Gap(10)).Children(func() {
 				ui.Text(func() string {
-					return countLabel(l, len(filtered.Get()), len(v.state.Get().Rows))
+					items, total := filtered.Get(), len(v.state.Get().Rows)
+					if v.grouped.Get() {
+						n := 0
+						for _, item := range items {
+							n += item.count
+						}
+						if len(items) == 1 {
+							return t("1 group, ", "1 组，") + countLabel(l, n, total)
+						}
+						return fmt.Sprintf(t("%d groups, %s", "%d 组，%s"), len(items), countLabel(l, n, total))
+					}
+					if v.only.Get() != (blockKey{}) {
+						return t("Group events, ", "组内明细，") + countLabel(l, len(items), total)
+					}
+					return countLabel(l, len(items), total)
 				}).Style(caption)
 				ui.Spacer()
-				ui.Text(fmt.Sprintf(t("Last %d packets in memory. Closing clears the log.", "仅在内存中保留最近 %d 条，关闭窗口后清空。"), client.BlockLimit)).Style(caption)
+				ui.Text(fmt.Sprintf(t("Last %d events in memory. Closing clears the log.", "仅在内存中保留最近 %d 条，关闭窗口后清空。"), client.BlockLimit)).Style(caption)
 			})
 		})
 		if mac {
@@ -200,9 +246,42 @@ func (v *BlockView) View() {
 	})
 }
 
-func logColumns(values [5]string, headers bool) {
+func (v *BlockView) displayMode(l i18n.Locale, current func() blockItem) {
+	for _, grouped := range []bool{false, true} {
+		active := func() bool { return v.grouped.Get() == grouped && v.only.Get() == (blockKey{}) }
+		ui.Button(func() string {
+			if grouped {
+				return l.Text("Grouped", "聚合视图")
+			}
+			if v.only.Get() != (blockKey{}) {
+				return l.Text("All entries", "全部记录")
+			}
+			return l.Text("Raw", "原始记录")
+		}).AccessSelected(active).Style(plain, s.Background(func() s.Color {
+			if active() {
+				return tint
+			}
+			return s.Transparent
+		})).OnClick(func() {
+			entry := current()
+			if grouped {
+				v.selected.Set(groupKey(entry.Block))
+			} else {
+				v.selected.Set(blockKey{id: entry.ID})
+			}
+			v.only.Set(blockKey{})
+			v.grouped.Set(grouped)
+		})
+	}
+}
+
+func logColumns(values [5]string, headers, grouped bool) {
+	widths := [5]int{72, 145, 78, 0, 68}
+	if grouped {
+		widths = [5]int{72, 138, 0, 94, 46}
+	}
 	ui.Row().Style(s.Padding(7, 10), s.Gap(10), s.Width(s.Fill)).Children(func() {
-		for i, width := range []int{72, 145, 78, 0, 68} {
+		for i, width := range widths {
 			text := ui.Text(values[i]).Style(s.FontSize(14), s.MaxLines(1))
 			if headers {
 				text.Style(caption)
@@ -218,15 +297,34 @@ func logColumns(values [5]string, headers bool) {
 	})
 }
 
-func (v *BlockView) details(l i18n.Locale, current func() client.Block) {
+func (v *BlockView) details(l i18n.Locale, entry func() blockItem) {
+	current := func() client.Block { return entry().Block }
+	selected := func() bool { return entry().ID != 0 && entry().key() == v.selected.Get() }
 	t := l.Text
 	ui.Column().Style(s.Background(tint), s.Radius(10), s.Padding(12, 14), s.Gap(6)).Children(func() {
 		ui.Row().Style(s.Gap(10)).Children(func() {
 			ui.Text(func() string { return reason(l, current().Rule) }).Style(heading, s.TextColor(accent))
 			ui.Spacer()
-			ui.Show(func() bool { return current().Target.Addr().Unmap().Is4() && v.model.state.Get().Diagnostics }, func() {
-				ui.Button(t("Look up IP", "查询地址")).Disabled(v.model.locked).OnClick(func() {
-					v.model.inspectIP(current().Target.Addr().Unmap())
+			ui.Show(func() bool { return selected() && v.grouped.Get() }, func() {
+				ui.Button(func() string {
+					return fmt.Sprintf(t("Events (%d)", "明细（%d）"), entry().count)
+				}).OnClick(func() {
+					if selected() {
+						row := entry()
+						v.only.Set(row.key())
+						v.selected.Set(blockKey{id: row.ID})
+						v.grouped.Set(false)
+					}
+				})
+			})
+			ui.Show(func() bool {
+				ip := current().Target.Addr()
+				return selected() && ip.IsValid() && ip.Zone() == "" && v.model.state.Get().Diagnostics
+			}, func() {
+				ui.Button(t("Explain", "查询规则")).Disabled(v.model.blocked(client.ExplainAddress)).OnClick(func() {
+					if selected() {
+						v.model.inspectBlock(current())
+					}
 				})
 			})
 			ui.Text(func() string { return current().At.Local().Format("2006-01-02 15:04:05.000") }).Style(caption)

@@ -76,8 +76,9 @@ var (
 )
 
 var commandCatalog = []commandSpec{
-	{Name: "windows", Usage: "clatch windows plan|apply|verify|remove [flags]", Summary: "Manage Windows host egress protection for local HTTP/SOCKS proxies", Category: "Operate", Platforms: allPlat, Mutating: true, Subcommands: []string{"plan", "apply", "verify", "remove"}, Flags: fls(fmtFlags, "--config|path||Windows guard JSON file", "--yes|bool||Confirm a change to the host guard")},
+	{Name: "windows", Usage: "clatch windows plan|explain|apply|verify|remove [flags]", Summary: "Manage Windows host egress protection for local HTTP/SOCKS proxies", Category: "Operate", Platforms: allPlat, Mutating: true, Subcommands: []string{"plan", "explain", "apply", "verify", "remove"}, Flags: fls(fmtFlags, "--config|path||Windows guard JSON file", "--yes|bool||Confirm a change to the host guard")},
 	{Name: "windows plan", Usage: "clatch windows plan --config FILE [--json]", Summary: "Preview allowed destinations without touching the host", Category: "Operate", Platforms: allPlat, Flags: fls(fmtFlags, "--config|path||Windows guard JSON file")},
+	{Name: "windows explain", Usage: "clatch windows explain IP --config FILE [--proto tcp|udp --port PORT [--source-port PORT]] [--json]", Summary: "Explain a Windows plan on protected adapters, without a live WFP check", Category: "Inspect", Platforms: allPlat, Flags: fls(fmtFlags, "--config|path||Windows guard JSON file", "--proto|string||Transport (requires --port)|tcp,udp", "--port|int||Destination port 1-65535", "--source-port|int||Optional source port")},
 	{Name: "windows apply", Usage: "clatch windows apply --config FILE --yes [--json]", Summary: "Install or update the persistent Windows host guard", Category: "Operate", Platforms: winPlat, Mutating: true, RequiresRoot: true, Flags: fls(fmtFlags, "--config|path||Windows guard JSON file", "--yes|bool||Confirm host-wide filtering")},
 	{Name: "windows verify", Usage: "clatch windows verify --config FILE [--json]", Summary: "Check installed Windows filters against the configuration", Category: "Inspect", Platforms: winPlat, Flags: fls(fmtFlags, "--config|path||Windows guard JSON file")},
 	{Name: "windows remove", Usage: "clatch windows remove --yes [--json]", Summary: "Remove the Clatch Windows host guard", Category: "Lifecycle", Platforms: winPlat, Mutating: true, RequiresRoot: true, Flags: fls(fmtFlags, "--yes|bool||Confirm removal of host protection")},
@@ -85,8 +86,8 @@ var commandCatalog = []commandSpec{
 		Flags: fls(cfgFlags, "--strict|bool||Exit 1 unless status is healthy")},
 	{Name: "doctor", Usage: "clatch doctor [--config CONFIG] [--profile PROFILE] [--openwrt CONFIG] [--json]", Summary: "Run non-destructive host and config readiness checks", Category: "Inspect", Platforms: allPlat,
 		Flags: fls(cfgFlags, "--profile|path||Install profile JSON to validate", "--openwrt|path||Legacy alias for routed config")},
-	{Name: "explain", Usage: "clatch explain IP [--config CONFIG] [--live] [--json]", Summary: "Explain why an IP is allowed direct egress or blocked", Category: "Inspect", Platforms: allPlat,
-		Flags: fls(cfgFlags, "--openwrt|path||Legacy alias for routed config", "--live|bool||Cross-check live kernel TCX or macOS PF state")},
+	{Name: "explain", Usage: "clatch explain IP [--proto tcp|udp --port PORT [--source-port PORT]] [--interface DEVICE] [--config CONFIG] [--live] [--json]", Summary: "Explain outbound policy for an address or connection", Category: "Inspect", Platforms: allPlat,
+		Flags: fls(cfgFlags, "--openwrt|path||Legacy alias for routed config", "--live|bool||Compare against live TCX policy or PF direct table", "--proto|string||Transport (requires --port)|tcp,udp", "--port|int||Destination port 1-65535", "--source-port|int||Optional source port (DHCP)", "--interface|string||Outgoing interface")},
 	{Name: "stats", Usage: "clatch stats [CONFIG] [--config CONFIG] [--json]", Summary: "Show allow/deny packet counters across TCX or PF", Category: "Inspect", Platforms: hostPlat,
 		Flags: fls(cfgFlags, "--openwrt|path||Legacy alias for routed config")},
 	{Name: "health", Usage: "clatch health [CONFIG] [--config CONFIG] [--dns ADDR] [--conntrack] [--json]", Summary: "Run DNS and direct/proxied HTTPS health probes", Category: "Inspect", Platforms: hostPlat,

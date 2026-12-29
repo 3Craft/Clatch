@@ -25,12 +25,22 @@ func (h *Host) Explain(ctx context.Context, ip netip.Addr) (client.Explanation, 
 	if !ip.Is4() {
 		return client.Explanation{}, client.ErrInput
 	}
-	r, err := h.query(ctx, protocol.ExplainPrefix+ip.String())
+	return h.ExplainFlow(ctx, ip, policy.Flow{})
+}
+
+func (h *Host) ExplainFlow(ctx context.Context, ip netip.Addr, flow policy.Flow) (client.Explanation, error) {
+	if err := ctx.Err(); err != nil {
+		return client.Explanation{}, err
+	}
+	if !ip.IsValid() || ip.Is4In6() || ip.Zone() != "" || !flow.Valid() {
+		return client.Explanation{}, client.ErrInput
+	}
+	r, err := h.query(ctx, protocol.FlowQuery(ip, flow))
 	if err != nil {
 		return client.Explanation{}, err
 	}
 	v := r.Explanation
-	if v == nil || r.List != nil || r.Status != nil || r.Plan != nil || !v.Live || v.Address != ip.String() || v.Decision == "" {
+	if v == nil || r.List != nil || r.Status != nil || r.Plan != nil || !v.Live || v.Address != ip.String() || v.Decision == "" || v.Flow != flow {
 		return client.Explanation{}, client.ErrReaderQuery
 	}
 	return *v, nil

@@ -267,3 +267,37 @@ func BuildDirectAndLANEntries(direct, lan []netip.Prefix, allowLAN bool) RuleSet
 func BoolPtr(b bool) *bool {
 	return &b
 }
+
+var defaultDHCPServerPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("10.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("255.255.255.255/32"),
+}
+
+// DHCPServerPrefixes is shared by PF generation and connection simulation.
+func (cfg MacOSConfig) DHCPServerPrefixes() []netip.Prefix {
+	out := slices.Clone(defaultDHCPServerPrefixes)
+	if cfg.AllowLANEnabled() {
+		for _, p := range cfg.LANPrefixes() {
+			if !p.IsValid() || !p.Addr().Is4() {
+				continue
+			}
+			p = p.Masked()
+			if !slices.ContainsFunc(out, func(existing netip.Prefix) bool {
+				return existing == p || (existing.Bits() <= p.Bits() && existing.Contains(p.Addr()))
+			}) {
+				out = append(out, p)
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b netip.Prefix) int {
+		if c := a.Addr().Compare(b.Addr()); c != 0 {
+			return c
+		}
+		return a.Bits() - b.Bits()
+	})
+	return slices.Compact(out)
+}

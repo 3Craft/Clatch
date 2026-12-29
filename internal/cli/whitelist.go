@@ -266,7 +266,10 @@ func (c Command) runWhitelist(args []string) (inspection, error) {
 		if err != nil {
 			return inspection{jsonMode: o.json}, err
 		}
-		return inspection{jsonMode: o.json, value: res, text: fmt.Sprintf("%s %s (applied=%t, unchanged=%t)\n", o.action, host, res.Applied, res.Unchanged)}, nil
+		var b strings.Builder
+		fmt.Fprintf(&b, "%s %s (applied=%t, unchanged=%t)\n", o.action, host, res.Applied, res.Unchanged)
+		writeRevocationImpact(&b, res.Impact)
+		return inspection{jsonMode: o.json, value: res, text: b.String()}, nil
 	}
 	if o.action == "refresh" {
 		if len(o.inputs) > 0 {
@@ -335,9 +338,6 @@ func (c Command) runWhitelist(args []string) (inspection, error) {
 		return inspection{jsonMode: o.json}, err
 	}
 
-	if o.action == "show" && cfg.MacOS != nil {
-		res.FollowedNodes = cfg.MacOS.FollowedNodes
-	}
 	var b strings.Builder
 	modeLabel := "applied"
 	if !res.Applied {
@@ -363,6 +363,7 @@ func (c Command) runWhitelist(args []string) (inspection, error) {
 		for _, c := range res.AlreadyCovered {
 			fmt.Fprintf(&b, "  = %s\n", c)
 		}
+		writeRevocationImpact(&b, res.Impact)
 		if !res.Applied && !res.Unchanged {
 			b.WriteString("Re-run with --apply to persist and live-reload.\n")
 		}
@@ -380,4 +381,21 @@ func (c Command) runWhitelist(args []string) (inspection, error) {
 		}
 	}
 	return inspection{jsonMode: o.json, value: jsonVal, text: b.String()}, nil
+}
+
+func writeRevocationImpact(b *strings.Builder, impact *policy.RevocationImpact) {
+	if impact == nil {
+		return
+	}
+	fmt.Fprintf(b, "Direct list preview (snapshot only, live rules not checked)\n  IPv4 addresses: %d removed, %d still covered\n", impact.Revoked, impact.Retained)
+	for _, e := range impact.Entries {
+		fmt.Fprintf(b, "  %s: %d removed, %d retained\n", e.Prefix, e.Revoked, e.Retained)
+		for _, src := range e.CoveredBy {
+			fmt.Fprintf(b, "    %s %s", src.Source, src.Prefix)
+			if src.Domain != "" {
+				fmt.Fprintf(b, " (%s)", src.Domain)
+			}
+			b.WriteByte('\n')
+		}
+	}
 }

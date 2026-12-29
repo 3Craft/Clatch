@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"time"
 
+	"clatch-gateway/internal/policy"
 	"clatch-gateway/internal/winguard"
 )
 
@@ -53,13 +54,15 @@ type Status struct {
 
 type Verification struct {
 	PFEnabled        bool
-	AnchorDetached   bool `json:",omitempty"`
-	TUNDevices       []string
+	AnchorDetached   bool     `json:",omitempty"`
+	TUNDevices       []string // Detected proxy interfaces.
+	AllowedTUNs      []string // Attached PF rules. nil means unknown, [] means none.
 	ExpectedNetworks int
 }
 
 type Whitelist struct {
 	FollowedNodes    map[string][]string `json:",omitempty"`
+	GeoIPNodeMatches map[string]bool     `json:",omitempty"`
 	Verified         *Status             `json:",omitempty"`
 	Networks         []string
 	GeoIPCodes       []string
@@ -139,13 +142,21 @@ type Health struct {
 }
 
 type Explanation struct {
-	Address, Decision, Prefix string
-	Live, Mismatch            bool
+	Address, Decision, Prefix    string
+	Flow                         policy.Flow
+	ConfigDecision, ConfigPrefix string
+	Origins                      policy.GrantOrigins
+	LANDNSRestricted             bool
+	Live, Mismatch               bool
 }
 
 type Diagnoser interface {
 	Check(context.Context) (Health, error)
 	Explain(context.Context, netip.Addr) (Explanation, error)
+}
+
+type FlowDiagnoser interface {
+	ExplainFlow(context.Context, netip.Addr, policy.Flow) (Explanation, error)
 }
 
 type DraftDiagnoser interface {

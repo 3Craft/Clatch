@@ -67,9 +67,9 @@ func (l Locale) Status(s client.State) string {
 
 func (l Locale) LookupInput(mac bool) string {
 	if mac {
-		return l.Text("Enter one IPv4 address or domain without a URL scheme, port, path or subnet mask.", "请输入单个 IPv4 地址或完整域名，去掉协议、端口、路径或网段掩码。")
+		return l.Text("Enter one IPv4 or IPv6 address or a domain without a scheme, port, path or subnet mask.", "请输入单个 IPv4、IPv6 地址或完整域名，去掉协议、端口、路径或网段掩码。")
 	}
-	return l.Text("Enter a single IPv4 address such as 192.0.2.8. Domains and networks aren’t supported.", "只支持单个 IPv4 地址，例如 192.0.2.8。不支持域名或网段。")
+	return l.Text("Enter a single IPv4 or IPv6 address. Domains and networks aren’t supported.", "请填写单个 IPv4 或 IPv6 地址。不支持域名或网段。")
 }
 
 func (l Locale) Feedback(s client.State) string {
@@ -211,7 +211,7 @@ func (l Locale) Confirm(s client.State) Prompt {
 	case client.FollowNode:
 		return Prompt{t("Follow this node domain?", "持续同步此节点域名？"), t("The system resolver will be trusted for future IPv4 changes. All apps can reach those addresses on all ports, even after quitting. Only approve a domain you control and a trusted resolver.", "将信任系统 DNS 后续解析出的公网 IPv4。所有应用均可直连这些地址的任意端口，退出桌面端后仍生效。请仅授权可控域名，并确保 DNS 可信。"), p.Summary, t("Authorize sync", "授权同步")}
 	case client.UnfollowNode:
-		return Prompt{t("Stop following this domain?", "停止同步此域名？"), t("Remove only its dynamic addresses. This may disconnect the proxy.", "仅撤销该域名的动态地址，可能导致代理断开。"), p.Summary, t("Stop sync", "停止同步")}
+		return l.removal(s, Prompt{t("Stop following this domain?", "停止同步此域名？"), t("Clatch will no longer update the IPv4 addresses for this domain.", "将撤销此域名的动态授权，停止同步后续的 IPv4 变化。"), p.Summary, t("Stop sync", "停止同步")})
 	case client.RepairRules:
 		if s.DetachedGuard() {
 			return Prompt{t("Restore protection?", "恢复已有防护？"),
@@ -253,9 +253,9 @@ func (l Locale) Confirm(s client.State) Prompt {
 				"将从 %s 下载 GeoIP 数据并校验 SHA-256。应用更新时可能需要管理员授权，已有自定义条目会保留。"), source),
 			"", t("Update", "确认更新")}
 	case client.RemoveGeoIP:
-		return Prompt{t("Remove GeoIP CN?", "移除 GeoIP CN？"),
+		return l.removal(s, Prompt{t("Remove GeoIP CN?", "移除 GeoIP CN？"),
 			t("Remove the CN group from the draft. Custom entries stay intact. Apply the changes to update protection.",
-				"将从草稿中移除 CN 分组，保留自定义条目。应用更改后生效。"), "", t("Remove group", "移除分组")}
+				"将从草稿中移除 CN 分组，保留自定义条目。应用更改后生效。"), "", t("Remove group", "移除分组")})
 	case client.EnableWatch:
 		return Prompt{t("Enable background guard?", "启用后台守护？"),
 			t("After authorization, macOS will start Clatch now and at boot. It checks protection every 3 seconds and when networks change, and repairs drift even after you quit the desktop app. Pauses are respected.",
@@ -323,11 +323,11 @@ func (l Locale) Confirm(s client.State) Prompt {
 		}
 		return Prompt{t("Allow this network?", "允许直连此网段？"), scope, l.networkRange(p.CIDR), t("Allow now", "立即放行")}
 	case client.Delete:
-		when := t("This removes all exact matches from the list. Once applied", "将移除所有完全匹配的条目。应用后")
+		when := t("Remove all exact matches from the draft. Apply the changes to update protection.", "将从草稿中移除所有完全匹配的条目。应用更改后生效。")
 		if !s.Windows() {
-			when = t("This change takes effect immediately. After removal", "改动立即生效。移除后")
+			when = t("This updates the direct list immediately.", "将立即更新直连名单。")
 		}
-		return Prompt{t("Remove this entry?", "删除此条目？"), when + t(", a proxy using this address may disconnect.", "，依赖该地址的代理可能断开。"), l.networkRange(p.CIDR), t("Delete entry", "删除条目")}
+		return l.removal(s, Prompt{t("Remove this entry?", "删除此条目？"), when, l.networkRange(p.CIDR), t("Delete entry", "删除条目")})
 	}
 	return Prompt{}
 }

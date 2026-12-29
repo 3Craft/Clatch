@@ -207,6 +207,7 @@ func (m *Model) nodeImportRow(l i18n.Locale, item nodeImportItem, win bool) {
 		default:
 			ui.Button(t("Look up", "查询")).Disabled(m.lookupBusy).OnClick(func() {
 				m.nodeImportOpen.Set(false)
+				m.flow.reset()
 				m.address.Set(host)
 				m.Navigate(Overview)
 				m.Control.DiagnoseNode(host, false)
