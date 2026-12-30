@@ -117,7 +117,7 @@ func (m *Model) repairButton(l i18n.Locale) {
 func (m *Model) setup(l i18n.Locale) {
 	t := l.Text
 	st := m.state.Peek()
-	ui.Column().Style(s.Padding(26, 36), s.Gap(18), s.Width(s.Fill)).Children(func() {
+	ui.Column().Style(s.Padding(20, 36), s.Gap(12), s.Width(s.Fill)).Children(func() {
 		ui.Row().Style(s.Gap(10)).Children(func() {
 			pageHeading(t("Set up protection", "启用防护"), t("Stay at the local console. Network access can be interrupted.", "请在本机操作，启用时可能中断网络连接。"))
 			ui.Button(t("Setup guide", "安装指南")).Style(plain).OnClick(m.Guide)
