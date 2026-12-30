@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"net/netip"
+	"slices"
 	"testing"
 	"time"
 
@@ -216,5 +217,81 @@ func TestWindowsClashVergeNodeImport(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("已在草稿") || !c.State().Edited() || len(tt.Untracked()) > 0 {
 		t.Fatal(c.State().Draft, tt.Texts(), tt.Untracked())
+	}
+}
+
+type freshMac struct{ lookupMac }
+
+func (h freshMac) List(context.Context) (client.Whitelist, error) {
+	if h.status.State == "unconfigured" {
+		panic("no installed list on a new Mac")
+	}
+	return client.Whitelist{Networks: []string{"1.1.1.1/32"}}, nil
+}
+
+func TestFreshMacSetupSelection(t *testing.T) {
+	q := make(chan func(), 2)
+	status := &client.Status{State: "unconfigured"}
+	host := freshMac{lookupMac{recoveryMac{testMac: testMac{&fixture{lang: "zh", status: status}}}}}
+	c := client.NewMac(host, func(fn func()) { q <- fn })
+	t.Cleanup(c.Close)
+	m := New(c)
+	c.Observe(m.Update)
+	tt := ui.NewTester(m.Panel, 760, 580)
+	next := func() {
+		t.Helper()
+		select {
+		case fn := <-q:
+			fn()
+		case <-time.After(3 * time.Second):
+			t.Fatal("missing callback")
+		}
+		tt.Advance(time.Second)
+	}
+	c.Request(client.Refresh, "")
+	next()
+	click(t, tt, "直连名单")
+	tt.Advance(time.Second)
+	if m.page.Peek() != Setup || !tt.HasText("下载 GeoIP CN") || m.setupCN.Peek() {
+		t.Fatal(tt.Texts())
+	}
+	click(t, tt, "从 Clash Verge 导入…")
+	next()
+	if !tt.HasText("选用") || tt.HasText("放行 IP…") || slices.Contains(tt.Texts(), "查询") {
+		t.Fatal(tt.Texts())
+	}
+	click(t, tt, "选用")
+	tt.Advance(time.Second)
+	if m.proxy.Peek() != "1.1.1.1" || !tt.HasText("移除") {
+		t.Fatal(m.proxy.Peek(), tt.Texts())
+	}
+	click(t, tt, "筛选节点")
+	tt.Type("日本")
+	click(t, tt, "选用")
+	click(t, tt, "关闭")
+	tt.Advance(time.Second)
+	if m.proxy.Peek() != "1.1.1.1, node.example.org" || c.State().Locked() || c.State().Inspecting {
+		t.Fatal(m.proxy.Peek(), tt.Texts())
+	}
+	click(t, tt, "导入 GeoIP CN")
+	click(t, tt, "预览变更")
+	next()
+	p := c.State().Prompt
+	if p == nil || p.Action != client.StartTrial || p.Install.Servers != "1.1.1.1,node.example.org" || !p.Install.GeoIPCN || !tt.Focused("取消") {
+		t.Fatal(p, tt.Texts())
+	}
+	click(t, tt, "取消")
+	if c.State().Locked() || !m.setupCN.Peek() || m.proxy.Peek() == "" {
+		t.Fatal("cancel discarded the draft")
+	}
+	status.State = "healthy"
+	c.Request(client.Refresh, "")
+	next()
+	click(t, tt, "直连名单")
+	next()
+	click(t, tt, "下载…")
+	tt.Advance(time.Second)
+	if p := c.State().Prompt; p == nil || p.Action != client.UpdateGeoIP || p.GeoIP.StateSHA256 != "absent" || !tt.HasText("导入 GeoIP CN？") || len(tt.Untracked()) != 0 {
+		t.Fatal(p, tt.Texts(), tt.Untracked())
 	}
 }

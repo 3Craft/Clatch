@@ -168,7 +168,7 @@ func TestTrustAndVersionGate(t *testing.T) {
 // Exercise the first-run gate in a private tree with a non-privileged fake
 // CLI. A missing flag or pre-existing file must stop before either init.
 func TestTrialScriptPreventsPartialSetup(t *testing.T) {
-	script, err := (request{action: "start-trial", proxyIP: "192.0.2.9"}).command()
+	script, err := (request{action: "start-trial", proxyIPs: []string{"192.0.2.9"}}).command()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,5 +233,28 @@ if [ "$1" = "status" ]; then echo 'status report'; else echo 'private'; fi
 				}
 			}
 		})
+	}
+}
+
+func TestDiscoverFreshClashProfile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, "Library/Application Support/io.github.clash-verge-rev.clash-verge-rev")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	profile := "proxies:\n  - {name: Tokyo, server: 1.1.1.1, password: private}\n  - {name: Fake, server: 198.18.0.8}\n  - {name: Domain, server: node.example.org}\n"
+	if err := os.WriteFile(filepath.Join(dir, "clash-verge.yaml"), []byte(profile), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h := &Host{run: func(_ context.Context, script, path string, args ...string) ([]byte, error) {
+		if path != "/bin/ps" {
+			t.Fatal("unexpected command", path)
+		}
+		return nil, nil
+	}}
+	report := h.DiscoverLocalNodes(t.Context())
+	if len(report.Nodes) != 2 || report.Nodes[0].Host != "1.1.1.1" || report.Nodes[1].Host != "node.example.org" || strings.Contains(string(encode(t, report)), "private") {
+		t.Fatal(report)
 	}
 }

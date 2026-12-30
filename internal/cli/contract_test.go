@@ -102,7 +102,7 @@ func TestHelpAndCompletionContractAlignment(t *testing.T) {
 	for cmd, flags := range map[string][]string{
 		"whitelist":  {"--from-mihomo", "--from-proxy", "--proxy-kind", "--resolve", "--dns", "--geoip", "--geoip-code", "--source", "--url", "--sha256", "--expect-geoip-state", "--sha256-url", "--proxy", "--max-churn", "--force"},
 		"install":    {"--trial", "--config", "--profile"},
-		"init":       {"--policy", "--from-mihomo", "--from-proxy", "--proxy-kind", "--tproxy-port", "--resolve", "--anchor", "--tun-cidr", "--expect-empty-aaaa"},
+		"init":       {"--geoip-sha256", "--policy", "--from-mihomo", "--from-proxy", "--proxy-kind", "--tproxy-port", "--resolve", "--anchor", "--tun-cidr", "--expect-empty-aaaa"},
 		"pf":         {"--tun", "--main", "--label", "--force", "--sync-mihomo", "--interface", "--limit"},
 		"reconnect":  {"--config", "--apply", "--once"},
 		"watch":      {"--interval", "--once", "--sync-mihomo", "--dns"},

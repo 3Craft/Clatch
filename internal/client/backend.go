@@ -192,9 +192,15 @@ type Windows interface {
 // Installer exposes a fixed, platform-specific install flow. A plan has no
 // effect on protection. Other operations return a fresh read of the guard.
 type Installer interface {
-	// The argument is a proxy IPv4 on plan/start or the exact deadline
-	// shown to the operator on confirmation/rollback.
-	Setup(ctx context.Context, step Action, argument string) (InstallResult, error)
+	Setup(ctx context.Context, step Action, input InstallInput) (InstallResult, error)
+}
+
+// Only a new Mac policy has servers. Trial completion uses the exact
+// deadline shown to the operator, independent of the setup form.
+type InstallInput struct {
+	Servers  string
+	GeoIPCN  bool
+	Deadline string
 }
 
 type InstallResult struct {

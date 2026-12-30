@@ -79,10 +79,10 @@ func TestInstallPreviewAndTrial(t *testing.T) {
 			return receipt{}, nil
 		}
 	}}
-	if _, err := h.Setup(t.Context(), client.StartTrial, ""); !errors.Is(err, client.ErrInput) {
+	if _, err := h.Setup(t.Context(), client.StartTrial, client.InstallInput{}); !errors.Is(err, client.ErrInput) {
 		t.Fatal("accepted an unreviewed deploy")
 	}
-	preview, err := h.Setup(t.Context(), client.PlanInstall, "ignored")
+	preview, err := h.Setup(t.Context(), client.PlanInstall, client.InstallInput{})
 	if err != nil || preview.Status != nil || !strings.Contains(preview.Summary, p.Address) ||
 		!strings.Contains(preview.Summary, p.LAN[0]) || !strings.Contains(preview.Summary, p.Proxy.Service) ||
 		!strings.Contains(preview.Summary, "代理服务已停止") || !strings.Contains(preview.Summary, "未设置预期出口") {
@@ -97,11 +97,11 @@ func TestInstallPreviewAndTrial(t *testing.T) {
 	if _, err := scripted(t, plan).initialize(p, h.preview, func(string) error { return os.ErrPermission }); err == nil {
 		t.Fatal("accepted an untrusted destination")
 	}
-	result, err := h.Setup(t.Context(), client.StartTrial, "")
+	result, err := h.Setup(t.Context(), client.StartTrial, client.InstallInput{})
 	if err != nil || result.Status == nil || result.Status.State != "pending" || result.Status.ExpiresAt == "" {
 		t.Fatalf("trial: %+v, %v", result, err)
 	}
-	if _, err := h.Setup(t.Context(), client.StartTrial, ""); !errors.Is(err, client.ErrInput) {
+	if _, err := h.Setup(t.Context(), client.StartTrial, client.InstallInput{}); !errors.Is(err, client.ErrInput) {
 		t.Fatal("accepted a replay of the same plan")
 	}
 }
@@ -120,10 +120,10 @@ func TestOnlyActiveManagedTrialCanBeConfirmedOrRecovered(t *testing.T) {
 		}
 		return run.finishTrial(args[0] == "keep-trial", args[1])
 	}}
-	if r, err := h.Setup(t.Context(), client.KeepTrial, end.Format(time.RFC3339)); err != nil || r.Status == nil || r.Status.State != "healthy" {
+	if r, err := h.Setup(t.Context(), client.KeepTrial, client.InstallInput{Deadline: end.Format(time.RFC3339)}); err != nil || r.Status == nil || r.Status.State != "healthy" {
 		t.Fatalf("confirm: %+v, %v", r, err)
 	}
-	if r, err := h.Setup(t.Context(), client.RollbackTrial, end.Format(time.RFC3339)); err != nil || r.Status == nil || r.Status.State != "unconfigured" || len(r.Status.Warnings) == 0 {
+	if r, err := h.Setup(t.Context(), client.RollbackTrial, client.InstallInput{Deadline: end.Format(time.RFC3339)}); err != nil || r.Status == nil || r.Status.State != "unconfigured" || len(r.Status.Warnings) == 0 {
 		t.Fatalf("rollback: %+v, %v", r, err)
 	}
 	if _, err := scripted(t, step{"status", before}, stats).finishTrial(true, end.Add(time.Second).Format(time.RFC3339)); err == nil {

@@ -2,7 +2,9 @@ package cli
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -425,5 +427,38 @@ func TestFromProxyNodeExtractionCLI(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "198.51.100.99/32") || !strings.Contains(stdout.String(), `"proxy_extract"`) {
 		t.Fatalf("expected extracted xray node in whitelist JSON output, got: %s", stdout.String())
+	}
+}
+
+func TestInitManagedGeoIP(t *testing.T) {
+	dir := t.TempDir()
+	output, file := filepath.Join(dir, "policy.json"), filepath.Join(dir, "geoip.dat")
+	// A single IPv4 prefix in a non-CN group exercises the default size guard.
+	data := []byte{10, 14, 10, 2, 'J', 'P', 18, 8, 10, 4, 110, 1, 2, 0, 16, 24}
+	if err := os.WriteFile(file, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(data))
+	init := func(code, hash string) error {
+		_, err := runInitPolicy([]string{"--output", output, "--networks", "8.8.8.8/32,1.1.1.1/32", "--geoip", file, "--geoip-code", code, "--geoip-sha256", hash})
+		return err
+	}
+	if init("JP", strings.Repeat("a", 64)) == nil || init("CN", digest) == nil {
+		t.Fatal("accepted invalid input")
+	}
+	for _, path := range []string{output, policy.GeoIPStatePath(output)} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatal("partial init", path, err)
+		}
+	}
+	if err := init("JP", digest); err != nil {
+		t.Fatal(err)
+	}
+	if init("JP", digest) == nil {
+		t.Fatal("overwrote an existing policy")
+	}
+	report, err := policy.ManagePolicyFileWhitelist(policy.DirectWhitelistRequest{Action: "show"}, output, nil)
+	if err != nil || report.Sources == nil || report.Sources.GeoIPSHA256 != digest || !slices.Equal(report.Sources.CustomNetworks, []string{"1.1.1.1/32", "8.8.8.8/32"}) {
+		t.Fatal(report, err)
 	}
 }

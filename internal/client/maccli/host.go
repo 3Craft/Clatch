@@ -18,6 +18,7 @@ import (
 
 type Host struct {
 	setupMu    sync.Mutex
+	lookup     policy.NodeLookup
 	preview    *installPreview
 	query      func(context.Context, string) (reply, error)
 	run        func(context.Context, string, string, ...string) ([]byte, error)
@@ -55,7 +56,8 @@ fi
 type request struct {
 	action                         string
 	cidr                           string
-	proxyIP, deadline, planSHA256  string
+	proxyIPs                       []string
+	deadline, planSHA256           string
 	duration                       time.Duration
 	geoIPPath, sha256, stateSHA256 string
 }

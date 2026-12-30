@@ -53,6 +53,7 @@ type Confirmation struct {
 	Action     Action
 	Impact     *policy.RevocationImpact
 	CIDR       string
+	Install    InstallInput
 	Address    netip.Addr
 	Flow       policy.Flow
 	Summary    string
@@ -116,7 +117,14 @@ func (s State) DetachedGuard() bool {
 		s.Status.Verify != nil && s.Status.Verify.PFEnabled && s.Status.Verify.AnchorDetached
 }
 func (s State) LastNetwork() bool { return len(s.Networks) <= 1 && len(s.GeoIPCodes) == 0 }
+func (s State) CanImportCN() bool {
+	return s.Mac && s.Networks != nil && len(s.GeoIPCodes) == 0 && s.GeoIP.StateSHA256 == "" &&
+		(s.Status.State == "healthy" || s.Status.State == "degraded" && !s.DetachedGuard()) && !s.Status.ExternalTrial
+}
 func (s State) HasGeoIPUpdate() bool {
+	if s.CanImportCN() {
+		return true
+	}
 	return len(s.GeoIPCodes) == 1 && s.GeoIPCodes[0] == "CN" && (s.Windows() || s.GeoIP.StateSHA256 != "")
 }
 
@@ -395,6 +403,10 @@ func (s *State) setStatus(status Status) {
 // Protection changes use a confirmation tied to the exact request. Installing
 // the bundled tools uses the system administrator prompt as its confirmation.
 func (c *Controller) Request(a Action, value string) {
+	if a == PlanInstall {
+		c.PreviewSetup(value, false)
+		return
+	}
 	c.request(a, value, policy.Flow{})
 }
 
@@ -452,6 +464,9 @@ func (c *Controller) request(a Action, value string, flow policy.Flow) {
 		p.Impact = draftImpact(s.WindowsCN, s.Draft, nil)
 	case UpdateGeoIP:
 		p.GeoIP = s.GeoIP
+		if s.CanImportCN() {
+			p.GeoIP = GeoIPSelection{Preset: "v2fly", StateSHA256: policy.AbsentGeoIPState}
+		}
 	case Apply:
 		report, err := c.win.PreviewEntries(s.windowsDraft())
 		if err != nil {
@@ -509,22 +524,6 @@ func (c *Controller) request(a Action, value string, flow policy.Flow) {
 			return
 		}
 		p.Minutes = minutes
-	case PlanInstall:
-		if value = strings.TrimSpace(value); s.Mac && value != "" {
-			p.Address = ProxyIPv4(value)
-			if !p.Address.IsValid() {
-				s.Problem = ErrInput
-				c.publish()
-				return
-			}
-		}
-		if p.Action == Pause && p.Minutes <= 0 {
-			c.state.Problem = ErrMinutes
-			c.publish()
-			return
-		}
-		c.execute(*p)
-		return
 	case ExplainAddress:
 		s.Recovery = nil
 		s.LookupAddress = strings.TrimSpace(value)
@@ -557,7 +556,12 @@ func (c *Controller) request(a Action, value string, flow policy.Flow) {
 }
 
 func (c *Controller) Cancel() {
-	if c.state.Prompt != nil {
+	if p := c.state.Prompt; p != nil {
+		if p.Action == StartTrial {
+			if h, ok := c.unix.(interface{ DiscardPreview() }); ok {
+				h.DiscardPreview()
+			}
+		}
 		c.state.Prompt = nil
 		c.publish()
 	}

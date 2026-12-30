@@ -34,8 +34,8 @@ func (h *desktopHost) ExplainDraft(ctx context.Context, d client.WindowsDraft, i
 	h.checkedDraft = d
 	return h.Explain(ctx, ip)
 }
-func (h *desktopHost) Setup(_ context.Context, step client.Action, value string) (client.InstallResult, error) {
-	h.record(step, value)
+func (h *desktopHost) Setup(_ context.Context, step client.Action, input client.InstallInput) (client.InstallResult, error) {
+	h.record(step, input.Servers+input.Deadline)
 	if step == client.PlanInstall {
 		return client.InstallResult{Summary: "PF · 600 s"}, h.err
 	}

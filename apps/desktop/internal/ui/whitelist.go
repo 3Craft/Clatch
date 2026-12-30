@@ -35,7 +35,7 @@ func whitelistRows(st *client.State) []whitelistRow {
 
 func (m *Model) whitelistPage(l i18n.Locale) {
 	t := l.Text
-	ui.Column().Style(grow, s.Padding(28, 36), s.Gap(14)).Children(func() {
+	ui.Column().Style(grow, s.Padding(18, 36), s.Gap(9)).Children(func() {
 		ui.Row().Style(s.Gap(12)).Children(func() {
 			info := t("Only allow addresses you trust. All apps can reach them directly.", "名单内的地址可被所有应用直连。只添加你信任的地址。")
 			if m.state.Peek().Linux {
@@ -99,25 +99,28 @@ func (m *Model) followedDomains(l i18n.Locale) {
 				ui.Spacer()
 				ui.Text(t("Updated by the background guard via DNS", "由后台守护按 DNS 解析更新")).Style(caption)
 			})
-			ui.DynamicOn(key, func(string) {
-				st := m.state.Peek()
-				stopped := st.Status.WatchService != "loaded"
-				for _, host := range slices.Sorted(maps.Keys(st.FollowedNodes)) {
-					h := host
-					ips := strings.Join(st.FollowedNodes[h], ", ")
-					if ips == "" {
-						ips = t("No address", "暂无地址")
-					}
-					if stopped {
-						ips += t(" (sync stopped)", "（后台守护未运行）")
-					}
-					ui.Row().Style(s.Gap(10)).Children(func() {
-						ui.Text(h+"  →  "+ips).Selectable().Style(caption, grow)
-						ui.Button(t("Stop sync…", "停止同步…")).Disabled(m.blocked(client.UnfollowNode)).OnClick(func() {
-							m.Control.Request(client.UnfollowNode, h)
+			// Keep the direct list usable when several domains are synced.
+			ui.ScrollView().Style(s.MaxHeight(84), s.Width(s.Fill)).Children(func() {
+				ui.DynamicOn(key, func(string) {
+					st := m.state.Peek()
+					stopped := st.Status.WatchService != "loaded"
+					for _, host := range slices.Sorted(maps.Keys(st.FollowedNodes)) {
+						h := host
+						ips := strings.Join(st.FollowedNodes[h], ", ")
+						if ips == "" {
+							ips = t("No address", "暂无地址")
+						}
+						if stopped {
+							ips += t(" (sync stopped)", "（后台守护未运行）")
+						}
+						ui.Row().Style(s.Gap(10)).Children(func() {
+							ui.Text(h+"  →  "+ips).Selectable().Style(caption, grow)
+							ui.Button(t("Stop sync…", "停止同步…")).Disabled(m.blocked(client.UnfollowNode)).OnClick(func() {
+								m.Control.Request(client.UnfollowNode, h)
+							})
 						})
-					})
-				}
+					}
+				})
 			})
 		})
 	})
@@ -125,9 +128,14 @@ func (m *Model) followedDomains(l i18n.Locale) {
 
 func (m *Model) geoIP(l i18n.Locale) {
 	t := l.Text
-	ui.Show(func() bool { return len(m.state.Get().GeoIPCodes) > 0 }, func() {
+	ui.Show(func() bool { return len(m.state.Get().GeoIPCodes) > 0 || m.state.Get().CanImportCN() }, func() {
 		ui.Row().Style(s.Background(tint), s.Padding(10, 12), s.Radius(8), s.Gap(10)).Children(func() {
-			ui.Text(func() string { return "GeoIP " + strings.Join(m.state.Get().GeoIPCodes, ", ") }).Style(s.FontWeight(s.Semibold), s.TextColor(accent), s.Grow(1), s.MaxLines(2))
+			ui.Text(func() string {
+				if m.state.Get().CanImportCN() {
+					return "GeoIP CN"
+				}
+				return "GeoIP " + strings.Join(m.state.Get().GeoIPCodes, ", ")
+			}).Style(s.FontWeight(s.Semibold), s.TextColor(accent), s.Grow(1), s.MaxLines(2))
 			if m.state.Peek().Windows() {
 				ui.Text(func() string {
 					n := len(m.state.Get().WindowsCN)
@@ -141,7 +149,12 @@ func (m *Model) geoIP(l i18n.Locale) {
 				})
 			}
 			ui.Show(func() bool { return m.state.Get().HasGeoIPUpdate() }, func() {
-				ui.Button(t("Update…", "更新…")).Disabled(m.blocked(client.UpdateGeoIP)).OnClick(m.action(client.UpdateGeoIP))
+				ui.Show(func() bool { return m.state.Get().CanImportCN() }, func() {
+					ui.Text(t("Not imported", "未导入")).Style(caption)
+					ui.Button(t("Download…", "下载…")).Disabled(m.blocked(client.UpdateGeoIP)).OnClick(m.action(client.UpdateGeoIP))
+				}, func() {
+					ui.Button(t("Update…", "更新…")).Disabled(m.blocked(client.UpdateGeoIP)).OnClick(m.action(client.UpdateGeoIP))
+				})
 			}, func() {
 				ui.Text(t("Read only", "只读")).Style(caption)
 			})

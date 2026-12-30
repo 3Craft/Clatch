@@ -27,6 +27,10 @@ func (m *Model) Navigate(page Page) {
 		return
 	}
 	m.nodeImportOpen.Set(false)
+	// An empty Mac has no installed policy for Sentinel to read or edit.
+	if page == Addresses && st.Mac && (st.Status.State == "unconfigured" || st.NeedsComponents()) {
+		page = Setup
+	}
 	m.page.Set(page)
 	if page == Addresses && st.Mac && st.Can(client.List) {
 		m.Control.Request(client.List, "")

@@ -19,13 +19,20 @@ const (
 		"pending":{"rollback_at":"2099-01-02T03:04:05Z","nonce":"private","config_path":"/private/path"}}}`
 )
 
+func testInput(step client.Action, value string) client.InstallInput {
+	if step == client.KeepTrial || step == client.RollbackTrial {
+		return client.InstallInput{Deadline: value}
+	}
+	return client.InstallInput{Servers: value}
+}
+
 func TestSetupPreviewUsesOnlyReader(t *testing.T) {
 	h := readerStub(t, []byte(noConfig), "status")
-	got, err := h.Setup(t.Context(), client.PlanInstall, "192.0.2.9")
+	got, err := h.Setup(t.Context(), client.PlanInstall, testInput(client.PlanInstall, "192.0.2.9"))
 	if err != nil || got.Status != nil || !strings.Contains(got.Summary, "192.0.2.9/32") {
 		t.Fatalf("new configuration preview: %+v, %v", got, err)
 	}
-	if _, err := h.Setup(t.Context(), client.StartTrial, "192.0.2.99"); !errors.Is(err, client.ErrInput) {
+	if _, err := h.Setup(t.Context(), client.StartTrial, testInput(client.StartTrial, "192.0.2.99")); !errors.Is(err, client.ErrInput) {
 		t.Fatalf("accepted a different remote address: %v", err)
 	}
 	plan := macos.PlanReport{PlanSHA256: planDigest, Mode: "macos", GuardMode: "pf-single-layer", Anchor: "custom.guard", DirectNetworks: 123, TUNDevices: []string{"utun1"}, SyntaxValid: true,
@@ -41,12 +48,12 @@ func TestSetupPreviewUsesOnlyReader(t *testing.T) {
 			return reply{}, nil
 		}
 	}
-	got, err = h.Setup(t.Context(), client.PlanInstall, "")
+	got, err = h.Setup(t.Context(), client.PlanInstall, testInput(client.PlanInstall, ""))
 	if err != nil || got.Status != nil || strings.Contains(got.Summary, "private") || !strings.Contains(got.Summary, "123") || !strings.Contains(got.Summary, "utun1") {
 		t.Fatalf("existing configuration preview: %+v, %v", got, err)
 	}
 	plan.SyntaxValid = false
-	if _, err = h.Setup(t.Context(), client.PlanInstall, ""); !errors.Is(err, client.ErrReaderQuery) {
+	if _, err = h.Setup(t.Context(), client.PlanInstall, testInput(client.PlanInstall, "")); !errors.Is(err, client.ErrReaderQuery) {
 		t.Fatal(err)
 	}
 }
@@ -54,10 +61,10 @@ func TestSetupPreviewUsesOnlyReader(t *testing.T) {
 func TestSetupGuardsBeforeAuthorization(t *testing.T) {
 	h := &Host{}
 	for _, input := range []string{"127.0.0.1", "::1", "198.18.0.1", "192.0.2.1/24", "192.0.2.1; id", "192.0.2.1\n--force"} {
-		if _, err := h.Setup(t.Context(), client.StartTrial, input); !errors.Is(err, client.ErrInput) {
+		if _, err := h.Setup(t.Context(), client.StartTrial, testInput(client.StartTrial, input)); !errors.Is(err, client.ErrInput) {
 			t.Errorf("accepted %q: %v", input, err)
 		}
-		if _, err := (request{action: "start-trial", proxyIP: input}).command(); err == nil {
+		if _, err := (request{action: "start-trial", proxyIPs: []string{input}}).command(); err == nil {
 			t.Fatalf("unsafe command for %q", input)
 		}
 	}
@@ -83,8 +90,8 @@ func TestSetupGuardsBeforeAuthorization(t *testing.T) {
 		{client.Pause, inactiveGuard, ""},
 	} {
 		h = readerStub(t, []byte(tc.status), "status")
-		h.preview = &installPreview{proxyIP: tc.proxy, Digest: planDigest}
-		if _, err := h.Setup(t.Context(), tc.step, tc.proxy); err == nil {
+		h.preview = &installPreview{input: testInput(tc.step, tc.proxy), Digest: planDigest}
+		if _, err := h.Setup(t.Context(), tc.step, testInput(tc.step, tc.proxy)); err == nil {
 			t.Fatalf("unexpected setup %+v", tc)
 		}
 	}
@@ -119,16 +126,16 @@ digest=$(printf '%s' "$plan" | /usr/bin/plutil -extract plan_sha256 raw -expect 
 		preview := func() {
 			t.Helper()
 			if tc.step == client.StartTrial {
-				if _, err := h.Setup(t.Context(), tc.step, tc.proxy); !errors.Is(err, client.ErrInput) {
+				if _, err := h.Setup(t.Context(), tc.step, testInput(tc.step, tc.proxy)); !errors.Is(err, client.ErrInput) {
 					t.Fatalf("started without a fresh preview: %v", err)
 				}
-				if _, err := h.Setup(t.Context(), client.PlanInstall, tc.proxy); err != nil {
+				if _, err := h.Setup(t.Context(), client.PlanInstall, testInput(client.PlanInstall, tc.proxy)); err != nil {
 					t.Fatal(err)
 				}
 			}
 		}
 		preview()
-		got, err := h.Setup(t.Context(), tc.step, tc.proxy)
+		got, err := h.Setup(t.Context(), tc.step, testInput(tc.step, tc.proxy))
 		if err != nil || got.Status == nil || got.Status.State != tc.state || got.Status.CanResume {
 			t.Fatalf("step %v: %+v, %v", tc.step, got, err)
 		}
@@ -137,7 +144,7 @@ digest=$(printf '%s' "$plan" | /usr/bin/plutil -extract plan_sha256 raw -expect 
 		}
 		h.run = stub(t, []byte(tc.before), tc.script).run
 		preview()
-		if _, err := h.Setup(t.Context(), tc.step, tc.proxy); !errors.Is(err, client.ErrReaderQuery) {
+		if _, err := h.Setup(t.Context(), tc.step, testInput(tc.step, tc.proxy)); !errors.Is(err, client.ErrReaderQuery) {
 			t.Fatalf("accepted unchanged status after %v: %v", tc.step, err)
 		}
 	}

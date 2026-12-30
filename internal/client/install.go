@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"strings"
 	"time"
 
 	"clatch-gateway/internal/geoip"
+	"clatch-gateway/internal/policy"
 )
 
 // ProxyIPv4 returns an invalid address for anything the authorized macOS
@@ -19,20 +21,66 @@ func ProxyIPv4(raw string) netip.Addr {
 	return ip
 }
 
+var ErrSetupDNS = errors.New("no usable IPv4 for proxy server")
+var ErrSetupGeoIP = errors.New("could not prepare GeoIP CN")
+
+// SetupServers accepts only explicit hosts. Bound DNS fan-out even if a
+// large subscription is pasted. No resolution occurs while editing.
+func SetupServers(raw string) []string {
+	var servers []string
+	seen := make(map[string]bool)
+	domains := 0
+	for part := range strings.SplitSeq(raw, ",") {
+		host := strings.ToLower(strings.TrimSpace(part))
+		if seen[host] {
+			continue
+		}
+		if !ProxyIPv4(host).IsValid() {
+			if !policy.ValidNodeDomain(host) {
+				return nil
+			}
+			domains++
+		}
+		if len(servers) >= 128 || domains > 16 {
+			return nil
+		}
+		seen[host] = true
+		servers = append(servers, host)
+	}
+	return servers
+}
+
+func (c *Controller) PreviewSetup(value string, cn bool) {
+	s := &c.state
+	if c.closed || !s.Can(PlanInstall) {
+		return
+	}
+	s.clearFeedback()
+	s.FeedbackAction = PlanInstall
+	p := Confirmation{Action: PlanInstall}
+	if s.Mac && (strings.TrimSpace(value) != "" || cn || s.Status.State == "unconfigured") {
+		servers := SetupServers(value)
+		if len(servers) == 0 || s.Status.State == "inactive" {
+			s.Problem = ErrInput
+			c.publish()
+			return
+		}
+		p.Install = InstallInput{Servers: strings.Join(servers, ","), GeoIPCN: cn}
+	}
+	c.execute(p)
+}
+
 // Only the response to a read-only plan can create a StartTrial prompt.
-// The original address travels with that prompt, not a mutable text field.
+// The original inputs travel with that prompt, not a mutable text field.
 func (c *Controller) install(id uint64, p Confirmation) {
 	h := c.unix.(Installer)
-	var argument string
-	if p.Address.IsValid() {
-		argument = p.Address.String()
-	} else if p.Action == KeepTrial || p.Action == RollbackTrial {
-		argument = c.state.Status.ExpiresAt
+	if p.Action == KeepTrial || p.Action == RollbackTrial {
+		p.Install.Deadline = c.state.Status.ExpiresAt
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
-		result, err := h.Setup(ctx, p.Action, argument)
+		result, err := h.Setup(ctx, p.Action, p.Install)
 		c.post(id, func() {
 			s := &c.state
 			s.Busy = Idle

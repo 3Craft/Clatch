@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,7 +18,10 @@ var _ client.Installer = (*Host)(nil)
 
 type installPreview struct {
 	Summary, Digest string
-	proxyIP         string
+	input           client.InstallInput
+	ips             []string
+	cnData          []byte
+	cnDigest        string
 }
 
 // Only include the scope of the change in the preview. Do not send paths,
@@ -48,7 +53,57 @@ func planReply(data []byte) (reply, error) {
 	return reply{Plan: &installPreview{Summary: summary, Digest: plan.Digest}}, nil
 }
 
-func (h *Host) Setup(ctx context.Context, step client.Action, argument string) (client.InstallResult, error) {
+// Resolve only explicitly selected servers and freeze both the answers and
+// verified dataset in memory. StartTrial never resolves or downloads again.
+func (h *Host) newPreview(ctx context.Context, input client.InstallInput) (*installPreview, error) {
+	servers := client.SetupServers(input.Servers)
+	if len(servers) == 0 {
+		return nil, client.ErrInput
+	}
+	domains := policy.NodeBindings{}
+	for _, host := range servers {
+		if policy.ValidNodeDomain(host) {
+			domains[host] = nil
+		}
+	}
+	answers := policy.ResolveNodes(ctx, domains, h.lookup)
+	plan := &installPreview{input: input}
+	for _, host := range servers {
+		if _, ok := domains[host]; !ok {
+			plan.ips = append(plan.ips, host)
+		} else if len(answers[host]) == 0 {
+			return nil, fmt.Errorf("%w: %s", client.ErrSetupDNS, host)
+		} else {
+			plan.ips = append(plan.ips, answers[host]...)
+		}
+	}
+	slices.Sort(plan.ips)
+	plan.ips = slices.Compact(plan.ips)
+	plan.Summary = "PF · LAN + DHCP · IPv6 × · 600 s"
+	if input.GeoIPCN {
+		data, _, digest, err := geoip.Download(ctx, geoip.Source{Preset: "v2fly", HTTPClient: h.httpClient})
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", client.ErrSetupGeoIP, err)
+		}
+		networks, err := policy.CheckedGeoIPCN(data, nil)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", client.ErrSetupGeoIP, err)
+		}
+		plan.cnData, plan.cnDigest = data, digest
+		plan.Summary += fmt.Sprintf("\nGeoIP CN · V2Fly · IPv4 CIDR × %d", len(networks))
+	}
+	plan.Summary += "\n" + strings.Join(plan.ips, "/32, ") + "/32"
+	return plan, nil
+}
+
+// DiscardPreview releases the downloaded dataset when the user cancels.
+func (h *Host) DiscardPreview() {
+	h.setupMu.Lock()
+	defer h.setupMu.Unlock()
+	h.preview = nil
+}
+
+func (h *Host) Setup(ctx context.Context, step client.Action, input client.InstallInput) (client.InstallResult, error) {
 	h.setupMu.Lock()
 	defer h.setupMu.Unlock()
 	preview := h.preview
@@ -57,18 +112,16 @@ func (h *Host) Setup(ctx context.Context, step client.Action, argument string) (
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
-	var proxyIP string
 	switch step {
 	case client.PlanInstall, client.StartTrial:
-		proxyIP = argument
-		if proxyIP != "" && !client.ProxyIPv4(proxyIP).IsValid() {
+		if input.Deadline != "" || input.GeoIPCN && input.Servers == "" {
 			return result, client.ErrInput
 		}
-		if step == client.StartTrial && (preview == nil || preview.proxyIP != proxyIP) {
+		if step == client.StartTrial && (preview == nil || preview.input != input) {
 			return result, client.ErrInput
 		}
 	case client.KeepTrial, client.RollbackTrial:
-		if argument == "" {
+		if input.Deadline == "" || input.Servers != "" || input.GeoIPCN {
 			return result, client.ErrInput
 		}
 	default:
@@ -88,16 +141,19 @@ func (h *Host) Setup(ctx context.Context, step client.Action, argument string) (
 		// Never substitute a configuration that appeared since the preview.
 		switch before.State {
 		case "unconfigured":
-			if proxyIP == "" {
+			if input.Servers == "" {
 				return result, client.ErrInput
 			}
 			if step == client.PlanInstall {
-				result.Summary = fmt.Sprintf("PF · %s/32 · LAN + DHCP · IPv6 × · 600 s", proxyIP)
-				h.preview = &installPreview{proxyIP: proxyIP, Summary: result.Summary}
+				h.preview, err = h.newPreview(ctx, input)
+				if err != nil {
+					return result, err
+				}
+				result.Summary = h.preview.Summary
 				return result, nil
 			}
 		case "inactive":
-			if proxyIP != "" {
+			if input.Servers != "" {
 				return result, client.ErrInput
 			}
 			if step == client.PlanInstall {
@@ -115,10 +171,18 @@ func (h *Host) Setup(ctx context.Context, step client.Action, argument string) (
 		default:
 			return result, client.ErrReaderQuery
 		}
-		req = request{action: "start-trial", proxyIP: proxyIP, planSHA256: preview.Digest}
+		req = request{action: "start-trial", proxyIPs: preview.ips, planSHA256: preview.Digest}
+		if input.GeoIPCN {
+			req.geoIPPath, err = stageGeoIP("v2fly", preview.cnData)
+			if err != nil {
+				return result, err
+			}
+			defer os.Remove(req.geoIPPath)
+			req.sha256 = preview.cnDigest
+		}
 	case client.KeepTrial, client.RollbackTrial:
 		deadline, err := time.Parse(time.RFC3339, before.ExpiresAt)
-		if before.State != "pending" || before.ExpiresAt != argument || err != nil || (step == client.KeepTrial && (before.Verify == nil || !deadline.After(time.Now()))) {
+		if before.State != "pending" || before.ExpiresAt != input.Deadline || err != nil || (step == client.KeepTrial && (before.Verify == nil || !deadline.After(time.Now()))) {
 			return result, client.ErrReaderQuery
 		}
 		req = request{action: "rollback-trial", deadline: before.ExpiresAt}
@@ -166,7 +230,7 @@ if [ -e "$dir" ]; then
   acl=$(/bin/ls -lde "$dir")
   [ "$(printf '%s\n' "$acl" | /usr/bin/wc -l)" -eq 1 ] || exit 1
 fi
-for path in "$dir/config.json" "$dir/policy.json"; do
+for path in "$dir/config.json" "$dir/policy.json" "$dir/policy.json.geoip-state.json"; do
   if [ -e "$path" ] || [ -L "$path" ]; then
     echo "Clatch configuration already exists" >&2
     exit 1
@@ -179,20 +243,30 @@ func (r request) trialCommand() (string, error) {
 	switch r.action {
 	case "start-trial":
 		script := trialSupport
-		if r.proxyIP != "" {
-			if !client.ProxyIPv4(r.proxyIP).IsValid() {
-				return "", client.ErrInput
+		if len(r.proxyIPs) > 0 {
+			for _, ip := range r.proxyIPs {
+				if !client.ProxyIPv4(ip).IsValid() {
+					return "", client.ErrInput
+				}
 			}
-			script += checkNewConfig + fmt.Sprintf(`"$cli" init policy --networks %s/32 --output /etc/clatch/policy.json >/dev/null
+			networks := strings.Join(r.proxyIPs, "/32,") + "/32"
+			geoFlags := ""
+			if r.geoIPPath != "" || r.sha256 != "" {
+				if geoip.StagedPreset(r.geoIPPath) != "v2fly" || !geoip.ValidSHA256(r.sha256) {
+					return "", client.ErrInput
+				}
+				geoFlags = fmt.Sprintf(" --geoip %s --geoip-code CN --geoip-sha256 %s", r.geoIPPath, r.sha256)
+			}
+			script += checkNewConfig + fmt.Sprintf(`"$cli" init policy --networks %s%s --output /etc/clatch/policy.json >/dev/null
 "$cli" init macos --policy /etc/clatch/policy.json --output /etc/clatch/config.json >/dev/null
-`, r.proxyIP)
-		} else if !geoip.ValidSHA256(r.planSHA256) {
+`, networks, geoFlags)
+		} else if !geoip.ValidSHA256(r.planSHA256) || r.geoIPPath != "" || r.sha256 != "" {
 			return "", client.ErrInput
 		}
 		script += `plan=$("$cli" install plan --json)
 digest=$(printf '%s' "$plan" | /usr/bin/plutil -extract plan_sha256 raw -expect string -o - -)
 `
-		if r.proxyIP == "" {
+		if len(r.proxyIPs) == 0 {
 			script += fmt.Sprintf("[ \"$digest\" = %s ] || exit 1\n", r.planSHA256)
 		}
 		return script + `"$cli" install apply --trial 600 --require-inactive --expect-plan "$digest" --json >/dev/null

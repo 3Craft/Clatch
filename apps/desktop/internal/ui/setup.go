@@ -103,7 +103,7 @@ func (m *Model) macFirstRun(l i18n.Locale, step string) {
 	if step == "inactive" {
 		ui.Text(t("The setup preview uses the direct list already saved on this Mac.", "向导将预览本机已保存的直连名单。"))
 	} else {
-		ui.Text(t("Use the server address from your proxy settings. The local port and 127.0.0.1 won’t work.", "请在代理配置中查找服务器地址。本机端口或 127.0.0.1 都不能用作远端地址。"))
+		ui.Text(t("Choose the servers your proxy connects to. You can read them from Clash Verge without looking up your exit IP.", "选择代理实际连接的服务器。可直接从 Clash Verge 读取，无需查询出口 IP。"))
 	}
 	ui.Divider()
 	ui.Text(t("Try the rules for 10 minutes", "试用防护 10 分钟")).Style(heading)
@@ -117,7 +117,7 @@ func (m *Model) repairButton(l i18n.Locale) {
 func (m *Model) setup(l i18n.Locale) {
 	t := l.Text
 	st := m.state.Peek()
-	ui.Column().Style(s.Padding(26, 36), s.Gap(18), s.Width(s.Fill)).Children(func() {
+	ui.Column().Style(s.Padding(20, 36), s.Gap(12), s.Width(s.Fill)).Children(func() {
 		ui.Row().Style(s.Gap(10)).Children(func() {
 			pageHeading(t("Set up protection", "启用防护"), t("Stay at the local console. Network access can be interrupted.", "请在本机操作，启用时可能中断网络连接。"))
 			ui.Button(t("Setup guide", "安装指南")).Style(plain).OnClick(m.Guide)
@@ -163,11 +163,18 @@ func (m *Model) setup(l i18n.Locale) {
 				case state == "inactive":
 					ui.Text(t("Connect your TUN proxy. The preview uses your saved configuration and direct list.", "请先连接 TUN 代理。预览会沿用本机已有配置和直连名单。"))
 				default:
-					ui.Text(t("Connect your TUN proxy. Enter its remote server IPv4 address, without a port or subnet mask.", "连接 TUN 代理，填写代理服务器的远端 IPv4 地址，无需端口或网段掩码。"))
+					ui.Text(t("Connect your TUN proxy. Choose trusted nodes or enter server addresses separated by commas. No exit IP needed.", "连接 TUN 代理，选择信任的节点或手填服务器地址，多个地址用英文逗号分隔。无需填写出口 IP。"))
 				}
 				if !st.Linux && !(st.Mac && state == "inactive") {
 					ui.Row().Style(s.Gap(8)).Children(func() {
-						ui.TextInput(m.proxy).Placeholder(t("Remote IPv4 address", "远端 IPv4 地址")).Label(t("Proxy server IPv4", "代理服务器 IPv4")).Style(grow).Disabled(m.locked)
+						if st.CanDiscoverNodes {
+							ui.Button(t("Import from Clash Verge…", "从 Clash Verge 导入…")).Disabled(func() bool { return m.locked() || m.state.Get().DiscoveringNodes }).OnClick(m.openNodeImport)
+						}
+						placeholder := t("Remote IPv4 address", "远端 IPv4 地址")
+						if st.Mac {
+							placeholder = t("Server IPv4 or domain", "服务器 IPv4 或域名")
+						}
+						ui.TextInput(m.proxy).Placeholder(placeholder).Label(t("Proxy server IPv4", "代理服务器 IPv4")).Style(grow).Disabled(m.locked)
 						if st.Windows() {
 							ui.Button(t("Add to draft", "加入草稿")).Disabled(func() bool {
 								ip, err := netip.ParseAddr(strings.TrimSpace(m.proxy.Get()))
@@ -182,11 +189,21 @@ func (m *Model) setup(l i18n.Locale) {
 					})
 					if st.Mac {
 						ui.Show(func() bool {
-							ip := strings.TrimSpace(m.proxy.Get())
-							return ip != "" && !client.ProxyIPv4(ip).IsValid()
+							raw := strings.TrimSpace(m.proxy.Get())
+							return raw != "" && len(client.SetupServers(raw)) == 0
 						}, func() {
-							ui.Text(t("Enter one server IPv4 address. Loopback and Fake-IP addresses cannot be used.", "请输入单个服务器 IPv4 地址，不能使用回环地址或 Fake-IP。")).Style(s.TextColor(s.Palette.Danger))
+							ui.Text(t("Enter up to 128 servers (16 domains). Omit ports, loopback and Fake-IP.", "最多填写 128 个服务器（含最多 16 个域名），请去掉端口、回环地址和 Fake-IP。")).Style(s.TextColor(s.Palette.Danger))
 						})
+						ui.Text(t("Preview resolves selected domains via system DNS or local Clash Verge for Fake-IP. All apps can reach approved IPs.", "预览时用系统 DNS 解析所选域名，遇到 Fake-IP 时向本机 Clash Verge 查询。所有应用均可直连确认的 IP。")).Style(caption)
+						ui.Row().Style(s.Background(tint), s.Padding(10, 12), s.Radius(8), s.Gap(10), s.Align(s.Center)).Children(func() {
+							ui.Column().Style(grow, s.Gap(3)).Children(func() {
+								ui.Text(t("Download GeoIP CN", "下载 GeoIP CN")).Style(heading)
+								ui.Text(t("Allow direct access to mainland China IPv4 ranges. Preview downloads and verifies V2Fly data.", "允许所有应用直连中国大陆 IPv4 网段。预览时从 V2Fly 下载并校验数据。")).Style(caption)
+							})
+							ui.Switch(m.setupCN, "").Label(t("Include GeoIP CN", "导入 GeoIP CN")).Disabled(m.locked)
+						})
+					} else if st.Windows() {
+						m.geoIP(l)
 					}
 				}
 				ui.Text(t("2   Review before enabling", "2   核对生效范围")).Style(heading)
@@ -202,16 +219,21 @@ func (m *Model) setup(l i18n.Locale) {
 					})
 				} else {
 					ui.Text(t("Preview the changes, then start a 10-minute trial. Check connectivity and confirm before the deadline to keep protection.", "先预览变更，确认后试用 10 分钟。检查连接和常用应用，在到期前确认保留。")).Style(caption)
-					ui.Row().Children(func() {
+					ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 						ui.PrimaryButton(t("Preview changes", "预览变更")).Disabled(func() bool {
-							return !m.state.Get().Can(client.PlanInstall) || st.Mac && state == "unconfigured" && !client.ProxyIPv4(strings.TrimSpace(m.proxy.Get())).IsValid()
+							return !m.state.Get().Can(client.PlanInstall) || st.Mac && state == "unconfigured" && len(client.SetupServers(m.proxy.Get())) == 0
 						}).OnClick(func() {
 							value := m.proxy.Peek()
 							if st.Linux || state == "inactive" {
 								value = ""
 							}
-							m.Control.Request(client.PlanInstall, value)
+							m.Control.PreviewSetup(value, st.Mac && state == "unconfigured" && m.setupCN.Peek())
 						})
+						if st.Mac && state == "unconfigured" {
+							ui.Show(func() bool { return strings.TrimSpace(m.proxy.Get()) == "" }, func() {
+								ui.Text(t("Choose at least one server to continue.", "请先选择或填写至少一个节点。")).Style(caption)
+							})
+						}
 					})
 				}
 			}

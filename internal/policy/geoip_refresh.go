@@ -21,6 +21,8 @@ import (
 )
 
 const (
+	// AbsentGeoIPState pins the first import to a policy without a snapshot.
+	AbsentGeoIPState = "absent"
 	// DefaultGeoIPMinPrefixBits rejects poisoned supernets broader than /7 (e.g. /1../6).
 	DefaultGeoIPMinPrefixBits = 7
 	// DefaultGeoIPCNMinPrefixes guards against truncated or empty CN datasets.
@@ -42,6 +44,12 @@ func DownloadGeoIPCN(ctx context.Context, previous []string, httpClient *http.Cl
 	if err != nil {
 		return nil, err
 	}
+	return CheckedGeoIPCN(raw, before)
+}
+
+// CheckedGeoIPCN checks the downloaded bytes before a desktop preview.
+// The CLI repeats these checks against the pinned file at authorization.
+func CheckedGeoIPCN(raw []byte, before []netip.Prefix) ([]string, error) {
 	codes := []string{"CN"}
 	next, err := DecodeGeoIPv4(raw, codes)
 	if err != nil {
@@ -203,7 +211,13 @@ func runPolicyGeoIPRefresh(ctx context.Context, policyPath string, mandatoryLAN 
 	}
 	// On apply this check and the writes share the policy lock. A reader
 	// query before an administrator prompt cannot protect that interval.
-	if want := req.ExpectStateHash; want != "" && (!hasPrevState || geoIPStateDigest(oldStateBytes) != want) {
+	want := req.ExpectStateHash
+	if want == AbsentGeoIPState {
+		_, managed := source.Metadata["geoip"]
+		if hasPrevState || managed {
+			return GeoIPRefreshResult{}, errors.New("GeoIP state already exists, refresh the whitelist before importing")
+		}
+	} else if want != "" && (!hasPrevState || geoIPStateDigest(oldStateBytes) != want) {
 		return GeoIPRefreshResult{}, errors.New("GeoIP state changed, refresh the whitelist before updating")
 	}
 	var prevState GeoIPRefreshState

@@ -3,6 +3,7 @@ package maccli
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -30,6 +31,8 @@ func TestGeoIPUpdateAuthorizesOnlyVerifiedChanges(t *testing.T) {
 		wantPrompt   bool
 	}{
 		{"applied", "v2fly", true},
+		{"first import", "v2fly", true},
+		{"concurrent import", "v2fly", false},
 		{"cancelled", "loyalsoldier", true},
 		{"unchanged", "v2fly", false},
 		{"checksum mismatch", "v2fly", false},
@@ -40,6 +43,10 @@ func TestGeoIPUpdateAuthorizesOnlyVerifiedChanges(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if runtime.GOOS == "windows" && tc.wantPrompt {
 				t.Skip("stages a file in the Mac temporary directory")
+			}
+			expected := stateDigest
+			if tc.name == "first import" || tc.name == "concurrent import" {
+				expected = policy.AbsentGeoIPState
 			}
 			var staged string
 			requests, phases, prompts := 0, 0, 0
@@ -67,6 +74,8 @@ func TestGeoIPUpdateAuthorizesOnlyVerifiedChanges(t *testing.T) {
 				}
 				list := client.Whitelist{Networks: []string{}, GeoIPCodes: []string{"CN"}, GeoIPPreset: tc.preset, GeoIPStateSHA256: stateDigest}
 				switch tc.name {
+				case "first import":
+					list = client.Whitelist{Networks: []string{"1.1.1.1/32"}}
 				case "unchanged":
 					list.GeoIPSHA256 = digest
 				case "regions changed":
@@ -89,7 +98,7 @@ func TestGeoIPUpdateAuthorizesOnlyVerifiedChanges(t *testing.T) {
 				command, ok := strings.CutPrefix(script, preflight+"file=")
 				staged, _, _ = strings.Cut(command, "\n")
 				if !ok || geoip.StagedPreset(staged) != tc.preset ||
-					!strings.HasSuffix(script, `exec "$cli" whitelist refresh --geoip "$file" --geoip-code CN --sha256 `+digest+" --expect-geoip-state "+stateDigest+" --apply --json") ||
+					!strings.HasSuffix(script, `exec "$cli" whitelist refresh --geoip "$file" --geoip-code CN --sha256 `+digest+" --expect-geoip-state "+expected+" --apply --json") ||
 					strings.Contains(script, "--force") {
 					t.Fatalf("unexpected privileged command %q", script)
 				}
@@ -109,7 +118,7 @@ func TestGeoIPUpdateAuthorizesOnlyVerifiedChanges(t *testing.T) {
 					GeoIPAdded: 5, GeoIPRemoved: 3,
 				}), nil
 			}
-			selection := client.GeoIPSelection{Preset: tc.preset, StateSHA256: stateDigest}
+			selection := client.GeoIPSelection{Preset: tc.preset, StateSHA256: expected}
 			got, err := h.UpdateGeoIP(t.Context(), selection, func() { phases++ })
 			if requests != 2 || prompts != phases || prompts > 1 || (prompts == 1) != tc.wantPrompt {
 				t.Fatalf("requests=%d phases=%d prompts=%d err=%v", requests, phases, prompts, err)
@@ -120,7 +129,7 @@ func TestGeoIPUpdateAuthorizesOnlyVerifiedChanges(t *testing.T) {
 				}
 			}
 			switch tc.name {
-			case "applied":
+			case "applied", "first import":
 				if err != nil || got != (client.GeoIPResult{Applied: true, Added: 5, Removed: 3}) {
 					t.Fatalf("result=%+v err=%v", got, err)
 				}
@@ -182,4 +191,77 @@ func TestGeoIPCommandAndReceipt(t *testing.T) {
 	r.SHA256Verified = true
 	r.Codes = []string{"JP"}
 	checkInvalid()
+}
+
+func TestNewMacPreviewPinsServersAndGeoIP(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses the Mac temporary directory")
+	}
+	// Minimal GeoIP protobuf containing 1000 nonadjacent /24s.
+	group := []byte{10, 2, 'C', 'N'}
+	for i := range 1000 {
+		group = append(group, 18, 8, 10, 4, 110, byte(i>>7), byte(i*2), 0, 16, 24)
+	}
+	data := append(binary.AppendUvarint([]byte{10}, uint64(len(group))), group...)
+	digest := fmt.Sprintf("%x", sha256.Sum256(data))
+	h := readerStub(t, []byte(noConfig), "status")
+	requests := 0
+	h.httpClient = &http.Client{Transport: geoIPTransport(func(r *http.Request) (*http.Response, error) {
+		requests++
+		body := string(data)
+		if strings.HasSuffix(r.URL.Path, ".sha256sum") {
+			body = digest + "  geoip.dat"
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	input := client.InstallInput{Servers: "8.8.8.8,1.1.1.1,8.8.8.8", GeoIPCN: true}
+	preview := func() {
+		t.Helper()
+		result, err := h.Setup(t.Context(), client.PlanInstall, input)
+		if err != nil || !strings.Contains(result.Summary, "1.1.1.1/32, 8.8.8.8/32") || !strings.Contains(result.Summary, "GeoIP CN · V2Fly · IPv4 CIDR × 1000") {
+			t.Fatal(result, err)
+		}
+	}
+	preview()
+	changed := input
+	changed.GeoIPCN = false
+	if _, err := h.Setup(t.Context(), client.StartTrial, changed); !errors.Is(err, client.ErrInput) {
+		t.Fatal("accepted a change after preview", err)
+	}
+	preview()
+	h.DiscardPreview()
+	if _, err := h.Setup(t.Context(), client.StartTrial, input); !errors.Is(err, client.ErrInput) {
+		t.Fatal("replayed cancelled preview", err)
+	}
+	preview()
+	before := requests
+	h.run = func(_ context.Context, script, path string, args ...string) ([]byte, error) {
+		if script != checkBiometry {
+			t.Fatal(script)
+		}
+		return []byte("true"), nil
+	}
+	var staged string
+	h.touchID = func(_ context.Context, script string) ([]byte, error) {
+		_, rest, ok := strings.Cut(script, "init policy --networks 1.1.1.1/32,8.8.8.8/32 --geoip ")
+		staged, rest, _ = strings.Cut(rest, " ")
+		if !ok || geoip.StagedPreset(staged) != "v2fly" || !strings.HasPrefix(rest, "--geoip-code CN --geoip-sha256 "+digest+" --output ") {
+			t.Fatal(script)
+		}
+		raw, err := os.ReadFile(staged)
+		if err != nil || string(raw) != string(data) {
+			t.Fatal("wrong staging data", err)
+		}
+		return []byte(trialGuard), nil
+	}
+	if _, err := h.Setup(t.Context(), client.StartTrial, input); err != nil || before != requests {
+		t.Fatal("trial did not reuse verified bytes", err)
+	}
+	if _, err := os.Stat(staged); staged == "" || !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("staging cleanup", staged, err)
+	}
+	data[0] = 0
+	if _, err := h.Setup(t.Context(), client.PlanInstall, input); !errors.Is(err, client.ErrSetupGeoIP) || h.preview != nil {
+		t.Fatal("invalid checksum created a preview", err)
+	}
 }
