@@ -21,6 +21,8 @@ func ProxyIPv4(raw string) netip.Addr {
 	return ip
 }
 
+var ErrFlClashFakeIP = errors.New("FlClash fake address")
+var ErrSetupTUN = errors.New("cannot verify the selected TUN")
 var ErrSetupDNS = errors.New("no usable IPv4 for proxy server")
 var ErrSetupGeoIP = errors.New("could not prepare GeoIP CN")
 

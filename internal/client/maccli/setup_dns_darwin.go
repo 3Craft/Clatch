@@ -9,11 +9,14 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
+	"clatch-gateway/internal/client"
 	"clatch-gateway/internal/geoip"
 	"clatch-gateway/internal/policy"
+	"clatch-gateway/internal/system"
 )
 
 // A new Clash Verge installation answers even its own server names with
@@ -100,4 +103,27 @@ func vergeDNS(ctx context.Context, tr http.RoundTripper, host string) ([]netip.A
 		return nil, errVergeDNS
 	}
 	return ips, nil
+}
+
+// Require both a live matching interface and the accepted FlClash profile.
+// The selector identifies a tunnel, never a direct destination.
+func detectFlClashTUN() (bool, error) {
+	list, err := system.ListUTUNInterfaces([]netip.Prefix{netip.MustParsePrefix(flClashSelector)})
+	if err != nil {
+		return false, client.ErrSetupTUN
+	}
+	matches := 0
+	for _, dev := range list {
+		if dev.Matched {
+			matches++
+		}
+	}
+	if matches == 0 {
+		return false, nil
+	}
+	base, err := os.UserConfigDir()
+	if matches != 1 || err != nil || !client.FlClashTUNEnabled(filepath.Join(base, "com.follow.clash")) {
+		return false, client.ErrSetupTUN
+	}
+	return true, nil
 }

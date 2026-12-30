@@ -95,12 +95,6 @@ type VerifyReport struct {
 	Warnings           []string `json:"warnings,omitempty"`
 }
 
-type TUNInterfaceInfo struct {
-	Name    string   `json:"name"`
-	Addrs   []string `json:"addrs"`
-	Matched bool     `json:"matched"`
-}
-
 type WatchOptions struct {
 	ConfigPath string
 	Interval   time.Duration

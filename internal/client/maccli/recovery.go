@@ -72,11 +72,6 @@ var commonClashConfigPaths = []string{
 	"~/.config/clash/config.yaml",
 }
 
-var clashVergeMacConfigPaths = []string{
-	"~/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/clash-verge.yaml",
-	"~/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/config.yaml",
-}
-
 func (h *Host) DiscoverLocalNodes(ctx context.Context) client.LocalProxyReport {
 	var paths []string
 	if data, err := h.run(ctx, "", "/bin/ps", "-u", strconv.Itoa(os.Getuid()), "-ww", "-o", "args="); err == nil {
@@ -86,23 +81,8 @@ func (h *Host) DiscoverLocalNodes(ctx context.Context) client.LocalProxyReport {
 			}
 		}
 	}
-	if home, err := os.UserHomeDir(); err == nil {
-		for _, p := range clashVergeMacConfigPaths {
-			if strings.HasPrefix(p, "~/") {
-				p = filepath.Join(home, p[2:])
-			}
-			paths = append(paths, p)
-		}
-	}
-	config, discovered := policy.DiscoverLocalProxyNodes(paths)
-	if len(discovered) == 0 {
-		return client.LocalProxyReport{}
-	}
-	nodes := make([]client.LocalProxyNode, len(discovered))
-	for i, n := range discovered {
-		nodes[i] = client.LocalProxyNode{Host: n.Host, Names: n.Names, IsIP: n.IsIP}
-	}
-	return client.LocalProxyReport{Source: "Clash Verge", Config: config, Nodes: nodes}
+	base, _ := os.UserConfigDir()
+	return client.DiscoverProxySources(ctx, base, "com.follow.clash", paths)
 }
 
 func (h *Host) discoverNodes(ctx context.Context) []string {
@@ -309,6 +289,12 @@ func (h *Host) InspectNode(ctx context.Context, node string, discover bool) (cli
 			r.ResolutionFailed = len(addresses) == 0
 		} else {
 			r.InvalidNode = true
+		}
+	}
+	if hasFlClashFakeIP(addresses) {
+		if fl, err := h.activeFlClash(); fl || err != nil {
+			r.ResolutionFailed = true
+			return r, st, list
 		}
 	}
 	for _, a := range addresses {

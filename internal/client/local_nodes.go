@@ -15,9 +15,13 @@ type LocalProxyNode struct {
 
 type LocalProxyReport struct {
 	Checked time.Time
-	Source  string // e.g. "Clash Verge"
-	Config  string // basename only, e.g. "clash-verge.yaml"
-	Nodes   []LocalProxyNode
+	Sources []LocalProxySource
+}
+
+type LocalProxySource struct {
+	Source string // e.g. "Clash Verge"
+	Config string // basename only, e.g. "clash-verge.yaml"
+	Nodes  []LocalProxyNode
 }
 
 type LocalProxyDiscoverer interface {

@@ -43,7 +43,7 @@ func (m *Model) whitelistPage(l i18n.Locale) {
 			}
 			pageHeading(l.Whitelist(), info)
 			if m.state.Peek().CanDiscoverNodes {
-				ui.Button(t("Read local proxy config…", "从本机配置读取…")).Disabled(func() bool {
+				ui.Button(t("Import from local proxy…", "从本机代理导入…")).Disabled(func() bool {
 					return m.locked() || m.state.Get().DiscoveringNodes
 				}).OnClick(m.openNodeImport)
 			}

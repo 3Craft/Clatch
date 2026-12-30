@@ -19,6 +19,7 @@ import (
 type Host struct {
 	setupMu    sync.Mutex
 	lookup     policy.NodeLookup
+	flClashTUN func() (bool, error)
 	preview    *installPreview
 	query      func(context.Context, string) (reply, error)
 	run        func(context.Context, string, string, ...string) ([]byte, error)
@@ -57,6 +58,7 @@ type request struct {
 	action                         string
 	cidr                           string
 	proxyIPs                       []string
+	flClash                        bool
 	deadline, planSHA256           string
 	duration                       time.Duration
 	geoIPPath, sha256, stateSHA256 string

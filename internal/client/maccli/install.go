@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"os"
 	"slices"
 	"strings"
@@ -20,6 +21,7 @@ type installPreview struct {
 	Summary, Digest string
 	input           client.InstallInput
 	ips             []string
+	flClash         bool
 	cnData          []byte
 	cnDigest        string
 }
@@ -53,6 +55,25 @@ func planReply(data []byte) (reply, error) {
 	return reply{Plan: &installPreview{Summary: summary, Digest: plan.Digest}}, nil
 }
 
+const flClashSelector = "28.0.0.0/32"
+
+func (h *Host) activeFlClash() (bool, error) {
+	if h.flClashTUN == nil {
+		return false, nil
+	}
+	return h.flClashTUN()
+}
+
+func hasFlClashFakeIP(ips []string) bool {
+	pool := netip.MustParsePrefix("28.0.0.0/8")
+	for _, ip := range ips {
+		if pool.Contains(client.ProxyIPv4(ip)) {
+			return true
+		}
+	}
+	return false
+}
+
 // Resolve only explicitly selected servers and freeze both the answers and
 // verified dataset in memory. StartTrial never resolves or downloads again.
 func (h *Host) newPreview(ctx context.Context, input client.InstallInput) (*installPreview, error) {
@@ -66,8 +87,12 @@ func (h *Host) newPreview(ctx context.Context, input client.InstallInput) (*inst
 			domains[host] = nil
 		}
 	}
+	fl, err := h.activeFlClash()
+	if err != nil {
+		return nil, err
+	}
 	answers := policy.ResolveNodes(ctx, domains, h.lookup)
-	plan := &installPreview{input: input}
+	plan := &installPreview{input: input, flClash: fl}
 	for _, host := range servers {
 		if _, ok := domains[host]; !ok {
 			plan.ips = append(plan.ips, host)
@@ -80,6 +105,12 @@ func (h *Host) newPreview(ctx context.Context, input client.InstallInput) (*inst
 	slices.Sort(plan.ips)
 	plan.ips = slices.Compact(plan.ips)
 	plan.Summary = "PF · LAN + DHCP · IPv6 × · 600 s"
+	if fl {
+		if hasFlClashFakeIP(plan.ips) {
+			return nil, client.ErrFlClashFakeIP
+		}
+		plan.Summary += " · FlClash TUN " + flClashSelector
+	}
 	if input.GeoIPCN {
 		data, _, digest, err := geoip.Download(ctx, geoip.Source{Preset: "v2fly", HTTPClient: h.httpClient})
 		if err != nil {
@@ -152,6 +183,10 @@ func (h *Host) Setup(ctx context.Context, step client.Action, input client.Insta
 				result.Summary = h.preview.Summary
 				return result, nil
 			}
+			fl, err := h.activeFlClash()
+			if err != nil || fl != preview.flClash {
+				return result, client.ErrSetupTUN
+			}
 		case "inactive":
 			if input.Servers != "" {
 				return result, client.ErrInput
@@ -171,7 +206,7 @@ func (h *Host) Setup(ctx context.Context, step client.Action, input client.Insta
 		default:
 			return result, client.ErrReaderQuery
 		}
-		req = request{action: "start-trial", proxyIPs: preview.ips, planSHA256: preview.Digest}
+		req = request{action: "start-trial", proxyIPs: preview.ips, flClash: preview.flClash, planSHA256: preview.Digest}
 		if input.GeoIPCN {
 			req.geoIPPath, err = stageGeoIP("v2fly", preview.cnData)
 			if err != nil {
@@ -250,6 +285,13 @@ func (r request) trialCommand() (string, error) {
 				}
 			}
 			networks := strings.Join(r.proxyIPs, "/32,") + "/32"
+			tunFlags := ""
+			if r.flClash {
+				if hasFlClashFakeIP(r.proxyIPs) {
+					return "", client.ErrFlClashFakeIP
+				}
+				tunFlags = " --tun-cidr " + flClashSelector
+			}
 			geoFlags := ""
 			if r.geoIPPath != "" || r.sha256 != "" {
 				if geoip.StagedPreset(r.geoIPPath) != "v2fly" || !geoip.ValidSHA256(r.sha256) {
@@ -258,8 +300,8 @@ func (r request) trialCommand() (string, error) {
 				geoFlags = fmt.Sprintf(" --geoip %s --geoip-code CN --geoip-sha256 %s", r.geoIPPath, r.sha256)
 			}
 			script += checkNewConfig + fmt.Sprintf(`"$cli" init policy --networks %s%s --output /etc/clatch/policy.json >/dev/null
-"$cli" init macos --policy /etc/clatch/policy.json --output /etc/clatch/config.json >/dev/null
-`, networks, geoFlags)
+"$cli" init macos%s --policy /etc/clatch/policy.json --output /etc/clatch/config.json >/dev/null
+`, networks, geoFlags, tunFlags)
 		} else if !geoip.ValidSHA256(r.planSHA256) || r.geoIPPath != "" || r.sha256 != "" {
 			return "", client.ErrInput
 		}

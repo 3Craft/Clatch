@@ -18,7 +18,7 @@ import (
 // New uses the local reader for queries. Neither the executable path nor
 // the process launcher is configurable by callers or by desktop preferences.
 func New() *Host {
-	h := &Host{run: system.CommandStdoutContext, query: queryReader, lookup: setupLookup}
+	h := &Host{run: system.CommandStdoutContext, query: queryReader, lookup: setupLookup, flClashTUN: detectFlClashTUN}
 	// Use the sudo route only for administrators with Apple's PAM module.
 	// Recheck biometric availability at the time of each request.
 	const adminGID = 80

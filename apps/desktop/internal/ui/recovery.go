@@ -17,6 +17,7 @@ func (m *Model) openNodeImport() {
 		return
 	}
 	m.nodeFilter.Set("")
+	m.nodeSource.Set("")
 	m.nodeImportOpen.Set(true)
 	m.Control.DiscoverLocalNodes()
 }
@@ -65,38 +66,71 @@ func draftContainsIP(st *client.State, ip string) bool {
 	return false
 }
 
+func (m *Model) selectedSource() *client.LocalProxySource {
+	report := m.state.Get().LocalProxy
+	if report == nil || len(report.Sources) == 0 {
+		return nil
+	}
+	name := m.nodeSource.Get()
+	for i := range report.Sources {
+		if report.Sources[i].Source == name {
+			return &report.Sources[i]
+		}
+	}
+	return &report.Sources[0]
+}
+
 func (m *Model) nodeImportDialog(l i18n.Locale) {
 	t := l.Text
 	win := m.state.Peek().Windows()
 	ui.Dialog(m.nodeImportOpen, func(panel ui.Element) {
 		panel.Label(t("Read from local proxy config", "从本机配置读取节点")).Style(s.Width(540), s.MaxWidth(s.Percent(92)), s.Gap(12), s.Padding(20))
 		ui.Text(t("Read from local proxy config", "从本机配置读取节点")).Style(heading)
+		ui.DynamicOn(func() *client.LocalProxyReport {
+			if m.state.Get().DiscoveringNodes {
+				return nil
+			}
+			return m.state.Get().LocalProxy
+		}, func(report *client.LocalProxyReport) {
+			if report == nil || len(report.Sources) < 2 {
+				return
+			}
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				for _, group := range report.Sources {
+					name := group.Source
+					ui.Button(name).Disabled(func() bool {
+						active := m.selectedSource()
+						return active != nil && active.Source == name
+					}).OnClick(func() {
+						m.nodeFilter.Set("")
+						m.nodeSource.Set(name)
+					})
+				}
+			})
+		})
 		ui.Text(func() string {
-			st := m.state.Get()
-			if st.DiscoveringNodes {
-				return t("Reading local Clash Verge configuration…", "正在读取本机 Clash Verge 配置…")
+			if m.state.Get().DiscoveringNodes {
+				return t("Reading local proxy configurations…", "正在读取本机代理配置…")
 			}
-			if r := st.LocalProxy; r != nil && len(r.Nodes) > 0 {
-				source := r.Source
-				if source == "" {
-					source = "Clash Verge"
-				}
-				if r.Config != "" {
-					if l {
-						return fmt.Sprintf("已从 %s（%s）读取 %d 个服务器地址，不保存订阅链接或凭据。", source, r.Config, len(r.Nodes))
-					}
-					return fmt.Sprintf("Read %d server addresses from %s (%s). No subscription links or credentials are saved.", len(r.Nodes), source, r.Config)
-				}
-				if l {
-					return fmt.Sprintf("已从 %s 读取 %d 个服务器地址，不保存订阅链接或凭据。", source, len(r.Nodes))
-				}
-				return fmt.Sprintf("Read %d server addresses from %s. No subscription links or credentials are saved.", len(r.Nodes), source)
+			r := m.selectedSource()
+			if r == nil {
+				return t("Clatch supports Clash Verge, Mihomo Party (Clash Party) and FlClash.", "支持 Clash Verge、Mihomo Party（Clash Party）和 FlClash。")
 			}
-			return t("Reads server addresses from Clash Verge (clash-verge.yaml) without saving subscription links or credentials. Add servers manually for other proxies.", "仅从本机 Clash Verge（clash-verge.yaml）读取服务器地址，不保存订阅链接或凭据。使用其他代理时请手动添加。")
+			source := r.Source
+			if r.Config != "" && !strings.HasSuffix(r.Config, ".body") {
+				source += t(" (", "（") + r.Config + t(")", "）")
+			}
+			if l {
+				return fmt.Sprintf("已从 %s 读取 %d 个服务器地址，不保存订阅链接或凭据。", source, len(r.Nodes))
+			}
+			if len(r.Nodes) == 1 {
+				return fmt.Sprintf("Read 1 server address from %s. No subscription links or credentials are saved.", source)
+			}
+			return fmt.Sprintf("Read %d server addresses from %s. No subscription links or credentials are saved.", len(r.Nodes), source)
 		}).Style(caption)
 		filtered := ui.NewMemoFunc(func() []nodeImportItem {
 			st := m.state.Get()
-			r := st.LocalProxy
+			r := m.selectedSource()
 			if r == nil || len(r.Nodes) == 0 {
 				return nil
 			}
@@ -133,20 +167,20 @@ func (m *Model) nodeImportDialog(l i18n.Locale) {
 			return matches
 		}, slices.Equal)
 		ui.Show(func() bool { return m.state.Get().DiscoveringNodes }, func() {
-			ui.Text(t("Scanning Clash Verge config…", "正在扫描本机 Clash Verge 配置…")).Style(caption, s.Padding(12, 0))
+			ui.Text(t("Scanning for servers…", "正在查找节点…")).Style(caption, s.Padding(12, 0))
 		}, func() {
 			ui.Show(func() bool {
-				r := m.state.Get().LocalProxy
+				r := m.selectedSource()
 				return r == nil || len(r.Nodes) == 0
 			}, func() {
 				if m.freshSetup() {
-					ui.Text(t("No servers found. Activate a Clash Verge profile and refresh, or close this window and enter a server IPv4 or domain.", "没有找到节点。请在 Clash Verge 中启用配置后重新读取，或关闭此窗口手填服务器 IPv4 或域名。")).Style(caption)
+					ui.Text(t("No servers found. Activate a proxy profile and refresh, or close this window and enter a server IPv4 or domain.", "没有找到节点。请在代理客户端中启用配置后重新读取，或关闭此窗口手填服务器 IPv4 或域名。")).Style(caption)
 					return
 				}
-				ui.Text(t("No Clash Verge server addresses found. Check that Clash Verge has an active profile, or add addresses manually in the direct list.", "未检测到 Clash Verge 中的有效服务器地址。请确认 Clash Verge 已启用配置，或在直连名单中手动添加。")).Style(caption, s.Padding(8, 0))
+				ui.Text(t("No servers found. Activate a profile and refresh, or add addresses manually in the direct list.", "没有找到节点。请在代理客户端中启用配置后重新读取，或在直连名单中手动添加。")).Style(caption, s.Padding(8, 0))
 			}, func() {
 				ui.TextInput(m.nodeFilter).Placeholder(t("Filter by node name, domain or IP", "按节点名、域名或 IP 筛选")).Label(t("Filter nodes", "筛选节点")).Style(s.Width(s.Fill))
-				ui.Column().Style(s.Height(250), s.Background(faint), s.Radius(10), s.Padding(6)).Children(func() {
+				ui.Column().Style(s.Height(202), s.Background(faint), s.Radius(10), s.Padding(6)).Children(func() {
 					ui.Show(func() bool { return len(filtered.Get()) > 0 }, func() {
 						ui.List(filtered, func(item nodeImportItem) nodeImportItem { return item }, func(item nodeImportItem, _ ui.ListRow) {
 							m.nodeImportRow(l, item, win)

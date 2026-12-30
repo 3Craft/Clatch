@@ -81,6 +81,10 @@ func ExtractMihomoNodes(path string) (MihomoExtractResult, error) {
 // ExtractLocalNodes keeps desktop discovery inside the selected directory.
 // Provider URLs are never downloaded. Limit cumulative work for a manual read.
 func ExtractLocalNodes(path string) (MihomoExtractResult, error) {
+	return extractLocalNodes(path, nil)
+}
+
+func extractLocalNodes(path string, snapshot []byte) (MihomoExtractResult, error) {
 	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
 		return MihomoExtractResult{}, err
@@ -93,6 +97,13 @@ func ExtractLocalNodes(path string) (MihomoExtractResult, error) {
 		name, err := filepath.Rel(filepath.Dir(path), file)
 		if err != nil || !filepath.IsLocal(name) || files < 0 || budget <= 0 {
 			return nil, os.ErrInvalid
+		}
+		if snapshot != nil && file == path {
+			budget -= int64(len(snapshot))
+			if budget < 0 {
+				return nil, os.ErrInvalid
+			}
+			return snapshot, nil
 		}
 		info, err := root.Stat(name)
 		if err != nil || !info.Mode().IsRegular() || info.Size() > budget {
@@ -301,37 +312,51 @@ func DiscoverLocalProxyNodes(paths []string) (string, []LocalProxyNode) {
 		if err != nil {
 			continue
 		}
-		var nodes []LocalProxyNode
-		for _, s := range ext.ProxyIPv4s {
-			prefix, err := netip.ParsePrefix(s)
-			if err != nil || prefix.Bits() != 32 || !PublicNodeIP(prefix.Addr()) {
-				continue
-			}
-			host := prefix.Addr().String()
-			nodes = append(nodes, LocalProxyNode{
-				Host:  host,
-				Names: slices.Clone(ext.ServerNames[host]),
-				IsIP:  true,
-			})
+		if nodes := localProxyNodes(ext); len(nodes) > 0 {
+			return filepath.Base(p), nodes
 		}
-		for _, host := range ext.ProxyDomains {
-			if !ValidNodeDomain(host) {
-				continue
-			}
-			nodes = append(nodes, LocalProxyNode{
-				Host:  host,
-				Names: slices.Clone(ext.ServerNames[host]),
-			})
-		}
-		if len(nodes) == 0 {
-			continue
-		}
-		slices.SortFunc(nodes, func(a, b LocalProxyNode) int {
-			return strings.Compare(a.Host, b.Host)
-		})
-		return filepath.Base(p), nodes
 	}
 	return "", nil
+}
+
+// LocalProxySnapshot parses the exact bytes verified against the client's
+// manifest, applying the same directory and size limits to local providers.
+func LocalProxySnapshot(path string, snapshot []byte) []LocalProxyNode {
+	if len(snapshot) == 0 || !filepath.IsAbs(path) {
+		return nil
+	}
+	ext, err := extractLocalNodes(path, snapshot)
+	if err != nil {
+		return nil
+	}
+	return localProxyNodes(ext)
+}
+
+func localProxyNodes(ext MihomoExtractResult) []LocalProxyNode {
+	var nodes []LocalProxyNode
+	for _, s := range ext.ProxyIPv4s {
+		prefix, err := netip.ParsePrefix(s)
+		if err != nil || prefix.Bits() != 32 || !PublicNodeIP(prefix.Addr()) {
+			continue
+		}
+		host := prefix.Addr().String()
+		nodes = append(nodes, LocalProxyNode{
+			Host:  host,
+			Names: slices.Clone(ext.ServerNames[host]),
+			IsIP:  true,
+		})
+	}
+	for _, host := range ext.ProxyDomains {
+		if !ValidNodeDomain(host) {
+			continue
+		}
+		nodes = append(nodes, LocalProxyNode{
+			Host:  host,
+			Names: slices.Clone(ext.ServerNames[host]),
+		})
+	}
+	slices.SortFunc(nodes, func(a, b LocalProxyNode) int { return strings.Compare(a.Host, b.Host) })
+	return nodes
 }
 
 // ResolveDomainsIPv4 resolves domain names concurrently to real public/routable IPv4 /32 CIDR entries.

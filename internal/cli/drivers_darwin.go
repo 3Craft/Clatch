@@ -19,6 +19,7 @@ import (
 	"clatch-gateway/internal/health"
 	"clatch-gateway/internal/macos"
 	"clatch-gateway/internal/policy"
+	"clatch-gateway/internal/system"
 )
 
 func detectDefaultMihomoConfig() string                   { return macos.DetectDefaultClashVergeConfig() }
@@ -197,7 +198,7 @@ func runHostDoctorChecks() []deploy.ProfileCheck {
 	if p := macos.DetectDefaultClashVergeConfig(); p != "" {
 		checks = append(checks, deploy.ProfileCheck{ID: "proxy.mihomo", Status: "pass", Message: "Detected Mihomo config: " + p})
 	}
-	if list, err := macos.ListUTUNInterfaces(nil); err == nil {
+	if list, err := system.ListUTUNInterfaces(nil); err == nil {
 		var names []string
 		for _, u := range list {
 			names = append(names, u.Name)

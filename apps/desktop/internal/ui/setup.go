@@ -103,7 +103,7 @@ func (m *Model) macFirstRun(l i18n.Locale, step string) {
 	if step == "inactive" {
 		ui.Text(t("The setup preview uses the direct list already saved on this Mac.", "向导将预览本机已保存的直连名单。"))
 	} else {
-		ui.Text(t("Choose the servers your proxy connects to. You can read them from Clash Verge without looking up your exit IP.", "选择代理实际连接的服务器。可直接从 Clash Verge 读取，无需查询出口 IP。"))
+		ui.Text(t("Choose the servers your proxy connects to. You can import them from your local proxy without looking up your exit IP.", "选择代理实际连接的服务器。可直接从本机代理读取，无需查询出口 IP。"))
 	}
 	ui.Divider()
 	ui.Text(t("Try the rules for 10 minutes", "试用防护 10 分钟")).Style(heading)
@@ -168,7 +168,7 @@ func (m *Model) setup(l i18n.Locale) {
 				if !st.Linux && !(st.Mac && state == "inactive") {
 					ui.Row().Style(s.Gap(8)).Children(func() {
 						if st.CanDiscoverNodes {
-							ui.Button(t("Import from Clash Verge…", "从 Clash Verge 导入…")).Disabled(func() bool { return m.locked() || m.state.Get().DiscoveringNodes }).OnClick(m.openNodeImport)
+							ui.Button(t("Import from local proxy…", "从本机代理导入…")).Disabled(func() bool { return m.locked() || m.state.Get().DiscoveringNodes }).OnClick(m.openNodeImport)
 						}
 						placeholder := t("Remote IPv4 address", "远端 IPv4 地址")
 						if st.Mac {

@@ -16,14 +16,14 @@ func (s stubDiscoverer) DiscoverLocalNodes(context.Context) LocalProxyReport { r
 func TestControllerDiscoverLocalNodes(t *testing.T) {
 	queue := make(chan func(), 2)
 	h := stubDiscoverer{
-		report: LocalProxyReport{
+		report: LocalProxyReport{Sources: []LocalProxySource{{
 			Source: "Clash Verge",
 			Config: "clash-verge.yaml",
 			Nodes: []LocalProxyNode{
 				{Host: "1.1.1.1", Names: []string{"Edge-IP"}, IsIP: true},
 				{Host: "jp.example.org", Names: []string{"Tokyo-01", "Tokyo-02"}},
 			},
-		},
+		}}},
 	}
 	c := NewMac(h, func(fn func()) { queue <- fn })
 	defer c.Close()
@@ -37,7 +37,7 @@ func TestControllerDiscoverLocalNodes(t *testing.T) {
 	fn := <-queue
 	fn()
 	st := c.State()
-	if st.DiscoveringNodes || st.LocalProxy == nil || st.LocalProxy.Source != "Clash Verge" || len(st.LocalProxy.Nodes) != 2 {
+	if st.DiscoveringNodes || st.LocalProxy == nil || len(st.LocalProxy.Sources) != 1 || st.LocalProxy.Sources[0].Source != "Clash Verge" || len(st.LocalProxy.Sources[0].Nodes) != 2 {
 		t.Fatalf("unexpected state: %+v", st.LocalProxy)
 	}
 }

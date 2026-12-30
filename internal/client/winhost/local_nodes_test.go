@@ -18,8 +18,35 @@ func TestDiscoverClashVergeOnWindows(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := &Host{roamingConfigDir: func() (string, error) { return roaming, nil }}
-	got := h.DiscoverLocalNodes(t.Context())
+	sources := h.DiscoverLocalNodes(t.Context()).Sources
+	if len(sources) != 1 {
+		t.Fatal(sources)
+	}
+	got := sources[0]
 	if got.Source != "Clash Verge" || got.Config != "clash-verge.yaml" || len(got.Nodes) != 2 {
 		t.Fatalf("unexpected report: %+v", got)
+	}
+}
+
+func TestDiscoverPartyAndFlClashOnWindows(t *testing.T) {
+	base := t.TempDir()
+	for _, path := range []string{"mihomo-party/work/config.yml", "com.follow/clash/config.yaml"} {
+		file := filepath.Join(base, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte("proxies: [{server: 1.1.1.1}]"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := &Host{roamingConfigDir: func() (string, error) { return base, nil }}
+	sources := h.DiscoverLocalNodes(t.Context()).Sources
+	if len(sources) != 2 || sources[0].Source != "Mihomo Party" || sources[1].Source != "FlClash" {
+		t.Fatal(sources)
+	}
+	for _, s := range sources {
+		if len(s.Nodes) != 1 || s.Nodes[0].Host != "1.1.1.1" {
+			t.Fatal(s)
+		}
 	}
 }

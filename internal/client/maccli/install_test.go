@@ -3,6 +3,7 @@ package maccli
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"strings"
 	"testing"
 
@@ -161,5 +162,39 @@ func TestFailedPFTrialAllowsOnlyRecovery(t *testing.T) {
 		if st.Can(client.KeepTrial) || st.Can(client.PlanInstall) || st.Can(client.Pause) || !st.Can(client.RollbackTrial) {
 			t.Fatal(st)
 		}
+	}
+}
+
+func TestFlClashTrialSelector(t *testing.T) {
+	h := readerStub(t, []byte(noConfig), "status")
+	active := true
+	h.flClashTUN = func() (bool, error) { return active, nil }
+	answer := "28.0.0.42"
+	h.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr(answer)}, nil
+	}
+	input := client.InstallInput{Servers: "node.example.org"}
+	for _, v := range []client.InstallInput{input, {Servers: answer}} {
+		if _, err := h.Setup(t.Context(), client.PlanInstall, v); !errors.Is(err, client.ErrFlClashFakeIP) || h.preview != nil {
+			t.Fatalf("fake address accepted: %v", err)
+		}
+	}
+	answer = "1.1.1.1"
+	got, err := h.Setup(t.Context(), client.PlanInstall, input)
+	if err != nil || !strings.Contains(got.Summary, "FlClash TUN 28.0.0.0/32") {
+		t.Fatal(got, err)
+	}
+	r := request{action: "start-trial", proxyIPs: h.preview.ips, flClash: h.preview.flClash}
+	script, err := r.command()
+	if err != nil || !strings.Contains(script, "init policy --networks 1.1.1.1/32 --output") || !strings.Contains(script, "init macos --tun-cidr 28.0.0.0/32 --policy") {
+		t.Fatal(script, err)
+	}
+	active = false
+	if _, err := h.Setup(t.Context(), client.StartTrial, input); !errors.Is(err, client.ErrSetupTUN) {
+		t.Fatal(err)
+	}
+	r.flClash = false
+	if script, err := r.command(); err != nil || strings.Contains(script, "--tun-cidr") {
+		t.Fatal(script, err)
 	}
 }

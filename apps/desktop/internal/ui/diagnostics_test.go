@@ -14,14 +14,14 @@ import (
 type lookupMac struct{ recoveryMac }
 
 func (lookupMac) DiscoverLocalNodes(context.Context) client.LocalProxyReport {
-	return client.LocalProxyReport{
+	return client.LocalProxyReport{Sources: []client.LocalProxySource{{
 		Source: "Clash Verge",
 		Config: "clash-verge.yaml",
 		Nodes: []client.LocalProxyNode{
 			{Host: "1.1.1.1", Names: []string{"Tokyo-IP"}, IsIP: true},
 			{Host: "8.8.8.8", Names: []string{"US-IP"}, IsIP: true},
 			{Host: "node.example.org", Names: []string{"日本 01", "日本 02"}},
-		},
+		}}},
 	}
 }
 
@@ -105,7 +105,7 @@ func TestLookupAndDirectListNodeImport(t *testing.T) {
 	// Node import lives in Direct list now, along with synced domains.
 	click(t, tt, "直连名单")
 	next()
-	click(t, tt, "从本机配置读取…")
+	click(t, tt, "从本机代理导入…")
 	next()
 	if !tt.HasText("Clash Verge（clash-verge.yaml）") || !tt.HasText("node.example.org") || !tt.HasText("日本 01 · 日本 02") || !tt.HasText("8.8.8.8") || !tt.HasText("已放行") {
 		t.Fatal(tt.Texts())
@@ -184,13 +184,13 @@ func TestCmdFFocusesProtectionQuery(t *testing.T) {
 type discoverWindows struct{ testWindows }
 
 func (discoverWindows) DiscoverLocalNodes(context.Context) client.LocalProxyReport {
-	return client.LocalProxyReport{
+	return client.LocalProxyReport{Sources: []client.LocalProxySource{{
 		Source: "Clash Verge",
 		Config: "clash-verge.yaml",
 		Nodes: []client.LocalProxyNode{
 			{Host: "1.1.1.1", Names: []string{"SG-01"}, IsIP: true},
 			{Host: "us.example.org", Names: []string{"US-01"}},
-		},
+		}}},
 	}
 }
 
@@ -202,7 +202,7 @@ func TestWindowsClashVergeNodeImport(t *testing.T) {
 	c.Observe(m.Update)
 	m.Navigate(Addresses)
 	tt := ui.NewTester(m.Panel, 960, 760)
-	click(t, tt, "从本机配置读取…")
+	click(t, tt, "从本机代理导入…")
 	select {
 	case fn := <-q:
 		fn()
@@ -221,6 +221,12 @@ func TestWindowsClashVergeNodeImport(t *testing.T) {
 }
 
 type freshMac struct{ lookupMac }
+
+func (h freshMac) DiscoverLocalNodes(ctx context.Context) client.LocalProxyReport {
+	report := h.lookupMac.DiscoverLocalNodes(ctx)
+	report.Sources = append(report.Sources, client.LocalProxySource{Source: "Mihomo Party", Nodes: []client.LocalProxyNode{{Host: "party.example.org"}}}, client.LocalProxySource{Source: "FlClash", Nodes: []client.LocalProxyNode{{Host: "fl.example.org"}}})
+	return report
+}
 
 func (h freshMac) List(context.Context) (client.Whitelist, error) {
 	if h.status.State == "unconfigured" {
@@ -255,7 +261,7 @@ func TestFreshMacSetupSelection(t *testing.T) {
 	if m.page.Peek() != Setup || !tt.HasText("下载 GeoIP CN") || m.setupCN.Peek() {
 		t.Fatal(tt.Texts())
 	}
-	click(t, tt, "从 Clash Verge 导入…")
+	click(t, tt, "从本机代理导入…")
 	next()
 	if !tt.HasText("选用") || tt.HasText("放行 IP…") || slices.Contains(tt.Texts(), "查询") {
 		t.Fatal(tt.Texts())
@@ -265,6 +271,18 @@ func TestFreshMacSetupSelection(t *testing.T) {
 	if m.proxy.Peek() != "1.1.1.1" || !tt.HasText("移除") {
 		t.Fatal(m.proxy.Peek(), tt.Texts())
 	}
+	click(t, tt, "Mihomo Party")
+	tt.Advance(time.Second)
+	if !tt.HasText("party.example.org") || tt.HasText("node.example.org") {
+		t.Fatal(tt.Texts())
+	}
+	click(t, tt, "FlClash")
+	tt.Advance(time.Second)
+	if !tt.HasText("fl.example.org") || tt.HasText("party.example.org") {
+		t.Fatal(tt.Texts())
+	}
+	click(t, tt, "Clash Verge")
+	tt.Advance(time.Second)
 	click(t, tt, "筛选节点")
 	tt.Type("日本")
 	click(t, tt, "选用")
