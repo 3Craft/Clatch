@@ -121,12 +121,21 @@ func ResolveNode(ctx context.Context, host string, lookup NodeLookup) []string {
 // Only resolve individually approved names. This function runs outside the
 // policy lock and never writes. An unresolved node has no dynamic allowance.
 func ResolveFollowed(ctx context.Context, b NodeBindings) NodeBindings {
+	return ResolveNodes(ctx, b, net.DefaultResolver.LookupNetIP)
+}
+
+// ResolveNodes uses the same public-address validation for a one-time
+// desktop preview and a background refresh, with independent resolvers.
+func ResolveNodes(ctx context.Context, b NodeBindings, lookup NodeLookup) NodeBindings {
+	if lookup == nil {
+		lookup = net.DefaultResolver.LookupNetIP
+	}
 	out := NodeBindings{}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for host := range b {
 		wg.Go(func() {
-			ips := ResolveNode(ctx, host, net.DefaultResolver.LookupNetIP)
+			ips := ResolveNode(ctx, host, lookup)
 			mu.Lock()
 			out[host] = ips
 			mu.Unlock()

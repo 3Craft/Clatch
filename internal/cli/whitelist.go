@@ -177,7 +177,11 @@ func parseUnifiedWhitelistArgs(args []string) (whitelistCLIOpts, error) {
 	fs.StringVar(&o.source, "source", "", "GeoIP HTTPS preset (v2fly, loyalsoldier)")
 	fs.StringVar(&o.url, "url", "", "GeoIP HTTPS download URL")
 	fs.StringVar(&o.sha256, "sha256", "", "expected SHA-256 hex digest for geoip.dat")
-	fs.Func("expect-geoip-state", "require the previous GeoIP snapshot SHA-256", func(value string) error {
+	fs.Func("expect-geoip-state", "require the previous GeoIP snapshot SHA-256 or absent", func(value string) error {
+		if value == policy.AbsentGeoIPState {
+			o.expectStateHash = value
+			return nil
+		}
 		if _, err := hex.DecodeString(value); len(value) != 64 || err != nil {
 			return fmt.Errorf("expected 64 hexadecimal digits")
 		}

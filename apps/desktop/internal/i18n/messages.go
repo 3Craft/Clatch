@@ -107,6 +107,11 @@ func (l Locale) Feedback(s client.State) string {
 		switch {
 		case s.GeoIPResult != nil && s.GeoIPResult.Applied:
 			return t("GeoIP CN applied. Could not refresh the whitelist or protection status.", "GeoIP CN 已应用，未能重新读取白名单或防护状态。")
+		case errors.Is(err, client.ErrSetupDNS):
+			host := strings.TrimPrefix(err.Error(), client.ErrSetupDNS.Error()+": ")
+			return fmt.Sprintf(t("No usable public IPv4 for %s. Check DNS or enter the server IPv4. Fake-IP is excluded.", "%s 未解析到可用的公网 IPv4，请检查 DNS 或手填服务器 IPv4。已排除 Fake-IP。"), host)
+		case errors.Is(err, client.ErrSetupGeoIP):
+			return t("GeoIP CN download or verification failed. Check GitHub access, or turn off GeoIP CN and retry.", "GeoIP CN 下载或校验失败。请检查 GitHub 连接，或关闭 GeoIP CN 后重新预览。")
 		case errors.Is(err, client.ErrGeoIPChanged):
 			return t("GeoIP settings changed. Refresh the whitelist before updating.", "GeoIP 设置已变更，请先刷新白名单。")
 		case errors.Is(err, client.ErrInput) && s.FeedbackAction == client.ExplainAddress:
@@ -225,7 +230,7 @@ func (l Locale) Confirm(s client.State) Prompt {
 		if s.Linux {
 			scope = t("This changes networking and filtering for the gateway and its clients.", "将修改网关的网络配置和过滤规则，影响经此网关上网的所有设备。")
 		}
-		if p.Address.IsValid() {
+		if p.Install.Servers != "" {
 			scope += t(" Clatch will create a new local policy and configuration.", "同时会创建本机策略和配置文件。")
 		}
 		return Prompt{t("Start a 10-minute trial?", "开始试用 10 分钟？"), scope + t(" Test from the local console. Unconfirmed changes are scheduled to roll back.", "请在本机测试。若未确认，系统将在到期时尝试回滚。"), p.Summary, t("Start trial", "开始试用")}
@@ -238,6 +243,9 @@ func (l Locale) Confirm(s client.State) Prompt {
 	case client.RollbackTrial:
 		return Prompt{t("End the trial?", "结束试用？"), t("Revert the installation now. Connections may drop and direct network access may return.", "将立即回滚本次安装。连接可能中断，设备也可能恢复直连。"), "", t("Roll back", "确认回滚")}
 	case client.UpdateGeoIP:
+		if s.CanImportCN() {
+			return Prompt{t("Import GeoIP CN?", "导入 GeoIP CN？"), t("Download and verify V2Fly data. After authorization all apps can connect directly to mainland China IPv4 networks. Custom entries are kept.", "从 V2Fly 下载数据并校验 SHA-256。授权后所有应用均可直连中国大陆 IPv4 网段，原有自定义条目会保留。"), "", t("Download", "下载")}
+		}
 		if s.Windows() {
 			return Prompt{t("Update GeoIP CN?", "更新 GeoIP CN？"),
 				t("Download the CN IPv4 networks from V2Fly and verify SHA-256. Custom entries stay intact. Choose “Apply changes…” to allow direct connections to these networks.",

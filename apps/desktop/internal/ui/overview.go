@@ -101,7 +101,7 @@ func (m *Model) hero(l i18n.Locale, mode string) {
 		subtitle = t("macOS isn’t using your saved Clatch rules. Apps may connect directly.", "macOS 未加载已保存的 Clatch 规则，应用可能绕过代理直连。")
 	case "unconfigured", "inactive":
 		if st.Mac {
-			subtitle = t("Connect your TUN proxy and have its server IPv4 address ready.", "请先连接 TUN 代理，准备好代理服务器的远端 IPv4 地址。")
+			subtitle = t("Connect your TUN proxy, then choose servers and optional GeoIP CN in setup.", "连接 TUN 代理后，可在向导中选择 Clash 节点，按需导入 GeoIP CN。")
 			if mode == "inactive" {
 				subtitle = t("Saved settings found. Preview them before starting a trial.", "检测到已有配置。可直接预览并试用，无需重新填写代理地址。")
 			}

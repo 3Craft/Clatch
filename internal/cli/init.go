@@ -2,7 +2,9 @@ package cli
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/netip"
 	"os"
@@ -160,6 +162,7 @@ func runInitPolicy(args []string) (inspection, error) {
 	var fmtOpts formatOptions
 	var output, mihomoPath, proxyPath, proxyKind, geoipPath, dnsServer string
 	var networks, geoipCodes []string
+	var digest string
 	var force, resolve bool
 	fs := newFlagSet("init policy")
 	fmtOpts.bind(fs)
@@ -172,11 +175,18 @@ func runInitPolicy(args []string) (inspection, error) {
 	fs.BoolVar(&resolve, "resolve", false, "resolve proxy domains")
 	fs.StringVar(&dnsServer, "dns", "", "DNS server")
 	fs.StringVar(&geoipPath, "geoip", "", "geoip.dat path")
+	fs.Func("geoip-sha256", "initialize a managed GeoIP snapshot", func(value string) error {
+		if _, err := hex.DecodeString(value); len(value) != 64 || err != nil || value != strings.ToLower(value) {
+			return fmt.Errorf("expected a lowercase SHA-256 digest")
+		}
+		digest = value
+		return nil
+	})
 	addCSVFlag(fs, "geoip-code", "GeoIP country code(s)", &geoipCodes)
 	fArgs, pos := splitMixedFlags(args, map[string]bool{
 		"--format": true, "--output": true, "--networks": true, "--from-mihomo": true,
 		"--from-proxy": true, "--proxy-kind": true,
-		"--dns": true, "--geoip": true, "--geoip-code": true,
+		"--dns": true, "--geoip": true, "--geoip-code": true, "--geoip-sha256": true,
 	})
 	if err := fs.Parse(fArgs); err != nil || len(pos) > 0 {
 		if err != nil {
@@ -188,7 +198,14 @@ func runInitPolicy(args []string) (inspection, error) {
 	if err != nil {
 		return inspection{}, err
 	}
-	inputs, _, err := resolvePolicyInputs(context.Background(), networks, "", mihomoPath, proxyPath, proxyKind, geoipPath, geoipCodes, resolve, dnsServer)
+	staticGeoIP := geoipPath
+	if digest != "" {
+		if force || geoipPath == "" || len(networks) == 0 {
+			return inspection{}, usageError("--geoip-sha256 requires --geoip and --networks without --force")
+		}
+		staticGeoIP = ""
+	}
+	inputs, _, err := resolvePolicyInputs(context.Background(), networks, "", mihomoPath, proxyPath, proxyKind, staticGeoIP, geoipCodes, resolve, dnsServer)
 	if err != nil {
 		return inspection{jsonMode: jsonMode}, err
 	}
@@ -204,10 +221,52 @@ func runInitPolicy(args []string) (inspection, error) {
 		return inspection{jsonMode: jsonMode}, err
 	}
 	src := policy.Source{Schema: 1, Networks: policy.Strings(prefixes)}
-	if err := writeInitFile(output, src, force); err != nil {
+	if digest != "" {
+		err = initManagedPolicy(output, src, policy.GeoIPRefreshRequest{GeoIPPath: geoipPath, Codes: geoipCodes, SHA256: digest, Apply: true})
+	} else {
+		err = writeInitFile(output, src, force)
+	}
+	if err != nil {
 		return inspection{jsonMode: jsonMode}, err
 	}
 	return initDone(jsonMode, "policy", output, []string{"clatch config check"})
+}
+
+// Build both files privately before publishing. Hard links provide exclusive
+// creation even if another install races us. Never reload PF during init.
+func initManagedPolicy(output string, src policy.Source, req policy.GeoIPRefreshRequest) error {
+	dir := filepath.Dir(output)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp(dir, ".clatch-init-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	path := filepath.Join(tmp, "policy.json")
+	if err := writeInitFile(path, src, false); err != nil {
+		return err
+	}
+	if _, err := policy.RefreshPolicyFileGeoIP(context.Background(), path, nil, req, nil); err != nil {
+		return err
+	}
+	return system.WithLock(output+".lock", func() error {
+		if _, err := os.Lstat(output); !errors.Is(err, os.ErrNotExist) {
+			if err != nil {
+				return err
+			}
+			return fmt.Errorf("policy already exists: %s", output)
+		}
+		state := policy.GeoIPStatePath(output)
+		if err := os.Link(policy.GeoIPStatePath(path), state); err != nil {
+			return err
+		}
+		if err := os.Link(path, output); err != nil {
+			return errors.Join(err, os.Remove(state))
+		}
+		return nil
+	})
 }
 
 func runInitHealth(args []string) (inspection, error) {

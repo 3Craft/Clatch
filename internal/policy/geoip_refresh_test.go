@@ -193,7 +193,12 @@ func TestGeoIPRefreshRejectsStaleConfirmation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	refresh(req)
+	first := req
+	first.ExpectStateHash = AbsentGeoIPState
+	refresh(first)
+	if _, err := RefreshPolicyFileGeoIP(t.Context(), path, nil, first, nil); err == nil {
+		t.Fatal("second first-import attempt replaced the snapshot")
+	}
 	shown, err := ManagePolicyFileWhitelist(DirectWhitelistRequest{Action: "show"}, path, nil)
 	if err != nil || shown.Sources == nil || shown.Sources.GeoIPStateSHA256 == "" {
 		t.Fatalf("missing GeoIP snapshot digest: %+v %v", shown, err)

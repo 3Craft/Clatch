@@ -44,7 +44,7 @@ func readInstallRecord(file string) (installRecord, error) {
 
 // The preview is single-use. The helper recomputes it after authorization,
 // before applying the profile, so edits between dialogs require a new plan.
-func (h *Host) Setup(ctx context.Context, step client.Action, argument string) (client.InstallResult, error) {
+func (h *Host) Setup(ctx context.Context, step client.Action, input client.InstallInput) (client.InstallResult, error) {
 	h.setupMu.Lock()
 	defer h.setupMu.Unlock()
 	var result client.InstallResult
@@ -63,9 +63,9 @@ func (h *Host) Setup(ctx context.Context, step client.Action, argument string) (
 		}
 		args = []string{"start-trial", preview}
 	case client.KeepTrial:
-		args = []string{"keep-trial", argument}
+		args = []string{"keep-trial", input.Deadline}
 	case client.RollbackTrial:
-		args = []string{"rollback-trial", argument}
+		args = []string{"rollback-trial", input.Deadline}
 	default:
 		return result, client.ErrInput
 	}

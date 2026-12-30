@@ -100,7 +100,7 @@ func (f *fixture) Explain(_ context.Context, ip netip.Addr) (client.Explanation,
 func (f *fixture) ExplainDraft(ctx context.Context, _ client.WindowsDraft, ip netip.Addr) (client.Explanation, error) {
 	return f.Explain(ctx, ip)
 }
-func (f *fixture) Setup(_ context.Context, step client.Action, _ string) (client.InstallResult, error) {
+func (f *fixture) Setup(_ context.Context, step client.Action, _ client.InstallInput) (client.InstallResult, error) {
 	if step != client.PlanInstall {
 		panic("unexpected privileged install")
 	}
@@ -121,7 +121,7 @@ func setup(t *testing.T, view, lang string, n int) (*Model, *ui.Tester) {
 	} else if view == "linux" {
 		c = client.NewLinux(testLinux{testMac{f}}, post)
 	} else {
-		c = client.NewMac(recoveryMac{testMac: testMac{f}}, post)
+		c = client.NewMac(lookupMac{recoveryMac{testMac: testMac{f}}}, post)
 	}
 	t.Cleanup(c.Close)
 	m := New(c)

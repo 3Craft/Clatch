@@ -37,7 +37,7 @@ type Model struct {
 	flow                          flowForm
 	Blocks                        *BlockView
 	page                          *ui.Signal[Page]
-	nodeImportOpen                *ui.Signal[bool]
+	nodeImportOpen, setupCN       *ui.Signal[bool]
 	nodeFilter                    *ui.Signal[string]
 	address, entry, search, proxy *ui.Signal[string]
 	selected                      *ui.Signal[whitelistRow]
@@ -52,7 +52,7 @@ func New(c *client.Controller) *Model {
 	state := c.State()
 	m := &Model{
 		Control: c, state: ui.NewSignal(&state), page: ui.NewSignal(Overview), flow: newFlowForm(),
-		nodeImportOpen: ui.NewSignal(false), nodeFilter: ui.NewSignal(""),
+		nodeImportOpen: ui.NewSignal(false), setupCN: ui.NewSignal(false), nodeFilter: ui.NewSignal(""),
 		proxy: ui.NewSignal(""), address: ui.NewSignal(""), entry: ui.NewSignal(""), search: ui.NewSignal(""),
 		selected: ui.NewSignal(whitelistRow{}), bulk: ui.NewSignal(false),
 		Options: ui.NewSignal(DefaultOptions()), OptionsError: ui.NewSignal(""),
@@ -68,6 +68,7 @@ func (m *Model) Update(state client.State) {
 	}
 	if state.LastAction == client.StartTrial && m.state.Peek().Busy == client.StartTrial {
 		m.proxy.Set("")
+		m.setupCN.Set(false)
 	}
 	m.state.Set(&state)
 }

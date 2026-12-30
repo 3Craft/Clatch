@@ -125,9 +125,14 @@ func (m *Model) followedDomains(l i18n.Locale) {
 
 func (m *Model) geoIP(l i18n.Locale) {
 	t := l.Text
-	ui.Show(func() bool { return len(m.state.Get().GeoIPCodes) > 0 }, func() {
+	ui.Show(func() bool { return len(m.state.Get().GeoIPCodes) > 0 || m.state.Get().CanImportCN() }, func() {
 		ui.Row().Style(s.Background(tint), s.Padding(10, 12), s.Radius(8), s.Gap(10)).Children(func() {
-			ui.Text(func() string { return "GeoIP " + strings.Join(m.state.Get().GeoIPCodes, ", ") }).Style(s.FontWeight(s.Semibold), s.TextColor(accent), s.Grow(1), s.MaxLines(2))
+			ui.Text(func() string {
+				if m.state.Get().CanImportCN() {
+					return "GeoIP CN"
+				}
+				return "GeoIP " + strings.Join(m.state.Get().GeoIPCodes, ", ")
+			}).Style(s.FontWeight(s.Semibold), s.TextColor(accent), s.Grow(1), s.MaxLines(2))
 			if m.state.Peek().Windows() {
 				ui.Text(func() string {
 					n := len(m.state.Get().WindowsCN)
@@ -141,7 +146,12 @@ func (m *Model) geoIP(l i18n.Locale) {
 				})
 			}
 			ui.Show(func() bool { return m.state.Get().HasGeoIPUpdate() }, func() {
-				ui.Button(t("Update…", "更新…")).Disabled(m.blocked(client.UpdateGeoIP)).OnClick(m.action(client.UpdateGeoIP))
+				ui.Show(func() bool { return m.state.Get().CanImportCN() }, func() {
+					ui.Text(t("Not imported", "未导入")).Style(caption)
+					ui.Button(t("Download…", "下载…")).Disabled(m.blocked(client.UpdateGeoIP)).OnClick(m.action(client.UpdateGeoIP))
+				}, func() {
+					ui.Button(t("Update…", "更新…")).Disabled(m.blocked(client.UpdateGeoIP)).OnClick(m.action(client.UpdateGeoIP))
+				})
 			}, func() {
 				ui.Text(t("Read only", "只读")).Style(caption)
 			})

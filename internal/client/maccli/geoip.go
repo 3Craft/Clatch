@@ -10,12 +10,13 @@ import (
 
 	"clatch-gateway/internal/client"
 	"clatch-gateway/internal/geoip"
+	"clatch-gateway/internal/policy"
 )
 
-// Only a generated temporary filename and two validated lowercase SHA-256
-// digests can enter the privileged command.
+// Only a generated temporary filename and validated checksum and snapshot
+// arguments can enter the privileged command.
 func geoIPCommand(path, digest, stateDigest string) (string, error) {
-	if geoip.StagedPreset(path) == "" || !geoip.ValidSHA256(digest) || !geoip.ValidSHA256(stateDigest) {
+	if geoip.StagedPreset(path) == "" || !geoip.ValidSHA256(digest) || stateDigest != policy.AbsentGeoIPState && !geoip.ValidSHA256(stateDigest) {
 		return "", errors.New("invalid staged GeoIP dataset")
 	}
 	return fmt.Sprintf(`file=%s
@@ -26,7 +27,8 @@ exec "$cli" whitelist refresh --geoip "$file" --geoip-code CN --sha256 %s --expe
 func (h *Host) UpdateGeoIP(ctx context.Context, selection client.GeoIPSelection, onApply func()) (client.GeoIPResult, error) {
 	var result client.GeoIPResult
 	preset := selection.Preset
-	if !geoip.ValidSHA256(selection.StateSHA256) {
+	first := selection.StateSHA256 == policy.AbsentGeoIPState && preset == "v2fly"
+	if !first && !geoip.ValidSHA256(selection.StateSHA256) {
 		return result, client.ErrGeoIPChanged
 	}
 	data, _, digest, err := geoip.Download(ctx, geoip.Source{Preset: preset, HTTPClient: h.httpClient})
@@ -39,31 +41,46 @@ func (h *Host) UpdateGeoIP(ctx context.Context, selection client.GeoIPSelection,
 	if err != nil {
 		return result, err
 	}
-	if len(list.GeoIPCodes) != 1 || list.GeoIPCodes[0] != "CN" || list.UpdatePreset() != preset || list.GeoIPStateSHA256 != selection.StateSHA256 {
+	if first {
+		if len(list.GeoIPCodes) != 0 || list.GeoIPStateSHA256 != "" {
+			return result, client.ErrGeoIPChanged
+		}
+	} else if len(list.GeoIPCodes) != 1 || list.GeoIPCodes[0] != "CN" || list.UpdatePreset() != preset || list.GeoIPStateSHA256 != selection.StateSHA256 {
 		return result, client.ErrGeoIPChanged
 	}
 	if list.GeoIPSHA256 == digest {
 		return result, nil
 	}
 
-	// Stage with mode 0600 outside the policy directory. The CLI rechecks
-	// the exact downloaded bytes before parsing, applying or reloading PF.
-	dir, pattern := filepath.Split(geoip.StagePrefix + preset + "-")
-	file, err := os.CreateTemp(dir, pattern)
+	path, err := stageGeoIP(preset, data)
 	if err != nil {
 		return result, err
 	}
-	defer os.Remove(file.Name())
-	_, err = file.Write(data)
-	if err := errors.Join(err, file.Close()); err != nil {
-		return result, err
-	}
+	defer os.Remove(path)
 	onApply()
-	report, err := h.authorized(ctx, request{action: "refresh-geoip", geoIPPath: file.Name(), sha256: digest, stateSHA256: selection.StateSHA256})
+	report, err := h.authorized(ctx, request{action: "refresh-geoip", geoIPPath: path, sha256: digest, stateSHA256: selection.StateSHA256})
 	if err != nil {
 		return result, err
 	}
 	return decodeGeoIP(report, digest)
+}
+
+// The CLI rechecks the exact bytes before parsing or reloading PF.
+func stageGeoIP(preset string, data []byte) (string, error) {
+	if preset != "v2fly" && preset != "loyalsoldier" {
+		return "", client.ErrInput
+	}
+	dir, pattern := filepath.Split(geoip.StagePrefix + preset + "-")
+	file, err := os.CreateTemp(dir, pattern)
+	if err != nil {
+		return "", err
+	}
+	_, err = file.Write(data)
+	if err := errors.Join(err, file.Close()); err != nil {
+		os.Remove(file.Name())
+		return "", err
+	}
+	return file.Name(), nil
 }
 
 func decodeGeoIP(data []byte, digest string) (client.GeoIPResult, error) {

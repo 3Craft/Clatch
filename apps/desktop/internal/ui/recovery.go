@@ -139,6 +139,10 @@ func (m *Model) nodeImportDialog(l i18n.Locale) {
 				r := m.state.Get().LocalProxy
 				return r == nil || len(r.Nodes) == 0
 			}, func() {
+				if m.freshSetup() {
+					ui.Text(t("No servers found. Activate a Clash Verge profile and refresh, or close this window and enter a server IPv4 or domain.", "没有找到节点。请在 Clash Verge 中启用配置后重新读取，或关闭此窗口手填服务器 IPv4 或域名。")).Style(caption)
+					return
+				}
 				ui.Text(t("No Clash Verge server addresses found. Check that Clash Verge has an active profile, or add addresses manually in the direct list.", "未检测到 Clash Verge 中的有效服务器地址。请确认 Clash Verge 已启用配置，或在直连名单中手动添加。")).Style(caption, s.Padding(8, 0))
 			}, func() {
 				ui.TextInput(m.nodeFilter).Placeholder(t("Filter by node name, domain or IP", "按节点名、域名或 IP 筛选")).Label(t("Filter nodes", "筛选节点")).Style(s.Width(s.Fill))
@@ -151,7 +155,9 @@ func (m *Model) nodeImportDialog(l i18n.Locale) {
 						ui.Text(t("No matching node.", "没有匹配的节点。")).Style(caption, s.Padding(8, 10))
 					})
 				})
-				if win {
+				if m.freshSetup() {
+					ui.Text(t("Choose servers for the trial. DNS runs only when you preview.", "选择要试用的节点，预览时才会解析域名。")).Style(caption)
+				} else if win {
 					ui.Text(t("Added IPv4 addresses go to your draft. Choose Apply changes… to update protection.", "加入的 IPv4 地址会先写入草稿，点击“应用更改…”确认后生效。")).Style(caption)
 				} else {
 					ui.Text(t("Domains are only resolved on demand when you choose Look up.", "域名仅在你点击“查询”时按需解析，不会批量发起 DNS 请求。")).Style(caption)
@@ -163,9 +169,26 @@ func (m *Model) nodeImportDialog(l i18n.Locale) {
 				return m.locked() || m.state.Get().DiscoveringNodes
 			}).OnClick(m.Control.DiscoverLocalNodes)
 			ui.Spacer()
+			if m.freshSetup() {
+				ui.Text(func() string {
+					return fmt.Sprintf(t("%d selected", "已选 %d 个"), len(client.SetupServers(m.proxy.Get())))
+				}).Style(caption)
+			}
 			ui.Button(t("Close", "关闭")).OnClick(func() { m.nodeImportOpen.Set(false) }).Focus()
 		})
 	})
+}
+
+func (m *Model) freshSetup() bool {
+	st := m.state.Peek()
+	return m.page.Peek() == Setup && st.Mac && st.Status.State == "unconfigured"
+}
+
+func (m *Model) withNode(host string) string {
+	if raw := strings.TrimSpace(m.proxy.Get()); raw != "" {
+		return raw + ", " + host
+	}
+	return host
 }
 
 func (m *Model) nodeImportRow(l i18n.Locale, item nodeImportItem, win bool) {
@@ -178,6 +201,19 @@ func (m *Model) nodeImportRow(l i18n.Locale, item nodeImportItem, win bool) {
 				ui.Text(item.label).Style(caption, s.MaxLines(1))
 			}
 		})
+		if m.freshSetup() {
+			ui.Show(func() bool { return slices.Contains(client.SetupServers(m.proxy.Get()), host) }, func() {
+				ui.Button(t("Remove", "移除")).Disabled(m.locked).OnClick(func() {
+					nodes := client.SetupServers(m.proxy.Peek())
+					m.proxy.Set(strings.Join(slices.DeleteFunc(nodes, func(s string) bool { return s == host }), ", "))
+				})
+			}, func() {
+				ui.Button(t("Select", "选用")).Disabled(func() bool { return m.locked() || len(client.SetupServers(m.withNode(host))) == 0 }).OnClick(func() {
+					m.proxy.Set(m.withNode(host))
+				})
+			})
+			return
+		}
 		switch item.status {
 		case 1:
 			ui.Text(t("Synced", "已同步")).Style(caption, s.TextColor(accent))
