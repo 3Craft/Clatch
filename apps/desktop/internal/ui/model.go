@@ -38,7 +38,7 @@ type Model struct {
 	Blocks                        *BlockView
 	page                          *ui.Signal[Page]
 	nodeImportOpen, setupCN       *ui.Signal[bool]
-	nodeFilter                    *ui.Signal[string]
+	nodeFilter, nodeSource        *ui.Signal[string]
 	address, entry, search, proxy *ui.Signal[string]
 	selected                      *ui.Signal[whitelistRow]
 	bulk                          *ui.Signal[bool]
@@ -52,7 +52,7 @@ func New(c *client.Controller) *Model {
 	state := c.State()
 	m := &Model{
 		Control: c, state: ui.NewSignal(&state), page: ui.NewSignal(Overview), flow: newFlowForm(),
-		nodeImportOpen: ui.NewSignal(false), setupCN: ui.NewSignal(false), nodeFilter: ui.NewSignal(""),
+		nodeImportOpen: ui.NewSignal(false), setupCN: ui.NewSignal(false), nodeFilter: ui.NewSignal(""), nodeSource: ui.NewSignal(""),
 		proxy: ui.NewSignal(""), address: ui.NewSignal(""), entry: ui.NewSignal(""), search: ui.NewSignal(""),
 		selected: ui.NewSignal(whitelistRow{}), bulk: ui.NewSignal(false),
 		Options: ui.NewSignal(DefaultOptions()), OptionsError: ui.NewSignal(""),

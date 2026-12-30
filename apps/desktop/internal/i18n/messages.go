@@ -107,6 +107,10 @@ func (l Locale) Feedback(s client.State) string {
 		switch {
 		case s.GeoIPResult != nil && s.GeoIPResult.Applied:
 			return t("GeoIP CN applied. Could not refresh the whitelist or protection status.", "GeoIP CN 已应用，未能重新读取白名单或防护状态。")
+		case errors.Is(err, client.ErrFlClashFakeIP):
+			return t("FlClash Fake-IP detected. In Tools → DNS, set DNS mode to redir-host and preview again, or enter the real server IPv4.", "检测到 FlClash Fake-IP。请在 FlClash 的工具 → DNS 中临时将 DNS 模式设为 redir-host，再预览。也可手填服务器真实 IPv4。")
+		case errors.Is(err, client.ErrSetupTUN):
+			return t("Cannot verify the tunnel. Check the active TUN and preview again.", "无法确认隧道，请检查当前 TUN 后重新预览。")
 		case errors.Is(err, client.ErrSetupDNS):
 			host := strings.TrimPrefix(err.Error(), client.ErrSetupDNS.Error()+": ")
 			return fmt.Sprintf(t("No usable public IPv4 for %s. Check DNS or enter the server IPv4. Fake-IP is excluded.", "%s 未解析到可用的公网 IPv4，请检查 DNS 或手填服务器 IPv4。已排除 Fake-IP。"), host)

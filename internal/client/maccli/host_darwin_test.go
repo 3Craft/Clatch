@@ -254,7 +254,7 @@ func TestDiscoverFreshClashProfile(t *testing.T) {
 		return nil, nil
 	}}
 	report := h.DiscoverLocalNodes(t.Context())
-	if len(report.Nodes) != 2 || report.Nodes[0].Host != "1.1.1.1" || report.Nodes[1].Host != "node.example.org" || strings.Contains(string(encode(t, report)), "private") {
+	if len(report.Sources) != 1 || len(report.Sources[0].Nodes) != 2 || report.Sources[0].Nodes[0].Host != "1.1.1.1" || report.Sources[0].Nodes[1].Host != "node.example.org" || strings.Contains(string(encode(t, report)), "private") {
 		t.Fatal(report)
 	}
 }
