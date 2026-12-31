@@ -109,6 +109,17 @@ type State struct {
 }
 
 func (s State) Windows() bool { return !s.Mac && !s.Linux }
+
+// Expiry does not prove rollback. Show a recovery action only after a fresh
+// status still reports this trial pending at or beyond its deadline.
+func (s State) TrialOverdue() bool {
+	if !s.Mac || s.Status.State != "pending" || s.Status.ExternalTrial {
+		return false
+	}
+	end, err := time.Parse(time.RFC3339, s.Status.ExpiresAt)
+	return err == nil && !s.Updated.Before(end)
+}
+
 func (s State) NeedsComponents() bool {
 	return s.Mac && s.ComponentsMissing && !s.Status.CanResume && !s.Status.ExternalTrial && s.Status.State != "pending"
 }
@@ -143,6 +154,11 @@ func (s State) Can(a Action) bool {
 	if s.Windows() && s.Status.CanResume {
 		return a == Resume && !s.Retrying
 	}
+	// These operations reload PF immediately. On an inactive Mac this
+	// could attach the anchor without arming the trial rollback timer.
+	if s.Mac && s.Status.State == "inactive" && (a == Add || a == Delete || a == UpdateGeoIP) {
+		return false
+	}
 	switch a {
 	case DownloadUpdate:
 		return s.AppUpdate.Available() && !s.Admin && !s.Edited() && !s.Retrying &&
@@ -151,7 +167,8 @@ func (s State) Can(a Action) bool {
 		return s.NeedsComponents() && !s.Inspecting && !s.Components.Failed && !s.Components.HasUpdate()
 	case UpdateComponents:
 		return s.Mac && s.Components.HasUpdate() && !s.Inspecting && !s.Status.CanResume && !s.Status.ExternalTrial &&
-			s.Status.State != "pending" && (!s.Components.CLI.Update || s.Status.State == "healthy" || s.Status.State == "unconfigured" || s.Status.State == "" && s.ComponentsMissing)
+			s.Status.State != "pending" && (!s.Components.CLI.Update || s.Status.State == "healthy" || s.Status.State == "unconfigured" ||
+			s.Status.State == "inactive" && s.Status.Verify != nil && s.Status.WatchService == "absent" || s.Status.State == "" && s.ComponentsMissing)
 	case FollowNode, UnfollowNode, RepairRules:
 		return s.Mac && !s.Inspecting && !s.Status.CanResume && !s.Status.ExternalTrial && (s.Status.State == "healthy" || s.Status.State == "degraded")
 	case Refresh:
@@ -404,7 +421,7 @@ func (s *State) setStatus(status Status) {
 // the bundled tools uses the system administrator prompt as its confirmation.
 func (c *Controller) Request(a Action, value string) {
 	if a == PlanInstall {
-		c.PreviewSetup(value, false)
+		c.PreviewSetup(value, false, false)
 		return
 	}
 	c.request(a, value, policy.Flow{})

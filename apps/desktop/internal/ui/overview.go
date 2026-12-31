@@ -34,6 +34,9 @@ func (m *Model) overview(l i18n.Locale) {
 			if st.DetachedGuard() {
 				return "detached"
 			}
+			if st.TrialOverdue() {
+				return "overdue"
+			}
 			return st.Status.State
 		}, func(mode string) { m.hero(l, mode) })
 		ui.Column().Style(s.Dynamic(func() s.Attr {
@@ -103,7 +106,7 @@ func (m *Model) hero(l i18n.Locale, mode string) {
 		if st.Mac {
 			subtitle = t("Connect your TUN proxy, then choose servers and optional GeoIP CN in setup.", "连接 TUN 代理后，可在向导中选择 Clash 节点，按需导入 GeoIP CN。")
 			if mode == "inactive" {
-				subtitle = t("Saved settings found. Preview them before starting a trial.", "检测到已有配置。可直接预览并试用，无需重新填写代理地址。")
+				subtitle = t("Check the saved list and add any missing proxy servers before the trial.", "检测到已有配置。试用前请核对直连名单，补充当前代理节点。")
 			}
 			break
 		}
@@ -112,6 +115,8 @@ func (m *Model) hero(l i18n.Locale, mode string) {
 			break
 		}
 		subtitle = t("Keep your existing proxy. Check which addresses it needs first.", "沿用现有代理，先确认它需要直连的地址。")
+	case "overdue":
+		subtitle = t("Automatic rollback has not finished. Verify the rules or roll back now.", "自动回滚尚未完成。请核验规则或立即回滚。")
 	case "pending":
 		subtitle = t("Confirm only after testing the new rules and your connection.", "请先核验新规则、检查常用应用，再确认保留防护。")
 	case "degraded":
@@ -182,6 +187,9 @@ func (m *Model) hero(l i18n.Locale, mode string) {
 				case "detached":
 					m.repairButton(l)
 					ui.Button(t("Recheck", "重新核验")).OnClick(m.verify).Disabled(m.locked)
+				case "overdue":
+					ui.PrimaryButton(t("Roll back…", "立即回滚…")).Disabled(m.blocked(client.RollbackTrial)).OnClick(m.action(client.RollbackTrial))
+					ui.Button(t("Verify rules", "核验规则")).Disabled(m.blocked(client.Refresh)).OnClick(m.verify)
 				case "inactive", "unconfigured", "pending":
 					ui.PrimaryButton(t("Open setup", "打开启用向导")).OnClick(func() { m.Navigate(Setup) })
 					ui.Button(t("Retry", "重试")).OnClick(m.verify).Disabled(m.locked)
@@ -277,6 +285,8 @@ func (m *Model) probes(l i18n.Locale) {
 					switch result() {
 					case "ok":
 						return t("Passed", "正常")
+					case "partial":
+						return t("Partial", "部分可用")
 					case "failed":
 						return t("Failed", "失败")
 					}

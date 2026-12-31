@@ -281,7 +281,7 @@ func applyUpgradedBinary(opts UpgradeOptions, targetPath string, newBytes []byte
 			return err
 		}
 
-		if err := postUpgradeVerify(targetPath, guardCfgPath, hasGuard, opts.SkipVerify); err != nil {
+		if err := postUpgradeVerify(targetPath, guardCfgPath, hasGuard, opts); err != nil {
 			restoreErr := system.WriteAtomic(targetPath, currentBytes, 0755)
 			res.GuardVerified = false
 			res.State = "rolled_back"
@@ -332,8 +332,23 @@ func currentExecutablePath() (string, error) {
 	return exe, nil
 }
 
-func postUpgradeVerify(targetPath, cfgPath string, hasGuard, skipVerify bool) error {
-	if hasGuard && !skipVerify && os.Geteuid() == 0 {
+func postUpgradeVerify(targetPath, cfgPath string, hasGuard bool, opts UpgradeOptions) error {
+	if cfgPath != "" && !hasGuard {
+		// Saved, inactive Mac installation. The replacement must understand
+		// its plan and the guard must still be verifiably inactive.
+		if _, err := system.Command("", targetPath, "install", "plan", "--config", cfgPath, "--json"); err != nil {
+			return err
+		}
+		path, active, err := preUpgradeGuardCheck(opts)
+		if err != nil {
+			return err
+		}
+		if path != cfgPath || active {
+			return errors.New("inactive guard changed during upgrade")
+		}
+		return nil
+	}
+	if hasGuard && !opts.SkipVerify && os.Geteuid() == 0 {
 		if _, err := system.Command("", targetPath, "guard", "verify", "--config", cfgPath, "--json"); err != nil {
 			return err
 		}

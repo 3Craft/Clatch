@@ -58,7 +58,7 @@ type request struct {
 	action                         string
 	cidr                           string
 	proxyIPs                       []string
-	flClash                        bool
+	flClash, resetPolicy           bool
 	deadline, planSHA256           string
 	duration                       time.Duration
 	geoIPPath, sha256, stateSHA256 string

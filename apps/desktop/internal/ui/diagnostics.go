@@ -17,6 +17,8 @@ func connectionHint(l i18n.Locale, st *client.State) string {
 		return t("Resume protection to check the connection and look up addresses.", "恢复防护后可检查连接和查询地址。")
 	case st.Busy == client.CheckConnection:
 		return t("Testing proxy access, direct access and DNS…", "正在检查代理访问、直连访问和域名解析…")
+	case st.Health.DNS == "partial":
+		return t("The proxy test domain resolves. Check DNS filtering for the direct test domain, then retry.", "代理测试域名能解析，直连测试域名解析失败。请检查 DNS 过滤设置后重试。")
 	case st.Health.DNS == "failed":
 		return t("DNS failed. Check your network and DNS settings first.", "域名解析失败，请先检查网络和 DNS 设置。")
 	case st.Health.Proxy == "failed" && st.Mac:

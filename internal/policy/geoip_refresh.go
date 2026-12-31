@@ -183,7 +183,31 @@ func RefreshPolicyFileGeoIP(ctx context.Context, policyPath string, mandatoryLAN
 	return res, err
 }
 
-func runPolicyGeoIPRefresh(ctx context.Context, policyPath string, mandatoryLAN []netip.Prefix, req GeoIPRefreshRequest, reloadFn LiveReloadFunc) (GeoIPRefreshResult, error) {
+// ValidateTrialCN requires the same file and digest at preview and apply.
+func ValidateTrialCN(dataset, digest string) error {
+	if !filepath.IsAbs(dataset) || !geoip.ValidSHA256(digest) {
+		return errors.New("--add-geoip-cn requires an absolute file path and --geoip-sha256")
+	}
+	return nil
+}
+
+// ImportTrialCNLocked commits the selected servers and the first managed CN
+// snapshot together. The installer holds the policy lock and handles PF.
+func ImportTrialCNLocked(path, dataset, digest string, servers []string) error {
+	if err := ValidateTrialCN(dataset, digest); err != nil {
+		return err
+	}
+	extra, err := ParseIPv4Entries(servers)
+	if err != nil {
+		return err
+	}
+	_, err = runPolicyGeoIPRefresh(context.Background(), path, extra, GeoIPRefreshRequest{
+		GeoIPPath: dataset, SHA256: digest, Codes: []string{"CN"}, ExpectStateHash: AbsentGeoIPState, Apply: true,
+	}, nil)
+	return err
+}
+
+func runPolicyGeoIPRefresh(ctx context.Context, policyPath string, additional []netip.Prefix, req GeoIPRefreshRequest, reloadFn LiveReloadFunc) (GeoIPRefreshResult, error) {
 	oldBytes, err := os.ReadFile(policyPath)
 	if err != nil {
 		return GeoIPRefreshResult{}, err
@@ -235,11 +259,11 @@ func runPolicyGeoIPRefresh(ctx context.Context, policyPath string, mandatoryLAN 
 	}
 
 	// Preserve every entry in policy.json not managed by the previous GeoIP snapshot,
-	// plus any mandatory LAN prefixes configured in config.json.
+	// plus mandatory LAN prefixes or explicitly selected trial servers.
 	preserved := subtractExactPrefixes(source.Prefixes, prevGeoIP)
-	for _, lan := range mandatoryLAN {
-		if lan.Addr().Is4() {
-			preserved = append(preserved, lan.Masked())
+	for _, prefix := range additional {
+		if prefix.Addr().Is4() {
+			preserved = append(preserved, prefix.Masked())
 		}
 	}
 	if len(preserved) > 0 {

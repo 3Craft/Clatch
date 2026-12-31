@@ -195,12 +195,14 @@ type Installer interface {
 	Setup(ctx context.Context, step Action, input InstallInput) (InstallResult, error)
 }
 
-// Only a new Mac policy has servers. Trial completion uses the exact
-// deadline shown to the operator, independent of the setup form.
+// AddToSaved and ResetPolicy require a saved plan. A reset replaces the
+// direct list for a trial and restores the previous list on rollback.
 type InstallInput struct {
-	Servers  string
-	GeoIPCN  bool
-	Deadline string
+	Servers     string
+	AddToSaved  bool
+	ResetPolicy bool
+	GeoIPCN     bool
+	Deadline    string
 }
 
 type InstallResult struct {

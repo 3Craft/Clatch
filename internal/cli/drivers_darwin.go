@@ -105,9 +105,20 @@ func runInstall(args []string) (inspection, error) {
 	fs.IntVar(&trial, "trial", 600, "rollback trial window in seconds")
 	var requireInactive bool
 	var pendingUntil, expectedPlan string
+	var changes macos.TrialChanges
 	switch sub {
 	case "apply":
 		fs.BoolVar(&requireInactive, "require-inactive", false, "require an inactive guard")
+		fs.Func("add-server-ips", "save additional server IPv4 addresses for a guarded trial", func(raw string) error {
+			if changes.ServerIPs != nil || raw == "" {
+				return fmt.Errorf("expected a single list of server IPv4 addresses")
+			}
+			changes.ServerIPs = strings.Split(raw, ",")
+			return nil
+		})
+		fs.BoolVar(&changes.Reset, "reset-policy", false, "try a new direct list, restoring the old list on rollback")
+		fs.StringVar(&changes.GeoIPPath, "add-geoip-cn", "", "import a verified GeoIP CN dataset for a guarded trial")
+		fs.StringVar(&changes.GeoIPSHA256, "geoip-sha256", "", "expected GeoIP SHA-256")
 		fs.Func("expect-plan", "require a matching installation plan SHA-256", func(raw string) error {
 			if _, err := hex.DecodeString(raw); len(raw) != 64 || err != nil {
 				return fmt.Errorf("invalid plan SHA-256")
@@ -124,8 +135,11 @@ func runInstall(args []string) (inspection, error) {
 			return nil
 		})
 	}
-	fArgs, pos := splitMixedFlags(rest, map[string]bool{"--format": true, "--config": true, "--trial": true, "--pending-until": true, "--expect-plan": true})
+	fArgs, pos := splitMixedFlags(rest, map[string]bool{"--format": true, "--config": true, "--trial": true, "--pending-until": true, "--expect-plan": true, "--add-server-ips": true, "--add-geoip-cn": true, "--geoip-sha256": true})
 	if err := fs.Parse(fArgs); err != nil {
+		return inspection{}, usageError(err.Error())
+	}
+	if err := changes.Validate(requireInactive, expectedPlan, trial); err != nil {
 		return inspection{}, usageError(err.Error())
 	}
 	jsonMode, err := fmtOpts.resolve()
@@ -149,7 +163,7 @@ func runInstall(args []string) (inspection, error) {
 	case "plan":
 		res, err = macos.InstallPlan(cfgPath)
 	case "apply":
-		res, err = macos.InstallApply(cfgPath, trial, requireInactive, expectedPlan)
+		res, err = macos.InstallApply(cfgPath, trial, requireInactive, expectedPlan, changes)
 	case "confirm":
 		res, err = macos.InstallConfirm(cfgPath, pendingUntil)
 	case "rollback":

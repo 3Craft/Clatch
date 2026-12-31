@@ -112,8 +112,8 @@ digest=$(printf '%s' "$plan" | /usr/bin/plutil -extract plan_sha256 raw -expect 
 		step                                client.Action
 		before, after, proxy, script, state string
 	}{
-		{client.StartTrial, noConfig, trialGuard, "192.0.2.9", trialSupport + checkNewConfig + init + plan + trial, "pending"},
-		{client.StartTrial, inactiveGuard, trialGuard, "", trialSupport + plan + `[ "$digest" = ` + planDigest + " ] || exit 1\n" + trial, "pending"},
+		{client.StartTrial, noConfig, trialGuard, "192.0.2.9", trialSupport(false, false, false) + checkNewConfig + init + plan + trial, "pending"},
+		{client.StartTrial, inactiveGuard, trialGuard, "", trialSupport(false, false, false) + plan + `[ "$digest" = ` + planDigest + " ] || { echo \"PF installation plan changed\" >&2; exit 1; }\n" + trial, "pending"},
 		{client.KeepTrial, trialGuard, string(fixture(t, "status")), "2099-01-02T03:04:05Z", `"$cli" install confirm --pending-until 2099-01-02T03:04:05Z --json >/dev/null` + "\n" + status, "healthy"},
 		{client.RollbackTrial, trialGuard, inactiveGuard, "2099-01-02T03:04:05Z", `"$cli" install rollback --pending-until 2099-01-02T03:04:05Z --json >/dev/null` + "\n" + status, "inactive"},
 	} {
@@ -196,5 +196,89 @@ func TestFlClashTrialSelector(t *testing.T) {
 	r.flClash = false
 	if script, err := r.command(); err != nil || strings.Contains(script, "--tun-cidr") {
 		t.Fatal(script, err)
+	}
+}
+
+func TestSavedTrialSelection(t *testing.T) {
+	ctx := t.Context()
+	source := inactiveGuard
+	plan := macos.PlanReport{
+		PlanSHA256: planDigest, Mode: "macos", GuardMode: "pf-single-layer", Anchor: "custom.guard",
+		DirectNetworks: 1, DirectCIDRs: []string{"9.9.9.9/32"}, TUNDevices: []string{"utun1"}, SyntaxValid: true,
+	}
+	lookups, prompts := 0, 0
+	h := &Host{
+		query: func(_ context.Context, action string) (reply, error) {
+			switch action {
+			case "status":
+				return statusReply([]byte(source))
+			case "plan":
+				return planReply(encode(t, plan))
+			default:
+				t.Fatalf("unexpected query %s", action)
+				return reply{}, nil
+			}
+		},
+		lookup: func(_ context.Context, network, name string) ([]netip.Addr, error) {
+			lookups++
+			if network != "ip4" || name != "node.example.org." {
+				return nil, errors.New("unexpected DNS request")
+			}
+			return []netip.Addr{netip.MustParseAddr("1.1.1.1")}, nil
+		},
+	}
+	old := true
+	h.run = func(_ context.Context, script, path string, _ ...string) ([]byte, error) {
+		if path == "/usr/bin/env" && script == preflight+trialSupport(true, false, false) {
+			if old {
+				return nil, errors.New("Update Clatch CLI for guarded trials")
+			}
+			return nil, nil
+		}
+		if script == checkBiometry {
+			return []byte("true"), nil
+		}
+		t.Fatal("unexpected command", path)
+		return nil, nil
+	}
+	h.touchID = func(_ context.Context, command string) ([]byte, error) {
+		prompts++
+		if strings.Contains(command, "init ") || strings.Contains(command, "--force") ||
+			!strings.Contains(command, planDigest) || !strings.Contains(command, "--require-inactive --expect-plan \"$digest\" --add-server-ips 1.1.1.1,8.8.8.8 --json") {
+			t.Fatal(command)
+		}
+		source = trialGuard
+		return []byte("lost receipt"), nil
+	}
+	input := client.InstallInput{Servers: "node.example.org,8.8.8.8", AddToSaved: true}
+	preview := func() {
+		t.Helper()
+		r, err := h.Setup(ctx, client.PlanInstall, input)
+		if err != nil || !strings.Contains(r.Summary, "9.9.9.9/32\n+ 1.1.1.1/32, 8.8.8.8/32") {
+			t.Fatal(r, err)
+		}
+	}
+	preview()
+	if r, err := h.Setup(ctx, client.StartTrial, input); !errors.Is(err, client.ErrSetupCLI) || r.Status == nil || r.Status.State != "inactive" || prompts != 0 {
+		t.Fatal("old component should stop before authorization", r, err, prompts)
+	}
+	old = false
+	preview()
+	source = noConfig
+	if _, err := h.Setup(ctx, client.StartTrial, input); !errors.Is(err, client.ErrSetupChanged) || prompts != 0 {
+		t.Fatal("replaced missing configuration", err)
+	}
+	source = inactiveGuard
+	preview()
+	r, err := h.Setup(ctx, client.StartTrial, input)
+	if !errors.Is(err, client.ErrTrialStatus) || r.Status == nil || r.Status.State != "pending" || r.Status.ExpiresAt == "" || prompts != 1 || lookups != 3 {
+		t.Fatal("lost rollback controls, repeated mutation or repeated DNS", r, err, prompts, lookups)
+	}
+	if _, err = h.Setup(ctx, client.StartTrial, input); !errors.Is(err, client.ErrInput) || prompts != 1 {
+		t.Fatal("replayed a consumed preview")
+	}
+	plan.DirectCIDRs = []string{"malformed"}
+	if _, err := planReply(encode(t, plan)); !errors.Is(err, client.ErrReaderQuery) {
+		t.Fatal("unvalidated network in preview")
 	}
 }

@@ -236,6 +236,9 @@ func TestNewMacPreviewPinsServersAndGeoIP(t *testing.T) {
 	preview()
 	before := requests
 	h.run = func(_ context.Context, script, path string, args ...string) ([]byte, error) {
+		if path == "/usr/bin/env" && script == preflight+trialSupport(false, true, false) {
+			return nil, nil
+		}
 		if script != checkBiometry {
 			t.Fatal(script)
 		}
@@ -263,5 +266,80 @@ func TestNewMacPreviewPinsServersAndGeoIP(t *testing.T) {
 	data[0] = 0
 	if _, err := h.Setup(t.Context(), client.PlanInstall, input); !errors.Is(err, client.ErrSetupGeoIP) || h.preview != nil {
 		t.Fatal("invalid checksum created a preview", err)
+	}
+}
+
+func TestSavedGeoIPAndResetRequireReviewedChoices(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses the Mac temporary directory")
+	}
+	group := []byte{10, 2, 'C', 'N'}
+	for i := range 1000 {
+		group = append(group, 18, 8, 10, 4, 110, byte(i>>7), byte(i*2), 0, 16, 24)
+	}
+	data := append(binary.AppendUvarint([]byte{10}, uint64(len(group))), group...)
+	digest := fmt.Sprintf("%x", sha256.Sum256(data))
+	managed := false
+	requests := 0
+	h := &Host{query: func(_ context.Context, action string) (reply, error) {
+		switch action {
+		case "status":
+			return reply{Status: &client.Status{State: "inactive", WatchService: "absent", Verify: &client.Verification{TUNDevices: []string{"utun1"}}}}, nil
+		case "plan":
+			return reply{Plan: &installPreview{Summary: "PF", Digest: planDigest}}, nil
+		case "show":
+			w := client.Whitelist{Networks: []string{"9.9.9.9/32"}}
+			if managed {
+				w.GeoIPCodes = []string{"CN"}
+			}
+			return reply{List: &w}, nil
+		}
+		t.Fatal(action)
+		return reply{}, nil
+	}}
+	h.httpClient = &http.Client{Transport: geoIPTransport(func(r *http.Request) (*http.Response, error) {
+		requests++
+		body := string(data)
+		if strings.HasSuffix(r.URL.Path, ".sha256sum") {
+			body = digest + "  geoip.dat"
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	for _, in := range []client.InstallInput{{AddToSaved: true, GeoIPCN: true}, {AddToSaved: true, GeoIPCN: true, Servers: "8.8.8.8"}, {ResetPolicy: true, GeoIPCN: true, Servers: "1.1.1.1"}} {
+		managed = in.ResetPolicy
+		r, err := h.Setup(t.Context(), client.PlanInstall, in)
+		if err != nil || !strings.Contains(r.Summary, "GeoIP CN") || strings.Contains(r.Summary, "→") != in.ResetPolicy {
+			t.Fatal(r, err)
+		}
+		before := requests
+		h.run = func(_ context.Context, script, path string, _ ...string) ([]byte, error) {
+			if path == "/usr/bin/env" && strings.Contains(script, "--add-geoip-cn") && strings.Contains(script, "--reset-policy") == in.ResetPolicy {
+				return nil, nil
+			}
+			if script == checkBiometry {
+				return []byte("true"), nil
+			}
+			t.Fatal("missing preflight", path)
+			return nil, nil
+		}
+		h.touchID = func(_ context.Context, script string) ([]byte, error) {
+			_, args, ok := strings.Cut(script, "install apply --trial 600 --require-inactive --expect-plan")
+			if !ok || strings.Contains(script, "init policy") || !strings.Contains(args, "--add-geoip-cn ") || !strings.Contains(args, digest) || strings.Contains(args, "--reset-policy") != in.ResetPolicy || strings.Contains(args, "--add-server-ips") != (in.Servers != "") {
+				t.Fatal(args)
+			}
+			return []byte(trialGuard), nil
+		}
+		if _, err := h.Setup(t.Context(), client.StartTrial, in); err != nil || requests != before {
+			t.Fatal("selection changed", err)
+		}
+	}
+	before := requests
+	if _, err := h.Setup(t.Context(), client.PlanInstall, client.InstallInput{AddToSaved: true, GeoIPCN: true}); !errors.Is(err, client.ErrGeoIPChanged) || requests != before {
+		t.Fatal("replaced existing GeoIP", err)
+	}
+	for _, in := range []client.InstallInput{{ResetPolicy: true}, {ResetPolicy: true, AddToSaved: true, Servers: "8.8.8.8"}} {
+		if _, err := h.Setup(t.Context(), client.PlanInstall, in); !errors.Is(err, client.ErrInput) {
+			t.Fatal(in, err)
+		}
 	}
 }

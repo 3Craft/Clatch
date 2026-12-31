@@ -58,6 +58,9 @@ func (l Locale) Status(s client.State) string {
 		}
 		return t("Needs attention", "需要处理")
 	case "pending":
+		if s.TrialOverdue() {
+			return t("Trial expired", "试用已到期")
+		}
 		return t("Pending", "待确认")
 	case "unconfigured":
 		return t("Not configured", "未配置")
@@ -111,12 +114,29 @@ func (l Locale) Feedback(s client.State) string {
 			return t("FlClash Fake-IP detected. In Tools → DNS, set DNS mode to redir-host and preview again, or enter the real server IPv4.", "检测到 FlClash Fake-IP。请在 FlClash 的工具 → DNS 中临时将 DNS 模式设为 redir-host，再预览。也可手填服务器真实 IPv4。")
 		case errors.Is(err, client.ErrSetupTUN):
 			return t("Cannot verify the tunnel. Check the active TUN and preview again.", "无法确认隧道，请检查当前 TUN 后重新预览。")
+		case errors.Is(err, client.ErrSetupChanged):
+			return t("The saved list or tunnel changed. Verify the rules and preview again.", "直连名单或隧道已变化。请核验规则后重新预览。")
+		case errors.Is(err, client.ErrSetupCLI):
+			return t("Update components in Setup, then preview your selection again.", "当前 CLI 不支持这项操作。请在向导中升级组件，再重新预览。")
+		case errors.Is(err, client.ErrTrialRestore):
+			return t("The list or backup changed. Check the direct list before retrying. The backup was retained.", "名单或备份已变化，未覆盖当前名单。备份已保留，请先检查直连名单。")
+		case errors.Is(err, client.ErrTrialStatus):
+			if s.Status.State == "pending" {
+				return t("A trial is running. Verify the rules and check connectivity, or roll back now.", "检测到试用正在进行。请核验规则并检查连接，或立即回滚。")
+			}
+			if s.Status.State == "inactive" || s.Status.State == "unconfigured" {
+				return t("Protection is off. Check the saved list and TUN, then preview again.", "防护仍未启用。请检查已保存的直连名单和 TUN 后重新预览。")
+			}
+			return t("Could not confirm the result. Verify the rules before retrying.", "无法确认操作结果，请先核验规则再重试。")
 		case errors.Is(err, client.ErrSetupDNS):
 			host := strings.TrimPrefix(err.Error(), client.ErrSetupDNS.Error()+": ")
 			return fmt.Sprintf(t("No usable public IPv4 for %s. Check DNS or enter the server IPv4. Fake-IP is excluded.", "%s 未解析到可用的公网 IPv4，请检查 DNS 或手填服务器 IPv4。已排除 Fake-IP。"), host)
 		case errors.Is(err, client.ErrSetupGeoIP):
 			return t("GeoIP CN download or verification failed. Check GitHub access, or turn off GeoIP CN and retry.", "GeoIP CN 下载或校验失败。请检查 GitHub 连接，或关闭 GeoIP CN 后重新预览。")
 		case errors.Is(err, client.ErrGeoIPChanged):
+			if s.Mac && s.Status.State == "inactive" {
+				return t("A GeoIP selection already exists. Turn off the download to keep it, or choose Start over.", "已有 GeoIP 配置。关闭下载开关可沿用原配置，也可点“重新配置”重新选择。")
+			}
 			return t("GeoIP settings changed. Refresh the whitelist before updating.", "GeoIP 设置已变更，请先刷新白名单。")
 		case errors.Is(err, client.ErrInput) && s.FeedbackAction == client.ExplainAddress:
 			return l.LookupInput(s.Mac)
@@ -234,7 +254,11 @@ func (l Locale) Confirm(s client.State) Prompt {
 		if s.Linux {
 			scope = t("This changes networking and filtering for the gateway and its clients.", "将修改网关的网络配置和过滤规则，影响经此网关上网的所有设备。")
 		}
-		if p.Install.Servers != "" {
+		if p.Install.ResetPolicy {
+			scope += t(" The → entries replace your direct list, followed domains and GeoIP selection for all apps. Rollback restores the previous list.", "试用时，→ 标出的内容将替换原直连名单、跟随域名及 GeoIP 选择，对所有应用生效。回滚会恢复原名单。")
+		} else if p.Install.AddToSaved {
+			scope += t(" The listed + addresses will be saved for all apps before the trial and kept after rollback.", "开始试用前，会将 + 标出的地址保存到直连名单，所有应用均可直连。回滚后仍会保留这些地址。")
+		} else if p.Install.Servers != "" {
 			scope += t(" Clatch will create a new local policy and configuration.", "同时会创建本机策略和配置文件。")
 		}
 		return Prompt{t("Start a 10-minute trial?", "开始试用 10 分钟？"), scope + t(" Test from the local console. Unconfirmed changes are scheduled to roll back.", "请在本机测试。若未确认，系统将在到期时尝试回滚。"), p.Summary, t("Start trial", "开始试用")}
