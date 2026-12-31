@@ -170,7 +170,7 @@ func TestMacOSRootErrorsWrapPermission(t *testing.T) {
 	if _, err := SetWatchService(true); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("SetWatchService expected os.ErrPermission, got: %v", err)
 	}
-	if _, err := InstallApply("/nonexistent.json", 60, false, ""); !errors.Is(err, os.ErrPermission) {
+	if _, err := InstallApply("/nonexistent.json", 60, false, "", TrialChanges{}); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("InstallApply expected os.ErrPermission, got: %v", err)
 	}
 	if _, err := InstallConfirm("/nonexistent.json", ""); !errors.Is(err, os.ErrPermission) {
@@ -376,5 +376,55 @@ func TestRequireInactiveGuard(t *testing.T) {
 				t.Fatalf("unexpected guard check: %v", err)
 			}
 		})
+	}
+}
+
+func TestPrepareSavedTrial(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "policy.json")
+	const raw = `{"schema":1,"networks":["9.9.9.9/32"],"metadata":{"macos_followed_nodes":{"node.example.org":["8.8.8.8"]}}}`
+	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := policy.MacOSConfig{Schema: 1, Platform: "macos", Anchor: identity.Guard, Policy: path}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	tuns := []string{"utun1024"}
+	digest := func(tuns []string) string {
+		t.Helper()
+		rules, err := firewall.RenderMacOSPF(cfg, tuns, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum, err := planSHA256(cfg, rules)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sum
+	}
+	sum := digest(tuns)
+	for _, tc := range []struct {
+		devices  []string
+		expected string
+		ip       string
+	}{
+		{nil, digest(nil), "1.1.1.1"}, {[]string{"utun0"}, sum, "1.1.1.1"},
+		{tuns, sum, "198.18.0.3"}, {tuns, sum, "1.1.1.0/24"}, {tuns, sum, "invalid"},
+	} {
+		if _, err := prepareTrialLocked(&cfg, tc.devices, tc.expected, TrialChanges{ServerIPs: []string{tc.ip}}); err == nil {
+			t.Fatal(tc)
+		}
+		if data, err := os.ReadFile(path); err != nil || string(data) != raw {
+			t.Fatal("policy changed", err)
+		}
+	}
+	if _, err := prepareTrialLocked(&cfg, tuns, sum, TrialChanges{ServerIPs: []string{"1.1.1.1", "9.9.9.9"}}); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DirectCount() != 3 || len(cfg.FollowedNodes["node.example.org"]) != 1 || digest(tuns) == sum {
+		t.Fatal("lost saved networks", cfg)
+	}
+	if _, err := prepareTrialLocked(&cfg, tuns, sum, TrialChanges{ServerIPs: []string{"1.0.0.1"}}); err == nil {
+		t.Fatal("accepted stale plan")
 	}
 }

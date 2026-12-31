@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"time"
@@ -94,6 +95,11 @@ func InstallPlan(cfgPath string) (PlanReport, error) {
 			"Arm automatic rollback timer until `clatch install confirm` is run",
 		},
 	}
+	// Include small lists in the same snapshot as the digest. Large GeoIP
+	// plans remain count-only and can be inspected in the direct list.
+	if count <= 16 {
+		report.DirectCIDRs = policy.Strings(cfg.DirectPrefixes())
+	}
 	if len(tuns) == 0 {
 		report.Warnings = append(report.Warnings, "No active Mihomo/proxy utun matched tun.match_cidrs; applying now will fail-closed to approved direct CIDRs and LAN only until `clatch reload` is run after starting TUN.")
 	}
@@ -128,24 +134,143 @@ func requireInactiveGuard(cfgPath string, cfg policy.MacOSConfig, attached func(
 	return nil
 }
 
-func InstallApply(cfgPath string, trialSeconds int, requireInactive bool, expectedPlan string) (ApplyReport, error) {
+// CheckInactiveInstallation runs under the PF lock. A failed verification
+// alone never proves the guard is off. Check for residual rules, a watch job,
+// a token, a pause or a trial before replacing components or the direct list.
+func CheckInactiveInstallation(path string, cfg policy.MacOSConfig) error {
+	if cfg.StateDir != policy.DefaultMacOSStateDir {
+		return errors.New("non-default guard lock")
+	}
+	if err := requireInactiveGuard(path, cfg, HasMainAnchor); err != nil {
+		return err
+	}
+	rules, err := ShowAnchorRules(cfg.Anchor)
+	if err != nil || len(rules) != 0 {
+		return errors.New("cannot confirm an empty PF anchor")
+	}
+	watch := (Driver{}).WatchServiceStatus(context.Background(), policy.LoadedConfig{Path: path, MacOS: &cfg})
+	if watch != "absent" {
+		return fmt.Errorf("watch service is %s", watch)
+	}
+	return nil
+}
+
+// A selection has at most 128 hosts, including up to 16 domains with eight
+// answers each. Never interpret a selected address as a CIDR or a DNS name.
+func ValidateTrialServers(ips []string) error {
+	if len(ips) == 0 || len(ips) > 128+16*7 {
+		return errors.New("invalid trial server count")
+	}
+	for _, raw := range ips {
+		ip, err := netip.ParseAddr(raw)
+		if err != nil || !ip.Is4() || !ip.IsGlobalUnicast() || policy.FakeIPPool.Contains(ip) || ip.String() != raw {
+			return errors.New("expected a real server IPv4 address")
+		}
+	}
+	return nil
+}
+
+// TrialChanges describe the reviewed edits to an inactive policy.
+type TrialChanges struct {
+	Reset                  bool
+	ServerIPs              []string
+	GeoIPPath, GeoIPSHA256 string
+}
+
+func (c TrialChanges) Editing() bool {
+	return c.Reset || len(c.ServerIPs) > 0 || c.GeoIPPath != "" || c.GeoIPSHA256 != ""
+}
+
+func (c TrialChanges) Validate(requireInactive bool, expected string, trial int) error {
+	if !c.Editing() {
+		return nil
+	}
+	if !requireInactive || expected == "" || trial <= 0 {
+		return errors.New("trial changes require --require-inactive, --expect-plan and a positive trial")
+	}
+	return c.validateInput()
+}
+
+func (c TrialChanges) validateInput() error {
+	if c.Reset && len(c.ServerIPs) == 0 {
+		return errors.New("reconfiguration requires at least one proxy server")
+	}
+	if c.GeoIPPath != "" || c.GeoIPSHA256 != "" {
+		if err := policy.ValidateTrialCN(c.GeoIPPath, c.GeoIPSHA256); err != nil {
+			return err
+		}
+	}
+	if len(c.ServerIPs) > 0 {
+		return ValidateTrialServers(c.ServerIPs)
+	}
+	return nil
+}
+
+// Check the saved plan under the same locks as the edit. The guard
+// configuration and tunnel selector stay intact.
+func prepareTrialLocked(cfg *policy.MacOSConfig, tuns []string, expected string, changes TrialChanges) (*TrialBackup, error) {
+	rules, err := firewall.RenderMacOSPF(*cfg, tuns, "")
+	if err != nil {
+		return nil, err
+	}
+	digest, err := planSHA256(*cfg, rules)
+	if err != nil {
+		return nil, err
+	}
+	if digest != expected {
+		return nil, errors.New("PF installation plan changed; preview again")
+	}
+	if !changes.Editing() {
+		return nil, nil
+	}
+	if err := changes.validateInput(); err != nil {
+		return nil, err
+	}
+	if len(tuns) == 0 {
+		return nil, errors.New("no matching proxy tunnel for the saved configuration")
+	}
+	if changes.Reset {
+		return replaceTrialPolicy(cfg, changes)
+	}
+	if changes.GeoIPPath != "" {
+		err = policy.ImportTrialCNLocked(cfg.Policy, changes.GeoIPPath, changes.GeoIPSHA256, changes.ServerIPs)
+	} else {
+		err = policy.AddTrialServersLocked(cfg.Policy, changes.ServerIPs)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return nil, cfg.Validate()
+}
+
+func InstallApply(cfgPath string, trialSeconds int, requireInactive bool, expectedPlan string, changes TrialChanges) (ApplyReport, error) {
 	if err := requireRoot("modify macOS PF rules"); err != nil {
 		return ApplyReport{}, err
 	}
-	cfg, err := policy.ReadMacOSConfig(cfgPath)
+	initial, err := policy.ReadMacOSConfig(cfgPath)
 	if err != nil {
+		return ApplyReport{}, err
+	}
+	if err := changes.Validate(requireInactive, expectedPlan, trialSeconds); err != nil {
 		return ApplyReport{}, err
 	}
 	if trialSeconds < 0 {
 		trialSeconds = defaultTrialSecs
 	}
 	var report ApplyReport
-	err = WithLock(cfg.StateDir, func() error {
-		cfg, err := readLockedConfig(cfgPath, cfg)
+	apply := func() (resultErr error) {
+		cfg, err := readLockedConfig(cfgPath, initial)
 		if err != nil {
 			return err
 		}
-		if requireInactive {
+		if cfg.Policy != initial.Policy {
+			return errors.New("policy path changed; preview again")
+		}
+		if changes.Reset {
+			if err := CheckInactiveInstallation(cfgPath, cfg); err != nil {
+				return err
+			}
+		} else if requireInactive {
 			if err := requireInactiveGuard(cfgPath, cfg, HasMainAnchor); err != nil {
 				return err
 			}
@@ -154,18 +279,19 @@ func InstallApply(cfgPath string, trialSeconds int, requireInactive bool, expect
 		if err != nil {
 			return err
 		}
+		var backup *TrialBackup
 		if expectedPlan != "" {
-			rules, err := firewall.RenderMacOSPF(cfg, tuns, "")
+			backup, err = prepareTrialLocked(&cfg, tuns, expectedPlan, changes)
 			if err != nil {
 				return err
 			}
-			digest, err := planSHA256(cfg, rules)
-			if err != nil {
-				return err
-			}
-			if digest != expectedPlan {
-				return errors.New("PF installation plan changed; preview again")
-			}
+		}
+		if backup != nil {
+			defer func() {
+				if resultErr != nil {
+					resultErr = errors.Join(resultErr, backup.restore(cfg.StateDir))
+				}
+			}()
 		}
 		clearPauseLocked(cfgPath, cfg.StateDir)
 		if err := os.MkdirAll(cfg.StateDir, 0700); err != nil {
@@ -196,7 +322,7 @@ func InstallApply(cfgPath string, trialSeconds int, requireInactive bool, expect
 			cancelExistingWatchdog(cfg.StateDir)
 			now := time.Now().UTC()
 			nonce := randomNonce()
-			pending := PendingInstall{
+			pending := PendingInstall{Backup: backup,
 				Nonce: nonce, ConfigPath: cfgPath, Anchor: cfg.Anchor,
 				AppliedAt: now.Format(time.RFC3339), RollbackAt: now.Add(time.Duration(trialSeconds) * time.Second).Format(time.RFC3339),
 				TrialSeconds: trialSeconds,
@@ -215,7 +341,13 @@ func InstallApply(cfgPath string, trialSeconds int, requireInactive bool, expect
 			report.ConfirmCommand = fmt.Sprintf("sudo clatch install confirm --config %s", cfgPath)
 		}
 		return nil
-	})
+	}
+	if changes.Editing() {
+		// Match the policy -> PF lock order used by whitelist writers.
+		err = system.WithLock(initial.Policy+".lock", func() error { return WithLock(initial.StateDir, apply) })
+	} else {
+		err = WithLock(initial.StateDir, apply)
+	}
 	return report, err
 }
 
@@ -309,7 +441,7 @@ func InstallRollback(cfgPath, pendingUntil string) (RollbackReport, error) {
 		stateDir = cfg.StateDir
 	}
 	var report RollbackReport
-	err := WithLock(stateDir, func() error {
+	err := withRollbackLocks(stateDir, func() error {
 		anchor := cfg.Anchor
 		pending, ok, err := pendingForRollback(stateDir)
 		if err != nil {
@@ -333,6 +465,9 @@ func InstallRollback(cfgPath, pendingUntil string) (RollbackReport, error) {
 		}
 		var rErr error
 		report, rErr = installRollbackLocked(anchor, stateDir)
+		if rErr == nil && ok {
+			rErr = pending.Backup.restore(stateDir)
+		}
 		return rErr
 	})
 	return report, err

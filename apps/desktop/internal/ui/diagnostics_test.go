@@ -313,3 +313,90 @@ func TestFreshMacSetupSelection(t *testing.T) {
 		t.Fatal(p, tt.Texts(), tt.Untracked())
 	}
 }
+
+func TestInactiveMacCanAddServersFromDirectListBeforeTrial(t *testing.T) {
+	q := make(chan func(), 2)
+	status := &client.Status{State: "inactive", WatchService: "absent", Verify: &client.Verification{TUNDevices: []string{"utun1024"}, ExpectedNetworks: 1}}
+	host := freshMac{lookupMac{recoveryMac{testMac: testMac{&fixture{lang: "zh", status: status}}}}}
+	c := client.NewMac(host, func(fn func()) { q <- fn })
+	t.Cleanup(c.Close)
+	m := New(c)
+	c.Observe(m.Update)
+	tt := ui.NewTester(m.Panel, 760, 580)
+	next := func() {
+		t.Helper()
+		select {
+		case fn := <-q:
+			fn()
+		case <-time.After(3 * time.Second):
+			t.Fatal("missing response")
+		}
+		tt.Advance(time.Second)
+	}
+	c.Request(client.Refresh, "")
+	next()
+	click(t, tt, "打开启用向导")
+	click(t, tt, "预览变更")
+	next()
+	if p := c.State().Prompt; p == nil || p.Install != (client.InstallInput{}) {
+		t.Fatal("empty input must reuse the saved policy", p)
+	}
+	click(t, tt, "取消")
+	click(t, tt, "导入 GeoIP CN")
+	click(t, tt, "预览变更")
+	next()
+	if p := c.State().Prompt; p == nil || p.Install != (client.InstallInput{GeoIPCN: true, AddToSaved: true}) {
+		t.Fatal("GeoIP only", p)
+	}
+	click(t, tt, "取消")
+	m.proxy.Set("8.8.8.8")
+	click(t, tt, "重新配置")
+	tt.Advance(time.Second)
+	if m.proxy.Peek() != "" || m.setupCN.Peek() || !tt.HasText("沿用原名单") || !tt.HasText("下载 GeoIP CN") {
+		t.Fatal(tt.Texts())
+	}
+	click(t, tt, "预览变更")
+	if c.State().Locked() {
+		t.Fatal("empty reset")
+	}
+	m.proxy.Set("1.1.1.1")
+	click(t, tt, "导入 GeoIP CN")
+	click(t, tt, "预览变更")
+	next()
+	if p := c.State().Prompt; p == nil || p.Install != (client.InstallInput{ResetPolicy: true, Servers: "1.1.1.1", GeoIPCN: true}) || !tt.HasText("替换原直连名单") || !tt.Focused("取消") {
+		t.Fatal(p, tt.Texts())
+	}
+	click(t, tt, "取消")
+	click(t, tt, "沿用原名单")
+	tt.Advance(time.Second)
+	if m.proxy.Peek() != "" || m.setupCN.Peek() || m.setupReset.Peek() || c.State().Status.State != "inactive" {
+		t.Fatal("reset mode persisted")
+	}
+
+	click(t, tt, "直连名单")
+	next()
+	if !tt.HasText("打开启用向导") || tt.HasText("新条目") || c.State().Can(client.Add) || c.State().Can(client.Delete) {
+		t.Fatal("inactive list should direct edits through the trial", tt.Texts())
+	}
+	click(t, tt, "从本机代理导入…")
+	next()
+	click(t, tt, "筛选节点")
+	tt.Type("日本")
+	click(t, tt, "选用")
+	click(t, tt, "关闭")
+	tt.Advance(time.Second)
+	if m.page.Peek() != Setup || m.proxy.Peek() != "node.example.org" || !tt.HasText("下载 GeoIP CN") || c.State().Inspecting {
+		t.Fatal(m.page.Peek(), m.proxy.Peek(), tt.Texts())
+	}
+	click(t, tt, "预览变更")
+	next()
+	if p := c.State().Prompt; p == nil || !p.Install.AddToSaved || p.Install.Servers != "node.example.org" || p.Install.GeoIPCN || !tt.HasText("回滚后仍会保留") || !tt.Focused("取消") {
+		t.Fatal(p, tt.Texts())
+	}
+	click(t, tt, "取消")
+	m.proxy.Set("198.18.0.1")
+	click(t, tt, "预览变更")
+	if c.State().Locked() {
+		t.Fatal("invalid input silently fell back to the saved list")
+	}
+}

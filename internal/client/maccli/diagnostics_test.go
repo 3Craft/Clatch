@@ -107,3 +107,36 @@ func TestHealthProxyRequiresEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestDirectDomainFailureDoesNotImplyTotalDNSFailure(t *testing.T) {
+	probe := func(context.Context, health.Request) (health.Report, error) {
+		var r health.Report
+		if err := json.Unmarshal([]byte(`{"passed":false,"http":[{"role":"direct","state":"failed"},{"role":"proxy","state":"passed"}]}`), &r); err != nil {
+			t.Fatal(err)
+		}
+		return r, errors.New("no such host")
+	}
+	for _, tc := range []struct {
+		proxyURL, resolve, want string
+	}{
+		{"", "ip.fm", "partial"},
+		{"https://proxy.example/", "proxy.example", "partial"},
+		{"https://proxy.example/", "", "failed"},
+		{"https://192.0.2.1/", "192.0.2.1", "failed"},
+	} {
+		d := health.Defaults{DirectURL: "https://direct.example/", ProxyURL: tc.proxyURL, ExpectedExits: []netip.Addr{netip.MustParseAddr("192.0.2.1")}}
+		lookup := func(_ context.Context, network, host string) ([]netip.Addr, error) {
+			if network != "ip4" || host == "" || host == "192.0.2.1" {
+				t.Fatal(network, host)
+			}
+			if host == tc.resolve {
+				return []netip.Addr{netip.MustParseAddr("192.0.2.2")}, nil
+			}
+			return nil, errors.New("no such host")
+		}
+		got, err := (&Host{}).check(t.Context(), d, probe, lookup)
+		if err != nil || got != (client.Health{DNS: tc.want, Direct: "failed", Proxy: "ok"}) {
+			t.Fatal(tc, got, err)
+		}
+	}
+}

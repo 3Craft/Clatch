@@ -27,32 +27,32 @@ var (
 
 // Model is shared by the desktop windows. The shell owns visibility.
 type Model struct {
-	Control                       *client.Controller
-	state                         *ui.Signal[*client.State]
-	Quit, Guide                   func()
-	ReleaseNotes                  func()
-	JustUpdated                   bool
-	OpenLog                       func()
-	query                         ui.Element
-	flow                          flowForm
-	Blocks                        *BlockView
-	page                          *ui.Signal[Page]
-	nodeImportOpen, setupCN       *ui.Signal[bool]
-	nodeFilter, nodeSource        *ui.Signal[string]
-	address, entry, search, proxy *ui.Signal[string]
-	selected                      *ui.Signal[whitelistRow]
-	bulk                          *ui.Signal[bool]
-	Options                       *ui.Signal[Options]
-	OptionsError                  *ui.Signal[string]
-	SaveOptions                   func(Options) error
-	Reveal                        func()
+	Control                             *client.Controller
+	state                               *ui.Signal[*client.State]
+	Quit, Guide                         func()
+	ReleaseNotes                        func()
+	JustUpdated                         bool
+	OpenLog                             func()
+	query                               ui.Element
+	flow                                flowForm
+	Blocks                              *BlockView
+	page                                *ui.Signal[Page]
+	nodeImportOpen, setupCN, setupReset *ui.Signal[bool]
+	nodeFilter, nodeSource              *ui.Signal[string]
+	address, entry, search, proxy       *ui.Signal[string]
+	selected                            *ui.Signal[whitelistRow]
+	bulk                                *ui.Signal[bool]
+	Options                             *ui.Signal[Options]
+	OptionsError                        *ui.Signal[string]
+	SaveOptions                         func(Options) error
+	Reveal                              func()
 }
 
 func New(c *client.Controller) *Model {
 	state := c.State()
 	m := &Model{
 		Control: c, state: ui.NewSignal(&state), page: ui.NewSignal(Overview), flow: newFlowForm(),
-		nodeImportOpen: ui.NewSignal(false), setupCN: ui.NewSignal(false), nodeFilter: ui.NewSignal(""), nodeSource: ui.NewSignal(""),
+		nodeImportOpen: ui.NewSignal(false), setupReset: ui.NewSignal(false), setupCN: ui.NewSignal(false), nodeFilter: ui.NewSignal(""), nodeSource: ui.NewSignal(""),
 		proxy: ui.NewSignal(""), address: ui.NewSignal(""), entry: ui.NewSignal(""), search: ui.NewSignal(""),
 		selected: ui.NewSignal(whitelistRow{}), bulk: ui.NewSignal(false),
 		Options: ui.NewSignal(DefaultOptions()), OptionsError: ui.NewSignal(""),
@@ -69,6 +69,11 @@ func (m *Model) Update(state client.State) {
 	if state.LastAction == client.StartTrial && m.state.Peek().Busy == client.StartTrial {
 		m.proxy.Set("")
 		m.setupCN.Set(false)
+	}
+	if state.Status.State != "" && state.Status.State != "inactive" && m.setupReset.Peek() {
+		m.setupReset.Set(false)
+		m.setupCN.Set(false)
+		m.proxy.Set("")
 	}
 	m.state.Set(&state)
 }

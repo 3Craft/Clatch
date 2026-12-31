@@ -1,6 +1,7 @@
 package maccli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net"
@@ -59,6 +60,14 @@ func (h *Host) Check(ctx context.Context) (client.Health, error) {
 	return h.check(ctx, d, health.Check, net.DefaultResolver.LookupNetIP)
 }
 
+func probeDomain(target string) string {
+	u, err := url.Parse(target)
+	if err != nil || net.ParseIP(u.Hostname()) != nil {
+		return ""
+	}
+	return u.Hostname()
+}
+
 func (h *Host) check(ctx context.Context, d health.Defaults,
 	probe func(context.Context, health.Request) (health.Report, error),
 	lookup func(context.Context, string, string) ([]netip.Addr, error),
@@ -85,18 +94,21 @@ func (h *Host) check(ctx context.Context, d health.Defaults,
 		}
 		return client.Health{}, err
 	}
-	// The macOS CLI uses the system resolver, so no standalone DNS records
-	// are emitted. Check the direct target with the same resolver explicitly.
+	// System DNS emits no standalone records. A blocked direct probe domain
+	// can fail both checks even when the proxy target resolves normally.
 	if result.DNS == "" {
-		target := d.DirectURL
-		if target == "" {
-			target = health.DefaultDirectURL
+		resolves := func(host string) bool {
+			ips, err := lookup(ctx, "ip4", host)
+			return err == nil && len(ips) > 0
 		}
-		u, err := url.Parse(target)
-		if err == nil && u.Hostname() != "" && net.ParseIP(u.Hostname()) == nil {
-			result.DNS = "failed"
-			if ips, err := lookup(ctx, "ip4", u.Hostname()); err == nil && len(ips) > 0 {
+		direct := probeDomain(cmp.Or(d.DirectURL, health.DefaultDirectURL))
+		if direct != "" {
+			if resolves(direct) {
 				result.DNS = "ok"
+			} else if proxy := probeDomain(cmp.Or(d.ProxyURL, health.DefaultProxyURL)); proxy != "" && proxy != direct && resolves(proxy) {
+				result.DNS = "partial"
+			} else {
+				result.DNS = "failed"
 			}
 		}
 	}

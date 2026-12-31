@@ -193,6 +193,13 @@ func ManagePolicyFileWhitelist(req DirectWhitelistRequest, policyPath string, re
 	return res, err
 }
 
+// AddTrialServersLocked saves only the reviewed addresses. The installer holds
+// both the policy and PF locks and owns the subsequent guarded trial.
+func AddTrialServersLocked(policyPath string, servers []string) error {
+	_, err := runPolicyFileWhitelist(DirectWhitelistRequest{Action: "add", Inputs: servers, Apply: true}, policyPath, nil)
+	return err
+}
+
 func runPolicyFileWhitelist(req DirectWhitelistRequest, policyPath string, reloadFn LiveReloadFunc) (DirectWhitelistResult, error) {
 	oldBytes, err := os.ReadFile(policyPath)
 	if err != nil {

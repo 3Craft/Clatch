@@ -247,6 +247,21 @@ func TestProtectionSummaryAndConnectionHints(t *testing.T) {
 			if !tt.HasText("域名解析失败") || !tt.HasText("检查于") {
 				t.Fatal(tt.Texts())
 			}
+			if view == "macos" {
+				st.Health = client.Health{DNS: "partial", Direct: "failed", Proxy: "ok"}
+				m.Update(st)
+				tt.Frame()
+				if !tt.HasText("部分可用") || !tt.HasText("直连测试域名解析失败") || !tt.HasText("失败") {
+					t.Fatal(tt.Texts())
+				}
+				st.Status.State = "pending"
+				m.Update(st)
+				m.page.Set(Setup)
+				tt.Frame()
+				if !tt.HasText("直连测试域名解析失败") || !tt.HasText("立即回滚…") {
+					t.Fatal(tt.Texts())
+				}
+			}
 		})
 	}
 }
@@ -736,5 +751,33 @@ func TestPauseDurationDialog(t *testing.T) {
 	click(t, tt, "取消")
 	if m.Control.State().Prompt != nil {
 		t.Fatal("pause cancel failed")
+	}
+}
+
+func TestExpiredTrialOffersRollbackAfterVerification(t *testing.T) {
+	m, tt := setup(t, "macos", "zh", 3)
+	st := *m.state.Peek()
+	st.Installer = true
+	st.Status.State = "pending"
+	deadline := time.Now().Add(-time.Minute).Truncate(time.Second)
+	st.Status.ExpiresAt = deadline.UTC().Format(time.RFC3339)
+	st.Updated = deadline.Add(-time.Second)
+	if st.TrialOverdue() {
+		t.Fatal("expired without a fresh status")
+	}
+	st.Updated = deadline.Add(5 * time.Second)
+	m.Update(st)
+	tt.Frame()
+	if !tt.HasText("试用已到期") || !tt.HasText("立即回滚…") || st.Can(client.KeepTrial) || !st.Can(client.RollbackTrial) {
+		t.Fatal(tt.Texts())
+	}
+	m.page.Set(Setup)
+	tt.Frame()
+	if !tt.HasText("自动回滚尚未完成") || tt.HasText("保留防护…") {
+		t.Fatal(tt.Texts())
+	}
+	st.Status.ExternalTrial = true
+	if st.TrialOverdue() {
+		t.Fatal("offered rollback for external trial")
 	}
 }

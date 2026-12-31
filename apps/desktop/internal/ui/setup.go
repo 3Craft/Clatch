@@ -101,7 +101,7 @@ func (m *Model) macFirstRun(l i18n.Locale, step string) {
 	}
 	ui.Text(t("Before enabling protection", "启用前须知")).Style(heading)
 	if step == "inactive" {
-		ui.Text(t("The setup preview uses the direct list already saved on this Mac.", "向导将预览本机已保存的直连名单。"))
+		ui.Text(t("Setup keeps your direct list. Add the current server for each proxy group you use.", "向导会保留已保存的直连名单。请核对常用代理分组，补充各组当前使用的节点。"))
 	} else {
 		ui.Text(t("Choose the servers your proxy connects to. You can import them from your local proxy without looking up your exit IP.", "选择代理实际连接的服务器。可直接从本机代理读取，无需查询出口 IP。"))
 	}
@@ -128,6 +128,12 @@ func (m *Model) setup(l i18n.Locale) {
 			if m.state.Get().NeedsComponents() {
 				return "components"
 			}
+			if m.state.Get().TrialOverdue() {
+				return "overdue"
+			}
+			if s := m.state.Get(); s.Mac && s.Status.State == "inactive" && m.setupReset.Get() {
+				return "reconfigure"
+			}
 			return m.state.Get().Status.State
 		}, func(state string) {
 			if state == "components" {
@@ -140,6 +146,9 @@ func (m *Model) setup(l i18n.Locale) {
 				return
 			}
 			switch state {
+			case "overdue":
+				ui.Text(t("The trial expired, but automatic rollback has not finished. Verify the rules or roll back before trying again.", "试用已到期，自动回滚尚未完成。请核验规则，或立即回滚后重新试用。")).Style(heading)
+				ui.PrimaryButton(t("Roll back…", "立即回滚…")).Disabled(m.blocked(client.RollbackTrial)).OnClick(m.action(client.RollbackTrial))
 			case "pending":
 				m.trial(l)
 			case "degraded", "healthy", "paused":
@@ -154,18 +163,39 @@ func (m *Model) setup(l i18n.Locale) {
 					})
 				})
 			default:
-				ui.Text(t("1   Prepare the connection", "1   准备网络连接")).Style(heading)
+				reset := state == "reconfigure"
+				fresh := state == "unconfigured" || reset
+				ui.Row().Style(s.Align(s.Center)).Children(func() {
+					ui.Text(t("1   Prepare the connection", "1   准备网络连接")).Style(heading)
+					if st.Mac && (state == "inactive" || reset) {
+						ui.Spacer()
+						label := t("Start over", "重新配置")
+						if reset {
+							label = t("Use saved list", "沿用原名单")
+						}
+						ui.Button(label).Disabled(func() bool {
+							current := m.state.Get()
+							return m.locked() || !reset && (current.Status.Verify == nil || current.Status.WatchService != "absent" || current.Status.CanResume || current.Status.ExternalTrial)
+						}).OnClick(func() {
+							m.proxy.Set("")
+							m.setupCN.Set(false)
+							m.setupReset.Set(!reset)
+						})
+					}
+				})
 				switch {
 				case st.Linux:
 					ui.Text(t("Ask the gateway administrator to prepare /root/gateway-profile.json. The installer uses /root/clatch-install for recovery. The preview requests system permission.", "请网关管理员准备 /root/gateway-profile.json。安装器使用 /root/clatch-install 保存恢复资料，预览时需要系统授权。")).Selectable()
 				case st.Windows():
 					ui.Text(t("Use a local HTTP or SOCKS proxy. Add its remote server IPv4 address to the draft first. Include any DNS and LAN addresses you need.", "请使用本机 HTTP 或 SOCKS 代理。先把代理服务器的远端 IPv4 加入草稿，并补齐所需的 DNS 和局域网地址。"))
+				case reset:
+					ui.Text(t("Choose a new direct list. Your current list stays in place until you authorize a trial. Rollback restores it.", "重新选择代理节点和 GeoIP CN。授权试用前不会改动原名单，回滚会恢复原名单。"))
 				case state == "inactive":
-					ui.Text(t("Connect your TUN proxy. The preview uses your saved configuration and direct list.", "请先连接 TUN 代理。预览会沿用本机已有配置和直连名单。"))
+					ui.Text(t("Keep your TUN proxy connected. Add missing servers for the groups you use, or leave this blank to try the saved list.", "保持 TUN 代理连接。可补选常用分组的节点，留空则只试用已保存的直连名单。"))
 				default:
 					ui.Text(t("Connect your TUN proxy. Choose trusted nodes or enter server addresses separated by commas. No exit IP needed.", "连接 TUN 代理，选择信任的节点或手填服务器地址，多个地址用英文逗号分隔。无需填写出口 IP。"))
 				}
-				if !st.Linux && !(st.Mac && state == "inactive") {
+				if !st.Linux {
 					ui.Row().Style(s.Gap(8)).Children(func() {
 						if st.CanDiscoverNodes {
 							ui.Button(t("Import from local proxy…", "从本机代理导入…")).Disabled(func() bool { return m.locked() || m.state.Get().DiscoveringNodes }).OnClick(m.openNodeImport)
@@ -174,7 +204,12 @@ func (m *Model) setup(l i18n.Locale) {
 						if st.Mac {
 							placeholder = t("Server IPv4 or domain", "服务器 IPv4 或域名")
 						}
-						ui.TextInput(m.proxy).Placeholder(placeholder).Label(t("Proxy server IPv4", "代理服务器 IPv4")).Style(grow).Disabled(m.locked)
+						label := t("Proxy server IPv4", "代理服务器 IPv4")
+						if st.Mac && state == "inactive" {
+							label = t("Additional servers", "补充节点")
+							placeholder = t("Optional IPv4 or domain", "可选，填写服务器 IPv4 或域名")
+						}
+						ui.TextInput(m.proxy).Placeholder(placeholder).Label(label).Style(grow).Disabled(m.locked)
 						if st.Windows() {
 							ui.Button(t("Add to draft", "加入草稿")).Disabled(func() bool {
 								ip, err := netip.ParseAddr(strings.TrimSpace(m.proxy.Get()))
@@ -195,6 +230,8 @@ func (m *Model) setup(l i18n.Locale) {
 							ui.Text(t("Enter up to 128 servers (16 domains). Omit ports, loopback and Fake-IP.", "最多填写 128 个服务器（含最多 16 个域名），请去掉端口、回环地址和 Fake-IP。")).Style(s.TextColor(s.Palette.Danger))
 						})
 						ui.Text(t("Preview resolves selected domains via system DNS or local Clash Verge for Fake-IP. All apps can reach approved IPs.", "预览时用系统 DNS 解析所选域名，遇到 Fake-IP 时向本机 Clash Verge 查询。所有应用均可直连确认的 IP。")).Style(caption)
+					}
+					if st.Mac {
 						ui.Row().Style(s.Background(tint), s.Padding(10, 12), s.Radius(8), s.Gap(10), s.Align(s.Center)).Children(func() {
 							ui.Column().Style(grow, s.Gap(3)).Children(func() {
 								ui.Text(t("Download GeoIP CN", "下载 GeoIP CN")).Style(heading)
@@ -205,6 +242,14 @@ func (m *Model) setup(l i18n.Locale) {
 					} else if st.Windows() {
 						m.geoIP(l)
 					}
+				}
+				if st.Mac {
+					ui.Show(func() bool { return m.state.Get().Components.CLI.Update && m.state.Get().Components.HasUpdate() }, func() {
+						ui.Row().Style(s.Background(faint), s.Padding(10, 12), s.Gap(10), s.Align(s.Center), s.Radius(8)).Children(func() {
+							ui.Text(t("Update components for the new setup options. Your selections will be kept.", "请先升级组件以使用新的向导功能。升级会保留当前选择。")).Style(caption, grow)
+							m.installComponentsButton(l)
+						})
+					})
 				}
 				ui.Text(t("2   Review before enabling", "2   核对生效范围")).Style(heading)
 				if st.Windows() {
@@ -221,15 +266,16 @@ func (m *Model) setup(l i18n.Locale) {
 					ui.Text(t("Preview the changes, then start a 10-minute trial. Check connectivity and confirm before the deadline to keep protection.", "先预览变更，确认后试用 10 分钟。检查连接和常用应用，在到期前确认保留。")).Style(caption)
 					ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 						ui.PrimaryButton(t("Preview changes", "预览变更")).Disabled(func() bool {
-							return !m.state.Get().Can(client.PlanInstall) || st.Mac && state == "unconfigured" && len(client.SetupServers(m.proxy.Get())) == 0
+							raw := strings.TrimSpace(m.proxy.Get())
+							return !m.state.Get().Can(client.PlanInstall) || st.Mac && (raw != "" || fresh) && len(client.SetupServers(raw)) == 0
 						}).OnClick(func() {
 							value := m.proxy.Peek()
-							if st.Linux || state == "inactive" {
+							if st.Linux {
 								value = ""
 							}
-							m.Control.PreviewSetup(value, st.Mac && state == "unconfigured" && m.setupCN.Peek())
+							m.Control.PreviewSetup(value, st.Mac && m.setupCN.Peek(), reset)
 						})
-						if st.Mac && state == "unconfigured" {
+						if st.Mac && fresh {
 							ui.Show(func() bool { return strings.TrimSpace(m.proxy.Get()) == "" }, func() {
 								ui.Text(t("Choose at least one server to continue.", "请先选择或填写至少一个节点。")).Style(caption)
 							})
@@ -250,6 +296,18 @@ func (m *Model) trial(l i18n.Locale) {
 	}, func() {
 		ui.Text(t("Run the connection check and test your apps. Unconfirmed trials are scheduled to roll back.", "请先检查连接，再实际测试常用应用。未确认的试用到期后将尝试自动回滚。"))
 		m.probes(l)
+		ui.Show(func() bool {
+			st := m.state.Get()
+			return st.Mac && st.Health.Direct == "failed" && st.Health.DNS == "ok"
+		}, func() {
+			ui.Text(t("Direct access may be blocked by your list. To add GeoIP CN, roll back and preview again in Setup.", "直连可能被名单限制。如需添加 GeoIP CN，请回滚后在向导中选择下载并重新预览。")).Style(caption)
+		})
+		ui.Show(func() bool {
+			st := m.state.Get()
+			return st.Busy != client.CheckConnection && (st.Health.DNS == "partial" || st.Health.DNS == "failed")
+		}, func() {
+			ui.Text(func() string { return connectionHint(l, m.state.Get()) }).Style(caption)
+		})
 		ui.Row().Style(s.Gap(10)).Children(func() {
 			m.checkButton(l)
 			ui.Button(t("Keep protection…", "保留防护…")).Disabled(m.blocked(client.KeepTrial)).OnClick(m.action(client.KeepTrial))

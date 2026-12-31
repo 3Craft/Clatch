@@ -15,14 +15,22 @@ const (
 	defaultTrialSecs  = 600
 )
 
+type TrialBackup struct {
+	Policy    string `json:"policy"`
+	Directory string `json:"directory"`
+	Before    string `json:"before"`
+	After     string `json:"after"`
+}
+
 type PendingInstall struct {
-	Nonce        string `json:"nonce"`
-	ConfigPath   string `json:"config_path"`
-	Anchor       string `json:"anchor"`
-	AppliedAt    string `json:"applied_at"`
-	RollbackAt   string `json:"rollback_at"`
-	TrialSeconds int    `json:"trial_seconds"`
-	WatchdogPID  int    `json:"watchdog_pid,omitempty"`
+	Backup       *TrialBackup `json:"policy_backup,omitempty"`
+	Nonce        string       `json:"nonce"`
+	ConfigPath   string       `json:"config_path"`
+	Anchor       string       `json:"anchor"`
+	AppliedAt    string       `json:"applied_at"`
+	RollbackAt   string       `json:"rollback_at"`
+	TrialSeconds int          `json:"trial_seconds"`
+	WatchdogPID  int          `json:"watchdog_pid,omitempty"`
 }
 
 type PlanReport struct {
@@ -37,6 +45,7 @@ type PlanReport struct {
 	TableFile      string   `json:"table_file"`
 	StateDir       string   `json:"state_dir"`
 	DirectNetworks int      `json:"direct_networks"`
+	DirectCIDRs    []string `json:"direct_cidrs,omitempty"`
 	TUNDevices     []string `json:"tun_devices"`
 	SyntaxValid    bool     `json:"syntax_valid"`
 	Actions        []string `json:"actions"`

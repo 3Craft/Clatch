@@ -77,7 +77,7 @@ func pendingForRollback(stateDir string) (PendingInstall, bool, error) {
 // A timed rollback must address the anchor actually installed, even if the
 // config was edited or became unreadable during the trial.
 func runWatchdogLocked(cfgPath, stateDir, nonce string, rollbackFn func(string) error) error {
-	return WithLock(stateDir, func() error {
+	return withRollbackLocks(stateDir, func() error {
 		pending, ok, err := pendingForRollback(stateDir)
 		if err != nil {
 			return err
@@ -88,7 +88,10 @@ func runWatchdogLocked(cfgPath, stateDir, nonce string, rollbackFn func(string) 
 		if pending.ConfigPath != cfgPath {
 			return fmt.Errorf("pending installation belongs to a different configuration than %s", cfgPath)
 		}
-		return rollbackFn(pending.Anchor)
+		if err := rollbackFn(pending.Anchor); err != nil {
+			return err
+		}
+		return pending.Backup.restore(stateDir)
 	})
 }
 
@@ -117,7 +120,9 @@ func cancelExistingWatchdog(stateDir string) {
 }
 
 func terminateWatchdogPID(pid int) {
-	if pid <= 1 {
+	// A timed rollback calls the same cleanup as a manual rollback. Killing
+	// its own PID here would leave the pending record and PF guard in place.
+	if pid <= 1 || pid == os.Getpid() {
 		return
 	}
 	out, err := system.CommandStdout("", "/bin/ps", "-p", strconv.Itoa(pid), "-o", "command=")

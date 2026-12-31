@@ -959,6 +959,14 @@ func TestMacUpdateComponents(t *testing.T) {
 	if !s.Can(client.UpdateComponents) || s.Can(client.InstallComponents) || !slices.Equal(h.calls, []client.Action{client.Refresh}) {
 		t.Fatal(s, h.calls)
 	}
+	s.Status = client.Status{State: "inactive", WatchService: "absent", Verify: &client.Verification{ExpectedNetworks: 1}}
+	if !s.Can(client.UpdateComponents) {
+		t.Fatal("inactive Mac must be able to update before trial")
+	}
+	s.Status.WatchService = "loaded"
+	if s.Can(client.UpdateComponents) {
+		t.Fatal("watch still owns the guard")
+	}
 	for _, state := range []client.Status{{State: "pending"}, {State: "paused", CanResume: true}, {State: "healthy", ExternalTrial: true}, {State: "degraded"}, {State: "inactive"}} {
 		s.Status = state
 		if s.Can(client.UpdateComponents) {

@@ -219,6 +219,22 @@ func (m *Model) entryList(l i18n.Locale, search, entry *ui.Signal[string], selec
 		}).OnClick(func() { m.Control.Request(client.Delete, selected.Peek().text) })
 	})
 	ui.Divider()
+	ui.Show(func() bool {
+		st := m.state.Get()
+		return st.Mac && st.Status.State == "inactive"
+	}, func() {
+		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+			ui.Text(t("Add servers in Setup to try them with automatic rollback.", "请在启用向导中补充节点，试用到期会自动回滚防护。")).Style(caption, grow)
+			ui.PrimaryButton(t("Open setup", "打开启用向导")).Disabled(m.locked).OnClick(func() { m.Navigate(Setup) })
+		})
+	}, func() {
+		m.entryEditor(l, search, entry)
+	})
+}
+
+func (m *Model) entryEditor(l i18n.Locale, search, entry *ui.Signal[string]) {
+	t := l.Text
+	immediate := !m.state.Peek().Windows()
 	ui.Row().Style(s.Gap(10)).Children(func() {
 		ui.TextInput(entry).Placeholder(t("IPv4 address or CIDR", "IPv4 地址或 CIDR 网段")).Label(t("New entry", "新条目")).Disabled(m.blocked(client.Add)).Style(grow)
 		add := t("Add…", "添加…")

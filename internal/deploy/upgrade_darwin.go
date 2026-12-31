@@ -29,7 +29,8 @@ func preUpgradeGuardCheck(opts UpgradeOptions) (string, bool, error) {
 		}
 		return "", false, nil
 	}
-	if _, err := policy.ReadMacOSConfig(cfgPath); err != nil {
+	cfg, err := policy.ReadMacOSConfig(cfgPath)
+	if err != nil {
 		if opts.ConfigExplicit {
 			return cfgPath, true, fmt.Errorf("cannot upgrade without a valid macOS config at %s: %w", cfgPath, err)
 		}
@@ -43,7 +44,21 @@ func preUpgradeGuardCheck(opts UpgradeOptions) (string, bool, error) {
 		return cfgPath, true, fmt.Errorf("refusing to upgrade while macOS guard verification fails: %w", err)
 	}
 	if !report.Passed {
+		// The app installs its pinned local CLI before the first trial or
+		// after rollback. A saved configuration need not be a live guard.
+		if canCheckInactive(opts, cfgPath, report) {
+			if err := macos.CheckInactiveInstallation(cfgPath, cfg); err != nil {
+				return cfgPath, true, fmt.Errorf("cannot verify inactive installation: %w", err)
+			}
+			return cfgPath, false, nil
+		}
 		return cfgPath, true, fmt.Errorf("refusing to upgrade while macOS guard verification fails (%s)", strings.Join(report.Issues, "; "))
 	}
 	return cfgPath, true, nil
+}
+
+func canCheckInactive(opts UpgradeOptions, path string, report macos.VerifyReport) bool {
+	return opts.FromFile != "" && opts.TargetPath == "/usr/local/bin/clatch" &&
+		opts.ConfigExplicit && path == policy.DefaultConfigPath &&
+		report.MainAnchorChecked && !report.MainAnchorAttached && report.AnchorRuleCount == 0
 }

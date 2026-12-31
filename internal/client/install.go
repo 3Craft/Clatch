@@ -25,6 +25,10 @@ var ErrFlClashFakeIP = errors.New("FlClash fake address")
 var ErrSetupTUN = errors.New("cannot verify the selected TUN")
 var ErrSetupDNS = errors.New("no usable IPv4 for proxy server")
 var ErrSetupGeoIP = errors.New("could not prepare GeoIP CN")
+var ErrSetupChanged = errors.New("setup changed since preview")
+var ErrSetupCLI = errors.New("update the CLI for this trial")
+var ErrTrialRestore = errors.New("could not restore the previous direct list")
+var ErrTrialStatus = errors.New("trial result could not be verified")
 
 // SetupServers accepts only explicit hosts. Bound DNS fan-out even if a
 // large subscription is pasted. No resolution occurs while editing.
@@ -52,7 +56,7 @@ func SetupServers(raw string) []string {
 	return servers
 }
 
-func (c *Controller) PreviewSetup(value string, cn bool) {
+func (c *Controller) PreviewSetup(value string, cn, reset bool) {
 	s := &c.state
 	if c.closed || !s.Can(PlanInstall) {
 		return
@@ -60,14 +64,19 @@ func (c *Controller) PreviewSetup(value string, cn bool) {
 	s.clearFeedback()
 	s.FeedbackAction = PlanInstall
 	p := Confirmation{Action: PlanInstall}
-	if s.Mac && (strings.TrimSpace(value) != "" || cn || s.Status.State == "unconfigured") {
+	if reset && (!s.Mac || s.Status.State != "inactive" || s.Status.WatchService != "absent" || s.Status.Verify == nil || s.Status.ExternalTrial) {
+		s.Problem = ErrSetupChanged
+		c.publish()
+		return
+	}
+	if s.Mac && (strings.TrimSpace(value) != "" || cn || reset || s.Status.State == "unconfigured") {
 		servers := SetupServers(value)
-		if len(servers) == 0 || s.Status.State == "inactive" {
+		if len(servers) == 0 && (reset || s.Status.State != "inactive" || strings.TrimSpace(value) != "") {
 			s.Problem = ErrInput
 			c.publish()
 			return
 		}
-		p.Install = InstallInput{Servers: strings.Join(servers, ","), GeoIPCN: cn}
+		p.Install = InstallInput{Servers: strings.Join(servers, ","), GeoIPCN: cn, AddToSaved: !reset && s.Status.State == "inactive", ResetPolicy: reset}
 	}
 	c.execute(p)
 }
@@ -89,6 +98,10 @@ func (c *Controller) install(id uint64, p Confirmation) {
 			defer c.publish()
 			if p.Action == PlanInstall {
 				if err != nil {
+					if result.Status != nil {
+						s.setStatus(*result.Status)
+						s.setWhitelist(Whitelist{})
+					}
 					s.Problem = err
 					return
 				}
